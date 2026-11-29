@@ -18,40 +18,11 @@
 > 国际 Qoder Max `qoder:Qwen4-Max-Preview` 曾解除北京时间 22:00–08:00 时段限制、全天可参与 AUTO、显式
 > `reserve`/`select`/`consume`/`claim-due`，时段门权威集合当时只剩两个 CN Max。额度语义不变。
 
-> **最新重试政策（BW-SIMPLE-PRIORITY-RETRY-S3，当前仍有效；池集合以顶部 2026-11-29 为准）**：用户决定「反复试不是
-> 问题，每轮从优先级最高的候选起，不做复杂设计」。每个新调度轮都从时段/容量/权限/授权与明确
-> 停用仍合格的**最高优先级**候选开始真实尝试；同一 `runtime:model` 本轮最多试一次，真实调用
-> 失败才在本轮换下一个，下一新轮重新从最高优先级起。历史 ZCode availability 与 Qoder/Claude 的 `main_force_limits` **不再挡普通新一轮**：诊断原件
-> 保留，成功仍 epoch/attempt CAS、失败仍记录真实错误，不假装 healthy、不清旧 hold、不伪造
-> 成功。普通入口**无需** recovery probe；显式 `purpose='probe'` 生命周期与陈旧成功保护按原样
-> 兼容保留。本轮失败列表 `round_failed_candidates` 只是**主脑当前轮**在 authorization JSON 里
-> 维护的内存过滤入参（不落新库/表/服务/定时器/自动监控）；不查询余额、不自动探测、不另发恢复
-> probe、不搞无限轮询重试或新持久化状态系统。时段/容量/明确 model 约束/同 workspace 单写/
-> unknown 在途/硬审批拒绝/用户明确暂停的 CN 自定义 `qodercn:Qwen-3.8-Max`（按候选授权范围
-> 排除）**照常**，绝不通过重试或改派绕过。
+> **最新重试政策（BW-SIMPLE-PRIORITY-RETRY-S3，当前仍有效；池集合以顶部 2026-11-29 为准）**：每个新调度轮都从时段/容量/权限/授权、明确停用与**适用的真实限额短窗**仍合格的最高优先级候选开始真实尝试；同一 `runtime:model` 本轮最多试一次，真实调用失败才在本轮换下一个，下一新轮重新从最高优先级起。历史 ZCode availability 与旧长期冷却标记只作诊断，普通入口无需 recovery probe；但 strong/medium AUTO 会按精确池应用 1800/900 秒真实限额短窗，weak AUTO 不预筛历史短窗，显式精确入口仍执行各自限额守卫。诊断原件保留，成功仍 epoch/attempt CAS、失败仍记录真实错误，不假装 healthy、不清旧 hold、不伪造成功。本轮失败列表 `round_failed_candidates` 只是**主脑当前轮**在 authorization JSON 里维护的内存过滤入参（不落新库/表/服务/定时器/自动监控）；不查询余额、不自动探测、不另发恢复 probe、不搞无限轮询重试或新持久化状态系统。时段/容量/明确 model 约束/同 workspace 单写/unknown 在途/硬审批拒绝/用户授权范围**照常**，绝不通过重试或改派绕过。
 
-> 【历史档案，旧层序已被顶部 2026-11-29 覆盖】BW-CLAUDE-ALLDAY-QMAX-AFTER-20261023：
-> `codebuddy:deepseek-v4.1-flash` 为优先级层 **5**，排在两个 CN Max（1）、ZCode（2，恢复可派
-> 容量 1）、Claude（3，**全天**）与国际 Qoder Max（4，**全天**）之后、两 OpenCode 免费模型（6）
-> 之前；`codebuddy:glm-5.3-flash` 为低层补位（**7**），排在两 OpenCode 之后、两区
-> Qwen3.8-Flash（8）之前。
-> ZCode 恢复为正常可派主力：`zcode:GLM-5.3` 最近一次真实结构化限额在 1800 秒内仍须从新
-> 派发候选过滤，恰满 1800 秒自动恢复原优先级；availability 诊断照旧保留、绝不伪造额度健康。
-> 当前限额补充：900 秒只读短窗仅适用于国际 `qoder:HungerG`；CN `qodercn:HungerG` 已 retired，CN 自定义 `qodercn:Qwen-3.8-Max` 仅 weak、独立限额证据但不进短窗；ZCode/Claude/CodeBuddy deepseek 仍 1800 秒；Sonus 不吃 Max 限额标记。
-> 两个 CodeBuddy 精确模型**额度独立、不共享名额，各自独立 1 槽**（当前物理总 18、`ALL_POOL_KEYS` 容量和 17）；
-> 不套时段门。GLM **不再要求当轮 DeepSeek 明确限额证据**（旧证据门自
-> BW-LIMIT30-20261019-S3 起撤销，`--codebuddy-quota-evidence` 仅作兼容参数保留、缺失不拒绝）。
-> 传输均在 `scripts/codebuddy_live.py`；只有
-> 其它CodeBuddy模型（含其它旧GLM）与WorkBuddy仍human-relay，生产
-> `codebuddy_direct.main()` 对它们仍在读配置/建输出/进入额度门禁前固定拒绝。旧 CodeBuddy
-> 冷却/结算路径继续由**仅测试**的 `tests/offline_codebuddy_harness.py::replay_dispatch` 在离线
-> 回放中保留；历史 sqlite 行、既有占位与冷却记录不删除、不覆盖、不清除。**旧额度冷却不挡
-> 新模型**：新模型每轮只试一次，真实失败换下一候选，下一新轮重新从最高优先开始；不查余额、
-> 不新增冷却。当前实际直连派发的额度门禁只对 Qoder 与 ZCode 生效；CodeBuddy 精确模型不查
-> 余额、不写冷却，旧 CodeBuddy 冷却记录不参与其路由。ZCode 手动额度、工作区单写入与通道单在途规则不变。ZCode 另有跨会话共享的
-> **并发容量池**（`scripts/dispatch_pool.py`，见 [global-dispatch](global-dispatch.md)）：容量
-> 并发 ≠ 额度冷却，两个 ZCode workspace 走同一 provider 时经**已校验的容量 claim**放行，同
-> workspace 单写入与 unknown/在途保护不变，不删通道行、不禁用门禁、不伪造 claim。
+> **历史层序档案（旧数字与资格已作废）**：BW-CLAUDE-ALLDAY-QMAX-AFTER-20261023 当时曾把 `codebuddy:deepseek-v4.1-flash` 放在层 5、`codebuddy:glm-5.3-flash` 放在层 7，并描述 ZCode 1800 秒过滤、Claude/国际 Max 全天等旧规则。该层序、两区 Flash 与旧 ZCode 恢复流程均不得指导当前派发；当前层序、时段门与限额适用方式只认顶部 2026-11-29 及上述重试段。
+
+> **当前限额与 CodeBuddy 补充（2026-11-29）**：900 秒只读短窗仅适用于国际 `qoder:HungerG`；CN `qodercn:HungerG` 已 retired，不落标、不进门；CN 自定义 `qodercn:Qwen-3.8-Max` 仅 weak、独立限额证据但不进短窗；ZCode/Claude/CodeBuddy deepseek 的短窗映射为 1800 秒，但 weak AUTO 不预筛、显式精确入口仍按自身限额守卫执行；Sonus 不吃 Max 限额标记。两个 CodeBuddy 精确模型**额度独立、不共享名额，各自独立 1 槽**（当前物理总 18、`ALL_POOL_KEYS` 容量和 17）；只有 GLM 参与 weak 第 4 层，DeepSeek 仅保留登记、不新派。GLM 不套时段门，也不再要求当轮 DeepSeek 明确限额证据（旧证据门自 BW-LIMIT30-20261019-S3 起撤销，`--codebuddy-quota-evidence` 仅作兼容参数保留、缺失不拒绝）。传输均在 `scripts/codebuddy_live.py`；其它 CodeBuddy 模型（含其它旧 GLM）与 WorkBuddy 仍 human-relay，旧冷却/结算路径只在离线回放中保留，不参与当前候选路由。
 
 `scripts/quota_control.py` 提供 brain-worker 的持久额度冷却与路由门禁；`zcode_direct.py` 与
 `qoder_direct.py` 在**所有 Popen 之前**（含不传 `--dispatch-plan` 的兼容路径）调用它
