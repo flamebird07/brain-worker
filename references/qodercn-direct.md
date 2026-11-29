@@ -231,7 +231,7 @@ python tests/test_qoder_daemon.py                    # daemon v2 能力/双布�
 python tests/test_qoder_authentication_offline.py    # 官方 daemon 认证文案结构化分类，不误报 quota/model/parse
 python tests/test_qoder_cn_direct_offline.py    # 国际 argv 不变 / CN 映射 / 缺映射 0 Popen / CN 接续拒绝 / CN 路径限定 Write(...) 规则拒绝与 Edit(...) 原样放行 / 裸 mutation 规则拒绝
 python tests/test_qoder_permission_stop.py      # CN 裸 mutation 门 0 Popen / --session-id 会话监视绑定 / 拒绝即停与 unknown 占位 / 真实合成子进程 sentinel 证明 / 国际无 CN 监视器
-python tests/test_dispatch_pool_qodercn.py      # CN 池/总 10、自定义主力时段门同内置（用例经夜间 T0 claim）、跨区域并行、同区互斥、跨 runtime 拒、终态释放、Z hold 跳过
+python tests/test_dispatch_pool_qodercn.py      # 历史 fixture：当时 CN 池/总 10、自定义主力与内置同门；跨区域并行、同区互斥、跨 runtime 拒、终态释放、Z hold 跳过（不是当前池数/容量/门禁）
 ```
 
 两者用本地假 Popen、临时 SQLite，绝不读写真实/共享池或额度库，不证明真实后端能力。CN 隔离小

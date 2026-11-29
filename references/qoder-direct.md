@@ -24,15 +24,12 @@ python <技能目录>/scripts/qoder_direct.py --workspace <项目绝对路径> -
 
 入口在**建输出目录、Popen 之前**必须消费一个跨会话共享的**并发容量 claim**（`scripts/dispatch_pool.py`，见 [global-dispatch](global-dispatch.md)）：规划阶段（`stage_selection`／共享 AUTO 优先级）选定精确 `runtime/model` 并预留下发 `--dispatch-claim <token>`，入口在同一事务内精确校验（task/runtime/model/workspace/prompt_sha256/stage/chat_id 任一漂移即拒）后 `mark_running`。正式入口**只消费该精确 claim，绝不再次 AUTO 重选**；缺 claim → `dispatch_claim_required`/`sent=false`/退出 2、零占位、零证据目录、不计轮次。可选 `--task-id`、`--dispatch-store`（默认 `BRAIN_WORKER_DISPATCH_STORE` 或 `~/.brain-worker/dispatch-pool.sqlite3`）。子进程真实结束立即释放名额；存活未知不释放、不被抢占。**容量并发 ≠ 额度冷却**。
 
-BW-AVAILABILITY-20261009-B2：Qoder 入口以 `executor='qoder'` 消费/claim，并读**同一持久 ZCode availability**（可选 `--quota-store`，默认 `BRAIN_WORKER_QUOTA_STORE`；`--quota-routes`）——`dispatch_pool` 的资格过滤把被阻断的 ZCode 通道剔除，因此 **Qoder 绝不会被改道回不可用的 ZCode**；显式 Qoder 有空位时**不因历史 committed 计数被 1:1 改道**（见 [global-dispatch](global-dispatch.md) 的执行器约束与 availability 资格过滤）。
+**历史接口背景：BW-AVAILABILITY-20261009-B2**。当时 Qoder 入口以 `executor='qoder'` 消费/claim，并读同一持久 ZCode availability（可选 `--quota-store`，默认 `BRAIN_WORKER_QUOTA_STORE`；`--quota-routes`）；当时 `dispatch_pool` 的资格过滤会剔除被阻断的 ZCode 通道，并避免显式 Qoder 因历史 committed 计数被 1:1 改道。该 1:1 与旧候选过滤方式已被顶部 2026-11-29 档位策略覆盖，仅作历史接口说明；当前 exact combo、限额短窗与候选规则以顶部为准。
 
 BW-MAX-WINDOW-20261010-S1（2026-11-29 当前口径）：**medium 档**仅 Qoder 国际内置 `HungerG` 在北京时间
 22:00（含）至次日 08:00（不含）作为主力，Claude 另受工作日高峰门；strong 无时段门，weak 仅 CN 自定义 `Qwen-3.8-Max` 受上海夜间门。medium 白天 `AUTO` 跳过国际 HungerG，改走仍合格的 Claude/ZCode；显式新 reserve 到国际 HungerG 返回 `main_force_window_closed`，绝不偷偷换模型。CN 入口缺模型或请求 HungerG 则在容量消费前直接零 Popen 拒绝。预留后跨出 08:00 时只把本任务 reserved 释放为 `start_failed`，旧 running/unknown 不误释放。时间固定 UTC+8，与宿主本地时区无关。详见 [global-dispatch](global-dispatch.md) §“牛马主力时段门”。
 
-BW-AVAILABILITY-20261009-B4：受信任主脑明确授权的 **`executor='qoder'` + `--model` 组合硬约束**贯穿
-`consume_for_entry`——含本阶段真实执行的 `Qwen3.8-Flash`——有空位即直接 claim 该精确组合，
-**绝不因别的候选有空位而拒绝已授权组合**；ZCode availability 状态仅用于保证不会被绕回不可用的 ZCode，
-不参与 Qoder 组合选择。默认 AUTO 按顶部 2026-11-29 当前档位层序、容量与总守卫执行；物理总容量 **18**，`ALL_POOL_KEYS` **12 池、容量和 17**。旧 Z2/Max2/Flash2、五池/六池与合计 8/10 的数字仅属 B4 当时历史口径；旧 Flash 不进入当前候选，并发 2/4 也不是已核实的 Qoder 进程上限。
+**历史机制：BW-AVAILABILITY-20261009-B4**。受信任主脑明确授权的 **`executor='qoder'` + `--model` 组合硬约束**贯穿 `consume_for_entry`；B4 当时用例包含已真实执行过的旧 `Qwen3.8-Flash`，该模型现仅作历史登记，不进入当前候选或正向示例。组合有空位即直接 claim 该精确组合，**绝不因别的候选有空位而拒绝已授权组合**；ZCode availability 状态仅用于避免绕回不可用的 ZCode，不参与 Qoder 组合选择。默认 AUTO 按顶部 2026-11-29 当前档位层序、容量、总守卫与适用限额短窗执行；物理总容量 **18**，`ALL_POOL_KEYS` **12 池、容量和 17**。旧 Z2/Max2/Flash2、五池/六池与合计 8/10 的数字仅属 B4 当时历史口径；并发 2/4 也不是已核实的 Qoder 进程上限。
 
 BW-SONUS-REENABLE-20261029-R3（用户明确指令，历史档案；恢复资格已被 2026-11-15 全档禁用与顶部 2026-11-29 覆盖）：`qoder:Sonus` 恢复常态新派资格，唯一权威开关 `scripts/dispatch_mode.py` 的 `SONUS_TEMP_DISABLED = False`，覆盖 BW-SONUS-TEMP-DISABLE-20261028-R2 的全档临时禁用（R2、BW-SONUS-REENABLE-20261028 与 BW-SONUS-TEMP-DISABLE-20261026 均保留为历史）。正式 Qoder 入口的 `--model Sonus` 恢复既有路径：有空即 claim、满即如实 `capacity_full`（sent=false），绝不 fallback 到 Flash/ZCode/任何其它模型。Sonus 唯一权威开关为 `SONUS_TEMP_DISABLED=False`；恢复只影响之后的新派发，既有 reserved/running/unknown 不追杀、不改派、不假释放；R2 的禁用专项例外实现保留，只在开关再次为 True 时生效。Sonus 无任何时段门、不属于 Qwen Max（`_qoder_max_pool_key` 对 `Sonus` 恒返回 `None`）。物理总容量仍 16，容量登记/宿主递归排除/历史 attempt 全部保留。
 
