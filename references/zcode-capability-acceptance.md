@@ -202,11 +202,14 @@ def init_plan_deny(plan: dict, tools: list) -> dict:
 
 ## 七、当前默认路由（与 SKILL/zcode-direct/README 对齐）
 
-- 直连候选 **ZCode / GLM-5.3** 与 **Qoder / Qwen4-Max-Preview** 在**合格可用**候选间尽力 **1:1**；用户明确
+- 直连候选按**当前档位层序**路由（2026-11-29）：strong/medium 国际 `HungerG` >
+  Claude > ZCode；weak `opencode-go:hungerg-free` > Qoder 国际 HungerG >
+  `opencode:deepseek-v4.1-flash-free` > `codebuddy:glm-5.3-flash` > Claude > `zcode:GLM-5.3-Flash` >
+  `qodercn:Qwen-3.8-Max` > `qodercn:DeepSeek-Flash`。strong/medium 3 池/4 槽，weak 8 池/11 槽；
+  物理总容量 18，`ALL_POOL_KEYS` 12 池/17 槽。CN HungerG 仅 0 容量 retired 历史键，不参与新派。
+  旧 ZCode/Qoder 1:1 轮换与 Flash 自动兜底属历史。用户明确
   给出的已授权 **executor+model 组合是硬约束、优先于历史比例**，有空位的指定 Qoder 绝不因 committed
-  比例被改道 ZCode。默认 AUTO 主力优先，两主力均无合格可用槽时可走溢出 Qwen3.8-Flash，用户明确指定
-  已授权 Flash 时按其真实容量独立受控派发（主力各 2、Flash 2、国内合计 6 属 Skill 策略，非官方 Qoder
-  已知并发上限）。不覆盖配置、不新增或替换模型，模型/权限/工作区/同任务安全守卫一律保留。普通终态
+  比例被改道 ZCode。模型/权限/工作区/同任务安全守卫一律保留，不新增或替换模型。普通终态
   失败按已授权路由处理，**只影响该任务**，其它独立任务继续。（历史：早期曾表述为“本机未另行指定时
   ZCode 优先、Qoder 沿用现有唯一模型兜底”，现按 BW-AVAILABILITY-20261009-B5/B6 统一为上述规则。）
 - 当 ZCode 的 **Bash 现场能力尚未被独立验收放行**，或审批/闸门未就绪时：在**计划阶段**显式把该

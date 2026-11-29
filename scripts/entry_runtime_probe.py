@@ -151,6 +151,8 @@ RUNTIME_PROBES = {
     'zcode': _probe_zcode,
     claude_direct.RUNTIME: _probe_claude,
     dp.OPENCODE_RUNTIME: _probe_opencode,
+    # BW-HUNGERG-WEAK-20261128：同一 OpenCode CLI/入口，只是 provider 前缀不同。
+    dp.OPENCODE_GO_RUNTIME: _probe_opencode,
 }
 
 

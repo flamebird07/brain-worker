@@ -42,9 +42,9 @@ HOST_EXCLUDED = {
     # 另排除 qoder:Sonus——宿主绝不经 Sonus 递归自派自己；ZCode 宿主不受影响。Sonus 现
     # 已从所有档位去除新派，排除键保留以维持最小一致形态（G1 守卫仍要求其为引擎真实键）。
     "qoder": (
-        "qoder:Qwen4-Max-Preview",
+        "qoder:HungerG",
         "qodercn:Qwen-3.8-Max",
-        "qodercn:Qwen4-Max-Preview",
+        "qodercn:DeepSeek-Flash",
         "zcode:GLM-5.3",
         "qoder:Sonus",
     ),

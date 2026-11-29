@@ -111,7 +111,8 @@ jobs:
       - name: CodeBuddy legacy pipeline offline replay (retired direct, synthetic stub)
         run: python tests/test_codebuddy_direct.py
 
-      # BW-CODEBUDDY-MAIN-S3：CodeBuddy 精确模型恢复的专项离线回归——池 capacity=1 /
+      # BW-CODEBUDDY-MAIN-S3（历史容量口径；当前独立槽与总容量 18 以 dispatch_pool 为准）：
+      # CodeBuddy 精确模型恢复的专项离线回归——池 capacity=1 /
       # 新最高层 / 无时段门 / 总 13 / 旧模型与 WorkBuddy 仍退休 / codebuddy_live 合成
       # Popen 句柄的成功读写回执、零工具与缺回执证据口径、超时缺省与 <=0 拒绝、真实起止
       # 时间；全部临时 SQLite + 进程内 stub，零真实子进程/网络/账号/模型。
@@ -124,8 +125,8 @@ jobs:
       - name: Task dispatch control offline regression
         run: python tests/test_execution_control.py
 
-      # BW-GITHUB-CLOSEOUT-20261008-S6：全局并发容量池（2 Zcode + 2 Max + 2 Flash 国内六
-      # 名额、1:1 轮转、Luna 救援票据裁决、跨 OS 进程并发初始化与 adopt-legacy 真实旧原件
+      # BW-GITHUB-CLOSEOUT-20261008-S6（历史 fixture：当时国内六槽；当前总容量 18）：
+      # 覆盖全局并发容量池名额、1:1 轮转、Luna 救援票据裁决、跨 OS 进程并发初始化与 adopt-legacy 真实旧原件
       # schema）的离线回归，Windows/Linux 矩阵都跑。三套 test_dispatch_pool* 全部使用每
       # 用例独立临时 SQLite（setUp 显式断言 store != dispatch_pool.default_store_path()，
       # 绝不读写真实 ~/.brain-worker 池）、随包固定合成 stub 与可注入假 PID 探针；无网络、
@@ -155,7 +156,8 @@ jobs:
       - name: Dispatch pool multiprocess offline regression (cross-OS spawn, temp SQLite)
         run: python -m unittest discover -s tests -p "test_dispatch_pool_multiprocess.py" -v
 
-      # BW-QODER-CN-20261010-A4：Qoder CN 容量池行为回归（CN 固定 2 槽 / 国内总 8；AUTO 在
+      # BW-QODER-CN-20261010-A4（历史 fixture：当时 CN 固定 2 槽 / 国内总 8）：
+      # Qoder CN 容量池行为回归
       # 原合格主力与国际 Flash 不可用或已满后把 CN 当最后补充候选——6 满+CN 空 routing_required
       # 选 CN、入口已是 CN 则 claim、只有原 8 全满才物理 capacity_full；明确 Qoder/ZCode/CN 约束
       # 不互换；跨区域并行/同区单写入/跨 runtime 拒消费旧 claim/真实终态释放/Z hard_hold 跳过），
@@ -178,7 +180,7 @@ jobs:
         run: python tests/test_qoder_permission_stop.py
 
       # BW-CLAUDE-DEEPSEEK-S2/S3/S4：Claude Code CLI / deepseek-flash 第 11 主力槽（AUTO 可选、
-      # 独立第三公平组、总 11 硬守卫含 claude）的离线回归，Windows/Linux 矩阵都跑。全部纯标准库、
+      # 历史 fixture 的独立第三公平组、总 11 硬守卫含 claude；当前总容量 18。
       # 每用例独立临时 SQLite、FakePopen/可注入探针：绝不访问网络、不读凭据、不查真实额度、
       # 不启动真实模型；真实一次新入口 Read/Write 验收由主脑本机执行，不在 CI 里预写成功。
       - name: DeepSeek offpeak window gate offline regression (stdlib only, no network)
@@ -247,8 +249,8 @@ jobs:
       - name: Simple per-round priority retry offline regression (temp SQLite, no real pool)
         run: python -m unittest discover -s tests -p "test_simple_priority_retry.py" -v
 
-      # BW-MAIN-PRIORITY-20261011-S1：主力优先级（三 Qoder Max > claude:deepseek-flash >
-      # zcode:GLM-5.3，同层在途平衡）专项离线回归。临时 SQLite + mock Z 可用函数，零真实
+      # BW-MAIN-PRIORITY-20261011-S1（历史 fixture：当时三 Qoder Max；当前 strong/medium 为
+      # 国际 HungerG > Claude > ZCode、zcode:GLM-5.3 与同层在途平衡）的专项离线回归。临时 SQLite + mock Z 可用函数，零真实
       # 模型/凭据/池；覆盖夜间 Max 优先压过更高 committed 历史、Max 满/限额换另一 Max、
       # Max 全不可用 Claude 允许窗优先 Z、Claude 满/限额/峰值才 Z、主力全满才 Flash、
       # 显式 Z/固定 Flash 不强制 Max、CN 不跨区、22/08 边界与 DeepSeek 独立时间门不变、

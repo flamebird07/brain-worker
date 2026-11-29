@@ -1,9 +1,11 @@
 # 桌面状态浮窗（只读牛马看板）
 
-**2026-11-27 用户指令**：`opencode:glm-5.3-flash-free` 已退役。正式入口和所有档位仅保留 OpenCode 的 `deepseek-v4.1-flash-free`。退役池不显示在浮窗，历史在途继续计入总占用并按原流程结算。弱档为 4 池、5 槽，国内总容量为 16。此处覆盖下方历史口径。
+**2026-11-29 用户指令（当前最高权威，覆盖本文件全部旧口径）**：strong/medium 均为 3 池/4 槽（国际 Qoder HungerG、Claude、ZCode），浮窗显示 3 个活动池；weak 为 8 池/11 槽（OpenCode Go HungerG Free、Qoder 国际 HungerG、OpenCode DeepSeek、CodeBuddy GLM、Claude、ZCode GLM-5.3-Flash、Qoder CN Qwen-3.8-Max、Qoder CN DeepSeek-Flash），浮窗显示 8 个活动池。物理总容量 18，总占用显示 x/18。`qodercn:HungerG` 已退出所有新派策略，仅为 0 容量 retired 历史键，不显示为活动行；真实历史在途仍按 retired 事实识别并安全结算。strong 无时段门；medium 仅国际 HungerG 受上海夜间门、Claude 受工作日高峰门；weak 仅 CN Qwen-3.8-Max 受上海夜间门。900 秒短窗仅适用于国际 HungerG。下文旧池数、总占用、CN HungerG 活动行均为历史档案。
 
-**BW-WEAK-RESTRUCTURE-20261116 起弱档可见行收窄为 5 池**（两 OpenCode 免费模型 / CodeBuddy GLM / Claude / ZCode GLM-5.3-Flash）：全部 Qoder 池与 codebuddy deepseek 空闲时整行隐藏，有真实在途遗留时整行保留标「本档不参与」；`ZCode／GLM-5.3-Flash` 为新增独立行；总占用显示 x/17。BW-WEAK-TIER-ENFORCE-20261122 起弱档为纯优先级队列（无时段门）：行序即队列序，空闲显示按层序。下文历史段落中「weak 显示全部 N 池」「两 Flash 兜底」等表述凡与本段冲突者以本段为准。
-**弱档顺序**：OpenCode DeepSeek → CodeBuddy GLM → Claude → ZCode GLM-5.3-Flash。浮窗按同一顺序显示。
+**2026-11-27 历史指令（池数已被顶部 2026-11-29 覆盖）**：`opencode:glm-5.3-flash-free` 已退役。正式入口和所有档位仅保留 OpenCode 的 `deepseek-v4.1-flash-free`。退役池不显示在浮窗，历史在途继续计入总占用并按原流程结算。当时弱档 4 池、5 槽、国内总容量 16 的口径均已作废。
+
+**当前弱档可见行为：8 个活动池**（OpenCode Go HungerG Free / Qoder 国际 HungerG / OpenCode DeepSeek / CodeBuddy GLM / Claude / ZCode GLM-5.3-Flash / Qoder CN Qwen-3.8-Max / Qoder CN DeepSeek-Flash）：被移出弱档的池空闲时整行隐藏，有真实在途遗留时整行保留标「本档不参与」；总占用显示 x/18。行序即队列序，CN Qwen-3.8-Max 行受上海夜间门；CN HungerG 仅 retired 历史在途识别，不是活动池。
+**弱档顺序（2026-11-29）**：OpenCode Go HungerG Free → Qoder 国际 HungerG → OpenCode DeepSeek → CodeBuddy GLM → Claude → ZCode GLM-5.3-Flash → Qoder CN Qwen-3.8-Max → Qoder CN DeepSeek-Flash。
 
 macOS 版沿用同一共享派发数据库。标题栏省去右上角关闭叉，可用 ⌘Q 退出。
 不显示空闲自动关机及计时。强、中、弱按钮使用浅色文字和深色背景，
@@ -11,33 +13,25 @@ macOS 版沿用同一共享派发数据库。标题栏省去右上角关闭叉�
 正式派工和浮窗使用同一个共享调度库。可以把代码放到隔离副本中执行，
 正式派工仍沿用主机共享库，临时调度库用于离线测试。
 
-**强档优先级（2026-11-15）**：Qoder 国际和 CN 内置 `Qwen4-Max-Preview` 并列第一，其次 Claude，最后 ZCode。强档派发与浮窗行序使用这套共享策略。
+**强档优先级（2026-11-29）**：国际 Qoder HungerG 第一，其次 Claude，最后 ZCode；中档层序相同，但仅国际 HungerG 受上海夜间门、Claude 受工作日高峰门；强档全部无时段门。CN HungerG 已 retired，不显示为活动行。
 
-**2026-11-15 当前权威：BW-QWEN4-SONUS-REMOVE-20261115**。`qoder:Sonus` 从 strong/medium/weak **所有档位**去除新派（`SONUS_TEMP_DISABLED = True` 持久事实；AUTO/显式 reserve/select/consume/claim-due/正式入口一律 `mode_excluded`；遗留 reserved 不再放行 consume，安全释放 start_failed；running/unknown 在途不追杀、不假释放，继续安全计数与结算；浮窗三档空闲整行隐藏）。两个 Qoder 内置 Max 官方显示名改为 **Qwen4-Max-Preview**（`qoder:Qwen4-Max-Preview` / `qodercn:Qwen4-Max-Preview`，SDK argv 与池键同字面串）；旧池键 `qoder:Qwen3.8-Max` / `qodercn:Qwen3.8-Max` 以 0 容量降为 legacy-retired（不接新派、绝不映射到新池，在途照常计数与自然终态结算）。带短横线的 `qodercn:Qwen-3.8-Max` 仍为独立已禁用自定义池，历史身份与禁用语义不变。本段覆盖本文及更早各段中一切 Sonus 新派资格与「Qwen3.8-Max（经 2026-11-15 批量改名同步显示为 Qwen4-Max-Preview）」的现行表述；历史段落仅作存档。
+**2026-11-15 历史档案：BW-QWEN4-SONUS-REMOVE-20261115（Sonus 全档不新派仍有效；Max 命名与 Qwen-3.8-Max 资格已被顶部 2026-11-29 覆盖）**。`qoder:Sonus` 从 strong/medium/weak **所有档位**去除新派（`SONUS_TEMP_DISABLED = True` 持久事实；AUTO/显式 reserve/select/consume/claim-due/正式入口一律 `mode_excluded`；遗留 reserved 不再放行 consume，安全释放 start_failed；running/unknown 在途不追杀、不假释放，继续安全计数与结算；浮窗三档空闲整行隐藏）。两个 Qoder 内置 Max 官方显示名改为 **Qwen4-Max-Preview**（`qoder:Qwen4-Max-Preview` / `qodercn:Qwen4-Max-Preview`，SDK argv 与池键同字面串）；旧池键 `qoder:Qwen3.8-Max` / `qodercn:Qwen3.8-Max` 以 0 容量降为 legacy-retired（不接新派、绝不映射到新池，在途照常计数与自然终态结算）。带短横线的 `qodercn:Qwen-3.8-Max` 仍为独立已禁用自定义池，历史身份与禁用语义不变。本段覆盖本文及更早各段中一切 Sonus 新派资格与「Qwen3.8-Max（经 2026-11-15 批量改名同步显示为 Qwen4-Max-Preview）」的现行表述；历史段落仅作存档。
 
-**2026-10-29 当前覆盖（BW-SONUS-REENABLE-20261029-R3，另见 BW-QODERCN-TOKEN-MAX-DISABLE-20261028）**：用户要求**恢复使用** `qoder:Sonus`（Qoder 国际／Sonus）的常态新派，唯一权威开关 `scripts/dispatch_mode.py` 的 `SONUS_TEMP_DISABLED = False`，覆盖 BW-SONUS-TEMP-DISABLE-20261028-R2 的全档临时禁用（R2 及更早的恢复/禁用均保留为历史）。strong 空闲显示 Sonus 且排第一（可见 5 池、可新派 6 槽）；medium/weak 空闲隐藏 Sonus（4/10 池、5/13 槽）；切档前遗留的真实 reserved/running/unknown Sonus 在 medium/weak 整行保留，按真实状态和占用显示并标“本档不参与”，直到真实终态后隐藏，不是假释放、不改派、不追杀。静态登记行与容量 1、物理总容量 16 保留。“暂时禁用（用户指令）”展示只在开关再次为 True 时生效。汇总占用、PID 待核、在途判定、精简/展开规则不变。
+**2026-10-29 历史档案（BW-SONUS-REENABLE-20261029-R3，已被 2026-11-15 禁用与顶部 2026-11-29 覆盖）**：用户要求**恢复使用** `qoder:Sonus`（Qoder 国际／Sonus）的常态新派，唯一权威开关 `scripts/dispatch_mode.py` 的 `SONUS_TEMP_DISABLED = False`，覆盖 BW-SONUS-TEMP-DISABLE-20261028-R2 的全档临时禁用（R2 及更早的恢复/禁用均保留为历史）。strong 空闲显示 Sonus 且排第一（可见 5 池、可新派 6 槽）；medium/weak 空闲隐藏 Sonus（4/10 池、5/13 槽）；切档前遗留的真实 reserved/running/unknown Sonus 在 medium/weak 整行保留，按真实状态和占用显示并标“本档不参与”，直到真实终态后隐藏，不是假释放、不改派、不追杀。静态登记行与容量 1、物理总容量 16 保留。“暂时禁用（用户指令）”展示只在开关再次为 True 时生效。汇总占用、PID 待核、在途判定、精简/展开规则不变。
 
-**2026-10-28 当前覆盖（BW-QODERCN-TOKEN-MAX-DISABLE-20261028）**：用户要求从所有档位禁用 `qodercn:Qwen-3.8-Max`（Qoder CN／token plan／Qwen-3.8-Max）新派，不影响无连字符的 `qodercn:Qwen4-Max-Preview`。三档空闲时目标整行隐藏；存在真实 reserved/running/unknown 时整行保留，按真实状态和占用显示并标“已禁用（用户指令）”，直到真实终态后隐藏，不是假释放、不改派、不追杀。静态登记行与容量 2 保留，物理总容量 16 不变（Sonus 恢复使用后 strong 空闲可见 5 池/6 槽）。汇总占用、PID 待核、在途判定、精简/展开规则不变。下文旧 6/5/11 池与“CN 自定义 Max 恢复/三路 Max”描述已被本次禁用覆盖，仅作历史。
+**2026-10-28 历史档案（BW-QODERCN-TOKEN-MAX-DISABLE-20261028，已被顶部 2026-11-29 覆盖）**：用户要求从所有档位禁用 `qodercn:Qwen-3.8-Max`（Qoder CN／Qwen-3.8-Max）新派，不影响无连字符的 `qodercn:Qwen4-Max-Preview`。三档空闲时目标整行隐藏；存在真实 reserved/running/unknown 时整行保留，按真实状态和占用显示并标“已禁用（用户指令）”，直到真实终态后隐藏，不是假释放、不改派、不追杀。静态登记行与容量 2 保留，物理总容量 16 不变（Sonus 恢复使用后 strong 空闲可见 5 池/6 槽）。汇总占用、PID 待核、在途判定、精简/展开规则不变。下文旧 6/5/11 池与“CN 自定义 Max 恢复/三路 Max”描述已被本次禁用覆盖，仅作历史。
 
-> 2026-10-19：Luna 已从 brain-worker 删除并强制禁用。浮窗生产 ROW_DEFS 为 12 个可派
-> 牛马组合行（11 个 weak 池 + strong 专属 `qoder:Sonus`，BW-STRONG-SONUS-20261024），
-> 不显示 Luna 行；旧 Luna 数据只保留为历史审计，不代表可派状态。
+> 2026-10-19 历史记录：Luna 已从 brain-worker 删除并强制禁用，旧数据只保留为历史审计。
+> 当时 13 个静态登记行、7 个 weak 池及 Sonus 可派等描述均非当前口径。
 
-BW-WORKER-WIDGET-20261018-S2 新增，BW-WIDGET-HOVER-20261019-S1 更新交互：一个小巧的
-Windows 桌面浮窗，实时只读显示各牛马（跨对话调度池）的工作状态。**纯标准库 + 本机已有
-Python/Tk，无任何新依赖；不新增服务/HTTP/API，不查余额，不调度、不派工、不杀进程、
-不改共享库一个字节。** 默认是精简小卡片，只列有真实运行 attempt 的模型行；鼠标移入
-整个浮窗（含标题、行卡、按钮、checkbox、详情等子控件）即展开**当前快照可见行**
-（BW-WIDGET-LEGACY-VISIBILITY-20261023：行数不是固定 12 行——weak 显示全部当前
-11 个牛马池（Luna 已禁用，不计入行）；BW-SONUS-REENABLE-20261029-R3：`qoder:Sonus`
-恢复常态新派——strong 空闲显示 Sonus 且排第一；medium/weak 空闲隐藏；切档前遗留的
-reserved/running/unknown Sonus 在 medium/weak 整行保留，状态/占用照实并标
-「本档不参与」，真实终态后消失。（仅当 `SONUS_TEMP_DISABLED=True` 的历史禁用分支
-生效时，Sonus 才三档空闲隐藏并标「暂时禁用（用户指令）」。）
-其它不参与但存在真实
-ACTIVE_STATES attempt 的遗留池整行保留并标「本档不参与」。BW-OPENCODE-20261019-S3
-起两 OpenCode 免费模型行位于 ZCode 之后、CodeBuddy GLM（额度独立）之前），移出整个
-窗口边界约 200ms 后自动收回，不需要手动收起/展开按钮。
+一个小巧的 Windows/macOS 桌面浮窗，实时只读显示各牛马（跨对话调度池）的工作状态。
+**纯标准库 + 本机已有 Python/Tk，无任何新依赖；不新增服务/HTTP/API，不查余额，不调度、
+不派工、不杀进程、不改共享库一个字节。** 默认是精简小卡片，只列有真实运行 attempt 的模型行；
+单击标题栏展开**当前快照可见行**。strong/medium 显示本档 3 个活动池，weak 显示本档 8 个活动池，
+不是固定 13 行。被本档排除且无真实 reserved/running/unknown 在途的池整行隐藏；有真实在途时
+整行保留并标「本档不参与」，直到真实终态。Sonus 全档不新派，空闲整行隐藏，遗留在途仅按真实
+状态显示；`qodercn:HungerG` 只保留 0 容量历史识别，不作活动行。鼠标 Enter/Leave 与跨控件移动
+对展开状态零副作用，也没有 200ms 自动收回；完整点击语义见「窗口操作与点击展开/收起」。
 
 ## 最简单启动
 
@@ -94,7 +88,7 @@ python3 scripts/worker_status_widget.py &
 ```text
 cd <Windows 上的 brain-worker 仓库副本>
 git pull origin main
-python scripts/install_desktop_skill.py install   # 重装桌面技能，两宿主字节一致
+python scripts/install_desktop_skill.py install   # 四宿主同源安装并逐字节校验
 python scripts/install_desktop_skill.py check     # 校验 ready
 ```
 
@@ -151,11 +145,9 @@ sidecar、绝不 migrate、绝不回落成空表冒充空闲。
     **待核优先**，绝不被另一个真 running 掩盖成绿灯。`reserved` 未绑子进程仍如实
     显示「已预留」；Luna 原生行不套本机探针。DB 原状态在详情里如实回显，占位计数不变。
   - “待核实”表示**本机进程状态未知或身份不明**，是诚实的不确定，不是业务裁决。
-  - “时段外”只表示该池当前不接受**新派**（三 Qoder Max 北京夜间窗 / Claude 空闲时段
-    门）；已有在途任务照常显示，绝不被时段遮盖。BW-OPENCODE-20261019-S4 起时段外行的
-    展示文案富化（**仅显示层**，不改时段门/容量/派工/关机行为，也不改“运行中/待核实优先”
-    规则）：三个 Qoder Max 池显示固定窗口 `时段外（22:00–次日08:00）`（不写“北京时间”字样）；
-    Claude（deepseek-flash）显示**下一个连续可派区间** `时段外（下次HH:MM–…）`，由
+  - “时段外”只表示该池当前不接受**新派**（medium 国际 HungerG、weak CN Qwen-3.8-Max 的上海夜间门 /
+    medium Claude 工作日高峰门）；已有在途任务照常显示，绝不被时段遮盖。受夜间门的行显示固定窗口
+    `时段外（22:00–次日08:00）`；Claude（deepseek-flash）显示**下一个连续可派区间** `时段外（下次HH:MM–…）`，由
     `worker_status_widget` 复用 `deepseek_offpeak` 的纯函数按 UTC+8 工作日/周末/法定假日
     计算（无网络日历）：如北京周四 10:00 挡下 → `时段外（下次12:00–14:00）`，15:00 挡下 →
     `时段外（下次18:00–次日09:00）`；周末/法定假日整天放行，放行区间连续跨过整个周末/假期时
@@ -168,24 +160,25 @@ sidecar、绝不 migrate、绝不回落成空表冒充空闲。
   「含运行」徽标，绝不冒充全绿。只有预留/待核的池不进入精简行，其数量保留在摘要。
   无真运行时显示简短空态「当前没有运行中的牛马」（待核/预留数量另行如实提示）；
   读取失败显著「待核」，绝不假装空闲。单击标题栏展开当前快照可见行（按上述档位可见性
-  规则，不是固定 12 行，也不是强/中档无条件全部 11 行）。
-- 顶部摘要常驻真实“总占用 x/16”与运行行数；待核、预留、近期限额、Luna、其他在途
-  只在**非零**时按固定顺序出现，零项不占位，动态切换不留多余分隔点。精简隐藏非运行行
-  不会丢掉这些安全提示；历史池真有在途时以“其他在途 N”明示且不影响总占用计数。
-  国内物理总槽 16（权威常量
-  `DOMESTIC_TOTAL_CAPACITY`；BW-STRONG-SONUS-20261024 起含 strong 专属 `qoder:Sonus`
-  独立 1 槽——BW-SONUS-REENABLE-20261029-R3 起 Sonus 恢复使用（strong 空闲显示且
-  第一，medium/weak 空闲隐藏、遗留在途标「本档不参与」），容量登记与物理总 16 照旧；
-  weak 可新派容量仍为原 15；
-  此前 BW-OPENCODE-20261019-S3 含两个 OpenCode 免费模型各独立 1 槽）。CodeBuddy 两个模型（DeepSeek-V4.1-Flash 与低层补位
-  GLM-5.3-Flash，额度独立、不再要求当轮 DeepSeek 限额证据——BW-LIMIT30-20261019-S3）**不共享名额、各自独立 1 槽**（BW-WORKER-WIDGET-20261018-S3 用户
-  2026-10-18 最新明确；旧「共用同一物理 1 槽、总 13」口径作废），两行独立计数；
-  两个 OpenCode 免费模型行（`opencode:deepseek-v4.1-flash-free`、
-  `opencode:glm-5.3-flash-free`）亦各独立 1 槽、无时段门，行注记「主力 · 独立 1 槽 ·
-  无时段门」；Luna 外援行无上限、**不计入 16**。
-- 行名完整显示用户给定的 CN 名称：`Qoder CN／Qwen4-Max-Preview`（pool_key
-  `qodercn:Qwen4-Max-Preview`）与 `Qoder CN／token plan／Qwen-3.8-Max`（pool_key
-  `qodercn:Qwen-3.8-Max`），**不再写「CN 内置/CN 自定义」**；精确 runtime/model
+  规则，不是固定 13 行，也不是强/中档无条件全部 11 行）。
+- 顶部摘要常驻真实“总占用 x/18”与运行行数；待核、预留、近期限额、其他在途
+  只在**非零**时按固定顺序出现，零项不占位，动态切换不留多余分隔点。Luna 当前强制禁用，
+  不作活动行。精简隐藏非运行行不会丢掉这些安全提示；历史池真有在途时以“其他在途 N”明示且不影响总占用计数。
+  国内物理总槽 **18**（权威常量
+  `DOMESTIC_TOTAL_CAPACITY`；含 `zcode:GLM-5.3` 与 weak 专用 `zcode:GLM-5.3-Flash` 各 1、
+  国际 HungerG 1、CN 自定义 Qwen-3.8-Max 2 与 DeepSeek-Flash 2、`qoder:Sonus` 额外登记 1 槽但不新派、
+  两 CodeBuddy 各 1、claude 2、两 OpenCode 入口各 1、两区 Flash 各 2；`ALL_POOL_KEYS` 12 池/17 槽，
+  Sonus 的额外 1 槽不在该集合内）。
+  CodeBuddy 两个模型（DeepSeek-V4.1-Flash 与 GLM-5.3-Flash，额度独立）**不共享名额、各自独立 1 槽**；
+  当前只有 GLM 参与 weak 第 4 层，DeepSeek 仅保留物理登记、不新派，旧「共用同一物理 1 槽、总 13」口径作废。
+  两个 OpenCode 模型行（`opencode-go:hungerg-free`、
+  `opencode:deepseek-v4.1-flash-free`）亦各独立 1 槽、无时段门，行注记「独立 1 槽 ·
+  无时段门」；Luna 不参与容量或活动行。
+- 当前活动行完整显示精确名称；`Qoder CN／HungerG`（pool_key
+  `qodercn:HungerG`）仅是 0 容量 retired 历史标签，只在真实历史在途需要识别时保留，绝不作活动行。
+  当前活动名包括 `Qoder 国际／HungerG`（pool_key `qoder:HungerG`）、
+  `Qoder CN／Qwen-3.8-Max`（pool_key `qodercn:Qwen-3.8-Max`）与
+  `Qoder CN／DeepSeek-Flash`（pool_key `qodercn:DeepSeek-Flash`），旧 Qwen4 键为 legacy、不显示为可派行；精确 runtime/model
   pool_key 不变。主界面（精简/展开同宽）480（BW-WIDGET-CLICK-COMPACT-20261029 由 560
   收窄），关键名称、组合状态徽标与占用数绝不截断。
 - CodeBuddy 使用国际账号（BW-HOVER-REPAIR-20261019-S7）：两个 CodeBuddy 模型行的
@@ -217,11 +210,11 @@ sidecar、绝不 migrate、绝不回落成空表冒充空闲。
   底部详情仅对精确 `codebuddy:deepseek-v4.1-flash`
   池说明其为**近 30 分钟内的真实限额/429 错误记录**；其它池详情保留原有“标记仍绑定该池最新 attempt 的历史
   限额记录、非实时额度”说明，**绝不冒称 30 分钟窗口**。二者均仅代表历史期限、不代表实时余额、不猜恢复时间、
-  BW-QWEN-MAX-LIMIT15-20261028：两个 Qoder 内置 Max（`qoder:Qwen4-Max-Preview`、`qodercn:Qwen4-Max-Preview`）加入同一权威按池窗口映射并改走 **900 秒（15 分钟）历史限额短窗**——从绑定 attempt 的 `ended_at_utc`（回退 `recorded_at_utc`）起 0<=age<900 秒显示“上轮限额”并阻断新派发（与 dispatch_pool 同口径），恰满 900 秒及更久只撤下提示、不删证据、不宣称恢复；详情文案明确写“15 分钟历史限额短窗”。原三池（CodeBuddy deepseek/ZCode/Claude）仍为 30 分钟。
+  BW-QWEN-MAX-LIMIT15-20261028：仅国际 `qoder:HungerG`（旧 Qwen4 键不可再落标）加入 900 秒历史限额短窗——从绑定 attempt 的 `ended_at_utc`（回退 `recorded_at_utc`）起 0<=age<900 秒显示“上轮限额”并阻断新派发（与 dispatch_pool 同口径），恰满 900 秒及更久只撤下提示、不删证据、不宣称恢复；详情文案明确写“15 分钟历史限额短窗”。原三池（CodeBuddy deepseek/ZCode/Claude）仍为 30 分钟。
   不新增冷却、不阻止下一轮最高优先重试；不因新
   调用成功而假造或删除原限额原件（仅展示期限）。该显示**不改** `state`/占用计数/空闲关机判定原语义，也不将
   历史限额算作活任务。
-- 展开视图显示当前快照可见行（按档位可见性规则，见文首；不是固定 12 行）、原有任务
+- 展开视图显示当前快照可见行（按档位可见性规则，见文首；不是固定 13 行）、原有任务
   详情、空闲自动关机勾选与计时；点击行在底部详情区
   显示当前任务完整 ID、阶段与最近时间。未选中行时详情框只占 2 行高，选中后 6 行并可
   滚轮，避免大块空白。精简视图不显示详情，也不显示底部两行页脚（本地只读状态与数据源），
@@ -241,9 +234,9 @@ sidecar、绝不 migrate、绝不回落成空表冒充空闲。
   时间；取消勾选立即取消计划。精简视图仍显示已开启的计时（如 `空闲关机 29:59`；
   暂停时显示 `计时暂停`，到期复核显示 `复核中`），单击标题栏展开后可在勾选框随时取消；
   展开/折叠本身绝不勾选/停用/重置 controller。
-- “有效空闲”= 只读快照 ok、字段齐全、未过期，且**无任何在途**——国内 16 名额、
-  Luna、退休池的 `reserved/running/unknown`（含 PID 身份待核）都算在途，一律不关机；
-  活任务结束后**重新计满 30 分钟**。
+- “有效空闲”= 只读快照 ok、字段齐全、未过期，且**无任何在途**——国内 18 个物理名额、
+  所有 retired 历史池的 `reserved/running/unknown`（含 PID 身份待核）都算在途，一律不关机；
+  Luna 当前禁用，不构成可派名额；活任务结束后**重新计满 30 分钟**。
 - 为不漏掉两个刷新间隔内开始又结束的**短调用**，`read_snapshot` 在同一个既有
   `mode=ro` 只读事务内附带最小活动签名（attempts 的 MAX(rowid)/COUNT 与最近
   reserved/started/ended 时间；不输出 token/prompt/错误正文）。签名变化即重置计时，
@@ -300,7 +293,7 @@ python tests/test_worker_status_widget.py
 ```
 
 临时 SQLite + 合成 rows + 注入时钟/PID 探针；不连真实池、不调真实模型；点击语义用例
-在可显示环境启动透明+鼠标穿透映射的真实 Tk（无显示环境自动跳过，不伪报通过）。覆盖两 CodeBuddy 独立计数与两 OpenCode 免费模型各独立 1 槽（总 16，BW-OPENCODE-20261019-S3）、死 PID/复用/探测未知/未绑定 running 主行
+在可显示环境启动透明+鼠标穿透映射的真实 Tk（无显示环境自动跳过，不伪报通过）。覆盖两 CodeBuddy 独立计数与两 OpenCode 模型各独立 1 槽（总 17，BW-WEAK-RESTRUCTURE-20261116 + BW-HUNGERG-WEAK-20261128）、死 PID/复用/探测未知/未绑定 running 主行
 待核、混合池待核不被真 running 掩盖、真活才运行中、reserved 无子进程仍已预留、
 跨时段在途不被遮盖、success 缺失不伪装通过、旧限额不压更新成功、缺库/锁定/损坏
 如实待核且读取前后库字节与行数不变、Luna 不计国内总数且不套本机探针、import 不

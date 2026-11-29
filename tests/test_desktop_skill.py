@@ -58,6 +58,8 @@ class TemplateContractTests(DesktopSkillTestBase):
         self.assertTrue(self.template_text.startswith("---\n"))
         self.assertIn("name: brain-worker", self.template_text)
         self.assertIn(installer.ENGINE_ROOT_PLACEHOLDER, self.template_text)
+        self.assertIn("dispatch_mode.py --json", self.template_text)
+        self.assertIn("禁止复用上一轮", self.template_text)
 
     def test_template_names_both_hosts_in_one_file(self):
         for host in installer.HOSTS:
@@ -188,8 +190,13 @@ class GuardOnePoolKeyRealityTests(DesktopSkillTestBase):
         self.assertEqual(installer.HOST_EXCLUDED["zcode"],
                          ("zcode:GLM-5.3", "zcode:GLM-5.3-Flash"))
         self.assertIn("zcode:GLM-5.3", installer.HOST_EXCLUDED["qoder"])
-        self.assertIn("qoder:Qwen4-Max-Preview", installer.HOST_EXCLUDED["qoder"])
+        self.assertIn("qoder:HungerG", installer.HOST_EXCLUDED["qoder"])
+        self.assertIn("qodercn:Qwen-3.8-Max", installer.HOST_EXCLUDED["qoder"])
+        self.assertNotIn("qodercn:HungerG", installer.HOST_EXCLUDED["qoder"])
+        self.assertNotIn("qodercn:Qwen3.8-Flash", installer.HOST_EXCLUDED["qoder"])
+        self.assertIn("qodercn:DeepSeek-Flash", installer.HOST_EXCLUDED["qoder"])
         self.assertIn("zcode:GLM-5.3", dp.CAPACITY)
+        self.assertEqual(dp.CAPACITY["qodercn:DeepSeek-Flash"], 2)
 
     def test_sonus_excluded_by_qoder_host_only(self):
         # BW-STRONG-SONUS-20261024：qoder:Sonus 是 strong 专属独立 1 槽正常池；

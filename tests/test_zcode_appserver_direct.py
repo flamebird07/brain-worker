@@ -25,6 +25,7 @@ for p in (str(SCRIPTS), str(REPO / 'tests')):
         sys.path.insert(0, p)
 
 import dispatch_pool as dp  # noqa: E402
+from dispatch_mode_support import dispatch_mode  # noqa: E402
 
 ENTRY = SCRIPTS / 'zcode_appserver_direct.py'
 STUB = REPO / 'tests' / 'stub_zcode_appserver.py'
@@ -44,6 +45,8 @@ class AppServerTransportTests(unittest.TestCase):
         self.quota = self.tmp / 'quota.sqlite3'
         self.evidence = self.tmp / 'stub-evidence.jsonl'
         self.cfg = self.tmp / 'appserver-entry.json'
+        self.mode = self.tmp / 'dispatch-mode.json'
+        self.mode.write_text(json.dumps({'mode': 'weak'}), encoding='utf-8')
         self._write_config(mode=os.environ.get('BW_STUB_DEFAULT_MODE', 'ok'))
 
     def _write_config(self, mode, extra_env=None):
@@ -61,10 +64,11 @@ class AppServerTransportTests(unittest.TestCase):
         return self.tmp / name
 
     def _run(self, *extra, timeout=180):
-        # BW-WEAK-RESTRUCTURE-20261116：弱档 ZCode 只认 GLM-5.3-Flash（GLM-5.3 在弱档
-        # mode_excluded）——传输测试统一用弱档可派模型；默认档位文件不存在 → weak。
+        # 传输测试统一使用显式 weak 档与弱档可派模型 GLM-5.3-Flash；mode 文件为
+        # 每用例临时副本，绝不读取宿主共享档位。
         extra = ('--model', 'GLM-5.3-Flash', *extra)
-        env = {**os.environ.copy(), 'PYTHONUTF8': '1'}
+        env = {**os.environ.copy(), 'PYTHONUTF8': '1',
+               'BRAIN_WORKER_DISPATCH_MODE_FILE': str(self.mode)}
         cmd = [sys.executable, str(ENTRY),
                '--workspace', str(self.ws),
                '--prompt-file', str(self.prompt),
@@ -245,20 +249,23 @@ class AppServerTransportTests(unittest.TestCase):
         self.assertFalse(self._out().exists())
 
     def _occupy_higher_weak_slots(self):
-        # BW-WEAK-TIER-ENFORCE-20261122：弱档纯优先级队列——先占满层1-3（两 OpenCode/
-        # CodeBuddy GLM/Claude×2 共 5 槽），zcode:GLM-5.3-Flash 才成为队首可被本传输
-        # 真实 claim；队列判断只看层序与空位。
-        combos = [('opencode', dp.OPENCODE_DEEPSEEK_MODEL),
+        # 当前弱档队列中 ZCode Flash 之前共 6 槽：OpenCode Go、Qoder 国际 HungerG、
+        # OpenCode DeepSeek、CodeBuddy GLM、Claude×2。按精确顺序真实 claim，绝不跳队。
+        combos = [('opencode-go', dp.OPENCODE_GO_MODEL),
+                  ('qoder', dp.QMAX_MODEL),
+                  ('opencode', dp.OPENCODE_DEEPSEEK_MODEL),
                   ('codebuddy', dp.CODEBUDDY_GLM_MODEL),
                   ('claude', 'deepseek-flash'),
                   ('claude', 'deepseek-flash')]
-        for i, (rt, m) in enumerate(combos):
-            r = dp.consume_for_entry(
-                str(self.dispatch), task_id=f'pre-weak-{i}', runtime=rt, model=m,
-                workspace=str(self.tmp / f'pre-weak-{i}'),
-                prompt_sha256='1' * 64, stage='pre-weak', executor=rt,
-                quota_store=str(self.quota))
-            assert r.get('allowed'), (rt, m, r)
+        with dispatch_mode('weak'):
+            for i, (rt, m) in enumerate(combos):
+                r = dp.select_and_claim(
+                    str(self.dispatch), task_id=f'pre-weak-{i}', runtime=rt, model=m,
+                    workspace=str(self.tmp / f'pre-weak-{i}'),
+                    prompt_sha256='1' * 64, stage='pre-weak', executor=rt,
+                    quota_store=str(self.quota), _preclaim=False)
+                self.assertTrue(r.get('allowed'), (rt, m, r))
+                self.assertEqual(r['pool_key'], dp.pool_key(rt, m), r)
 
     def _readonly_state_dir(self):
         """共享状态隔离目录：只读（模拟受限会话对 ~/.brain-worker 的权限形态）。"""

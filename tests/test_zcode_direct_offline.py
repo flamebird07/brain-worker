@@ -578,25 +578,30 @@ import unittest  # noqa: E402
 
 sys.path.insert(0, str(ROOT / 'scripts'))
 import dispatch_pool as dp  # noqa: E402
+from dispatch_mode_support import dispatch_mode  # noqa: E402
 
 S2_STAGE = 'BW-ZCODE-TASK-TOOLS-S2-OFFTEST'
 
 
 def _occupy_higher_weak_slots(store):
-    # BW-WEAK-TIER-ENFORCE-20261122: 弱档纯优先级队列——zcode:GLM-5.3-Flash 是层4，只有
-    # 层1-3（两 OpenCode／CodeBuddy GLM／claude×2）全满它才是队首、zcode 入口才能真实
-    # 派发；与 test_zcode_appserver_direct 的 _occupy_higher_weak_slots 同一模式（真实
-    # reserve 占位、独立任务/工作区，绝不伪造在途形态）。
-    combos = [('opencode', dp.OPENCODE_DEEPSEEK_MODEL),
+    # 当前弱档队列中 ZCode Flash 之前共 6 槽：OpenCode Go、Qoder 国际 HungerG、
+    # OpenCode DeepSeek、CodeBuddy GLM、Claude×2。按精确顺序真实 claim，绝不跳队。
+    combos = [('opencode-go', dp.OPENCODE_GO_MODEL),
+              ('qoder', dp.QMAX_MODEL),
+              ('opencode', dp.OPENCODE_DEEPSEEK_MODEL),
               ('codebuddy', dp.CODEBUDDY_GLM_MODEL),
               ('claude', 'deepseek-flash'),
               ('claude', 'deepseek-flash')]
-    for i, (rt, m) in enumerate(combos):
-        r = dp.reserve(str(store), task_id=f'pre-weak-{i}', runtime=rt, model=m,
-                       workspace=f'{store}.pre-weak-{i}',
-                       prompt_sha256='1' * 64, stage='pre-weak', executor=rt,
-                       _preclaim=False)
-        assert r.get('allowed'), (rt, m, r)
+    with dispatch_mode('weak'):
+        for i, (rt, m) in enumerate(combos):
+            r = dp.select_and_claim(
+                str(store), task_id=f'pre-weak-{i}', runtime=rt, model=m,
+                workspace=f'{store}.pre-weak-{i}',
+                prompt_sha256='1' * 64, stage='pre-weak', executor=rt,
+                quota_store=str(Path(store).with_name('quota.sqlite3')),
+                _preclaim=False)
+            assert r.get('allowed'), (rt, m, r)
+            assert r['pool_key'] == dp.pool_key(rt, m), r
 
 
 class TaskToolRouteEntryTests(unittest.TestCase):
@@ -621,6 +626,8 @@ class TaskToolRouteEntryTests(unittest.TestCase):
             encoding='utf-8')
         self.prompt = self.root / 'prompt.txt'
         self.prompt.write_text('离线授权工程任务。\n', encoding='utf-8')
+        self.mode = self.root / 'dispatch-mode.json'
+        self.mode.write_text(json.dumps({'mode': 'weak'}), encoding='utf-8')
         self.report = self.root / 'report.txt'
         self.report.write_text(build_report(S2_STAGE, str(self.work)), encoding='utf-8')
 
@@ -630,14 +637,15 @@ class TaskToolRouteEntryTests(unittest.TestCase):
         env['BRAIN_WORKER_QUOTA_STORE'] = str(self.root / 'quota.sqlite3')
         env['BRAIN_WORKER_QUOTA_ROUTES'] = str(self.root / 'routes-absent.json')
         env['BRAIN_WORKER_DISPATCH_STORE'] = str(self.root / f'disp-{out_name}.sqlite3')
+        env['BRAIN_WORKER_DISPATCH_MODE_FILE'] = str(self.mode)
         env['STUB_MODE'] = 'ok'
         env['STUB_REPORT_FILE'] = str(self.report)
         env.pop('STUB_EVENTS_FILE', None)
-        # BW-WEAK-RESTRUCTURE-20261116: 本组是真实派发链路的入口回归；默认 weak 档下弱档
-        # ZCode 只认 GLM-5.3-Flash（GLM-5.3 会 mode_excluded、退出码 2），显式指
+        # 本组是真实派发链路的入口回归；显式 weak 档下 ZCode 只认
+        # GLM-5.3-Flash（GLM-5.3 会 mode_excluded、退出码 2），显式指
         # GLM-5.3-Flash 保持「edit 路由/严格路由」的本意。
-        # BW-WEAK-TIER-ENFORCE-20261122: 弱档纯优先级队列——先占满层1-3，zcode
-        # GLM-5.3-Flash（层4）才是队首、入口才能真实派发。
+        # 显式 weak 纯优先级队列：先占满 ZCode GLM-5.3-Flash 之前的 6 槽，
+        # 使它成为队首、入口才能真实派发。
         _occupy_higher_weak_slots(self.root / f'disp-{out_name}.sqlite3')
         cmd = [sys.executable, str(self.script), '--workspace', str(self.work),
                '--prompt-file', str(self.prompt), '--output-dir', str(out),
@@ -680,6 +688,7 @@ class TaskToolRouteEntryTests(unittest.TestCase):
         env = os.environ.copy()
         env['BRAIN_WORKER_QUOTA_STORE'] = str(ro / 'quota-state.sqlite3')
         env['BRAIN_WORKER_DISPATCH_STORE'] = str(ro / 'dispatch-pool.sqlite3')
+        env['BRAIN_WORKER_DISPATCH_MODE_FILE'] = str(self.mode)
         env['STUB_MODE'] = 'ok'
         env['STUB_REPORT_FILE'] = str(self.report)
         cmd = [sys.executable, str(self.script), '--workspace', str(self.work),

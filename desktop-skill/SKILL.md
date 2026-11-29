@@ -34,7 +34,7 @@ ZCode、Qoder 与 TRAE 桌面端共用的**同一份**入口，安装到各宿�
 
 | 宿主 | 识别信号 | 本宿主不可派发的精确组合 |
 |---|---|---|
-| Qoder 桌面 | `QODER_CONFIG_DIR` 或 `QODERCN_CONFIG_DIR` 或 `QODER_PRODUCT_ID` | `qoder:Qwen4-Max-Preview`、`qodercn:Qwen-3.8-Max`、`qodercn:Qwen4-Max-Preview`、`zcode:GLM-5.3`、`qoder:Sonus` |
+| Qoder 桌面 | `QODER_CONFIG_DIR` 或 `QODERCN_CONFIG_DIR` 或 `QODER_PRODUCT_ID` | `qoder:HungerG`、`qodercn:Qwen-3.8-Max`、`qodercn:DeepSeek-Flash`、`zcode:GLM-5.3`、`qoder:Sonus` |
 | ZCode 桌面 | `ZCODE_SKILL_DIR` 或 `ZCODE_DESKTOP_CONTEXT_PROMPT_ENABLED` 或 `ZCODE_APP_VERSION` | 所有 `zcode:*` 组合；当前包括 `zcode:GLM-5.3` 与 `zcode:GLM-5.3-Flash` |
 | TRAE 国际版（仅 macOS） | 注入的 Skill 源文件路径 `~/.trae/skills/brain-worker/SKILL.md` | 无额外组合 |
 | TRAE CN（仅 macOS） | 注入的 Skill 源文件路径 `~/.trae-cn/skills/brain-worker/SKILL.md` | 无额外组合 |
@@ -43,7 +43,7 @@ TRAE 必须根据宿主提供的**实际注入 Skill 源文件路径**识别；�
 
 **无法确定宿主时必须 fail-closed：排除上表全部组合的并集**，并在回执中说明宿主未识别。绝不默认放行、绝不猜测宿主、绝不因为识别失败而放宽候选。
 
-构造本轮 `allowed_candidates` 时施加上表排除集，并在回执中记录 `host_excluded_candidates=[<本宿主实际排除的组合>]` 与 `host_identified_as=<qoder-desktop|zcode-desktop|trae-desktop|trae-cn-desktop|unknown>`，防止宿主递归启动自己或占用本宿主不可派发的通道。若引擎返回 `routing_required`，在下一次调用前必须再次检查目标组合是否命中当前宿主排除集；命中时不得调用该目标，应基于已过滤的 `allowed_candidates` 重新规划。
+构造本轮 `allowed_candidates` 时施加上表排除集，并在回执中记录 `host_excluded_candidates=[<本宿主实际排除的组合>]` 与 `host_identified_as=<qoder-desktop|zcode-desktop|trae-desktop|trae-cn-desktop|unknown>`，防止宿主递归启动自己或占用本宿主不可派发的通道。调用 `stage_selection.py` 时，对每个宿主排除组合重复传 `--host-excluded-candidate <精确 pool_key>`；用户明确收窄授权时，对每个授权排除组合重复传 `--authorization-excluded-candidate <精确 pool_key>`。AUTO 入口会校验 `allowed_candidates` 恰好等于当前 `allowed_pools` 减去这两类显式排除；漏传高优先池或复用旧清单时返回 `incomplete_auto_candidate_set`，不得改派或补猜。若引擎返回 `routing_required`，在下一次调用前必须再次检查目标组合是否命中当前宿主排除集；命中时不得调用该目标，应基于已过滤的 `allowed_candidates` 重新规划。
 
 排除集只收窄本轮候选，**绝不修改完整授权集合**。未列入排除集的其余已授权组合照常可接受派发，仍由引擎按优先级、时段、容量和限额裁决。
 
@@ -53,15 +53,16 @@ brain-worker 的派发档位是**全宿主共享的手动三档**：strong（强
 
 - 档位状态文件：`~/.brain-worker/dispatch-mode.json`（可用环境变量 `BRAIN_WORKER_DISPATCH_MODE_FILE` 覆盖）。浮窗手动切换后原子保存，**只影响之后的新派发**；已在途的任务绝不中断、追杀或改派，按原状态自然结束。
 - 缺文件、损坏 JSON、非法值或不可读路径时**安全回落 weak**，回执如实报出来源与错误短码，绝不把读取错误冒充成用户选过的档位。
-- 各档允许哪些精确池、按什么层序、受哪些时段门，**唯一数字来源是 `<engine_root>/scripts/dispatch_mode.py`**（`dispatch_pool`/`stage_selection`/浮窗统一消费，每次裁决现读）。本文不抄写任何池清单、层号、时段或容量数字；桌面宿主需要细节时读引擎代码或浮窗只读输出，绝不凭记忆复述。
-- 档位与守卫正交：限额短窗、容量、总守卫、工作区单写、权限门、失败轮转、Luna 禁用全部照旧；时段门依赖异常时按 fail-closed 处理（当作窗口关闭，绝不当作放行）。
+- 各档允许哪些精确池、按什么层序、受哪些时段门，**唯一数字来源是 `<engine_root>/scripts/dispatch_mode.py`**（`dispatch_pool`/`stage_selection`/浮窗统一消费，每次裁决现读）。本文不抄写任何池清单、层号、时段或容量数字。
+- 每一轮重新规划前，先运行 `<engine_root>/scripts/dispatch_mode.py --json`，把本次输出的 `allowed_pools` 作为当前档位候选全集；再与用户真实授权范围、宿主排除集求交集，最后才构造 `allowed_candidates`。禁止复用上一轮、历史回执、旧版本 Skill 或模型记忆中的候选列表；档位切换后必须重新运行。
+- 弱档按引擎回执的优先级推进；若回执标明某候选受时段门约束，必须按回执跳过或拒绝，绝不把弱档误当作无门队列。精确池清单、优先级与时段一律以引擎回执为准；容量、权限、入口缺失、授权边界、同轮失败轮转与工作区保护仍然生效。
 
 ## 其余规则一律以引擎为准
 
 优先级顺序、主力时段门、各池容量数字、池 key 清单、额度门禁、并发容量与在途保护，**全部由 `<engine_root>/scripts/` 下的共享代码强制执行，本文不重述、不摘要、不举例**。三个宿主调的是同一份代码，改一次全部生效；在本文里抄一份只会制造漂移。
 
 - 共享状态与浮窗：`<engine_root>/scripts/worker_status_widget.py --once` 的只读结果。
-- 阶段选择：`<engine_root>/scripts/stage_selection.py`。授权范围、工作区、权限需求和本轮失败候选必须来自当前任务事实。宿主排除集由本文在构造 `allowed_candidates` 时施加，该入口没有对应的命令行开关。
+- 阶段选择：`<engine_root>/scripts/stage_selection.py`。授权范围、工作区、权限需求和本轮失败候选必须来自当前任务事实。宿主排除集在每个 `--host-excluded-candidate` 中显式登记，用户授权排除在每个 `--authorization-excluded-candidate` 中登记；AUTO 候选集不完整即拒绝，绝不静默下探。
 - 正式派发：只用所选执行器已有的正式 `*_direct.py` 入口。先读该入口的 `--help` 和 `<engine_root>/references/` 中对应文件，再构造参数；不凭经验混用 `--tools` 与 `--allowed-tools`。
 - 执行器约束细节按需读取 `<engine_root>/references/`。不要一次性读取完整的大型主 Skill，也不要把历史事故段落当成当前状态。
 
@@ -76,7 +77,7 @@ brain-worker 的派发档位是**全宿主共享的手动三档**：strong（强
 
 以下几条是宿主行为规范，在共享代码里没有强制点，因此必须在此保留；它们与 canonical 主 Skill 同源，由测试守卫防止静默漂移。
 
-1. 每轮正式启动前必须向用户显示：`本轮牛马：执行器／请求模型；阶段目标；状态：准备派发。` 真正提交后显示“已提交”；预检拒绝则显示“未派发”和原始原因。
+1. 每轮正式启动前必须向用户显示：`本轮牛马：执行器／请求模型；阶段目标；状态：准备派发。` 真正提交后显示“已提交”；预检拒绝则显示“未派发”和原始原因。`dispatch_mode.py --json` 读取失败或输出缺少 `allowed_pools` 时不得凭旧列表派发，应如实报告并停止本轮规划。
 2. Luna 已删除并强制禁用，任何容量或等待状态都不得启动 Luna。
 3. 只保存真实证据：request、进程终态、原始 stdout/stderr、报告、工具事件和产物回读。模型自述、退出码 0、格式合格或测试数量都不能单独证明工程完成。
 4. 首次权限拒绝即停止当前受影响调用并保存证据；在已有授权范围内修正配置或重新裁决，不把内部错误升级成整个用户任务暂停。

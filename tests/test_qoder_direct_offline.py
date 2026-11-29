@@ -19,6 +19,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import time
@@ -123,29 +124,33 @@ def main() -> int:
 
     # ---------- build_argv 与 round-01 已验证真实 argv 等价 ----------
     # Public portable fixture retains the verified official argument shape.
-    round01 = {'workspace': str(RUN_DIR), 'model_requested': 'Qwen3.8-Flash', 'tools': 'Read', 'resume_session_id': None,
-               'argv': [cfg['node'], cfg['qodercli'], '--cwd', str(RUN_DIR), '--model', 'Qwen3.8-Flash', '--tools', 'Read',
-                        '--permission-mode', 'dont_ask', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}',
-                        '--output-format', 'json', '-p', '--allowed-tools', 'Read']}
-    argv01 = round01['argv']
-    built = qd.build_argv({'node': argv01[0], 'qodercli': argv01[1]},
+    round01 = {'workspace': str(RUN_DIR), 'model_requested': 'Qwen3.8-Flash', 'tools': 'Read',
+               'worker_args': ['--print', '--output-format', 'stream-json', '--input-format', 'stream-json',
+                               '--cwd', str(RUN_DIR), '--model', 'Qwen3.8-Flash', '--tools', 'Read',
+                               '--permission-mode', 'dont_ask', '--permission-prompt-tool', 'stdio',
+                               '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}',
+                               '--allowed-tools', 'Read']}
+    worker_args = round01['worker_args']
+    built = qd.build_argv({'node': cfg['node'], 'qodercli': cfg['qodercli']},
                           round01['workspace'], round01['model_requested'],
-                          round01['tools'], round01['resume_session_id'])
-    check('build_argv matches official argument-shape fixture',
-          built == argv01, f'built={built}')
-    built_cfg = qd.build_argv(qd.load_entry_config(entry_file),
-                              round01['workspace'], round01['model_requested'],
-                              round01['tools'], None)
-    check('build_argv from isolated entry config equals fixture argv',
-          built_cfg == argv01, f'built={built_cfg}')
-    with_resume = qd.build_argv({'node': argv01[0], 'qodercli': argv01[1]},
+                          round01['tools'], None)
+    check('build_argv matches official daemon worker argument fixture',
+          built == worker_args, f'built={built}')
+    check('build_argv from isolated entry config equals worker fixture',
+          qd.build_argv(qd.load_entry_config(entry_file), round01['workspace'],
+                        round01['model_requested'], round01['tools'], None) == worker_args)
+    check('International HungerG uses official hmodel transport id',
+          qd.resolve_qoder_model_id('HungerG') == 'hmodel'
+          and qd.build_argv(cfg, str(RUN_DIR), 'HungerG', 'Read', None)[8] == 'hmodel')
+    check('native and Node CLI daemon launch shapes',
+          qd.build_daemon_argv({'cli': '/abs/qoder'}) == ['/abs/qoder', '--sdk']
+          and qd.build_daemon_argv({'node': cfg['node'], 'qodercli': cfg['qodercli']})
+          == [cfg['node'], cfg['qodercli'], '--sdk'])
+    with_resume = qd.build_argv({'node': cfg['node'], 'qodercli': cfg['qodercli']},
                                 round01['workspace'], round01['model_requested'],
                                 '', 'sess-abc')
     check('build_argv resume appends official --resume flag',
-          with_resume[:len(with_resume) - 2] == qd.build_argv(
-              {'node': argv01[0], 'qodercli': argv01[1]},
-              round01['workspace'], round01['model_requested'], '', None)
-          and with_resume[-2:] == ['--resume', 'sess-abc'], with_resume[-4:])
+          with_resume[-2:] == ['--resume', 'sess-abc'], with_resume[-4:])
 
     # ---------- analyze_report ----------
     stage_id = 'BW-QODER-DIRECT-02-OFFTEST'
@@ -188,6 +193,8 @@ def main() -> int:
     report_path = RUN_DIR / 'stub-report.txt'
     report_path.write_text(report, encoding='utf-8')
 
+    store_paths = []
+
     def run_transport(mode, out_dir, stage=stage_id):
         env = os.environ.copy()
         env['STUB_MODE'] = mode
@@ -197,8 +204,9 @@ def main() -> int:
         mode_file = RUN_DIR / 'dispatch-mode.json'
         mode_file.write_text(json.dumps({'mode': 'medium'}), encoding='utf-8')
         env['BRAIN_WORKER_DISPATCH_MODE_FILE'] = str(mode_file)
-        env['BRAIN_WORKER_DISPATCH_STORE'] = str(
-            RUN_DIR / f'dispatch-{uuid.uuid4().hex}.sqlite3')
+        store_path = RUN_DIR / f'dispatch-{uuid.uuid4().hex}.sqlite3'
+        store_paths.append(store_path)
+        env['BRAIN_WORKER_DISPATCH_STORE'] = str(store_path)
         cmd = [sys.executable, wrapper,
                '--workspace', str(work), '--prompt-file', str(prompt_path),
                '--output-dir', str(out_dir), '--config', str(stub_cfg_path)]
@@ -230,10 +238,11 @@ def main() -> int:
           and rs['sections_found'] == 9 and rs['closing_line_present'] is True,
           json.dumps(rs, ensure_ascii=False)[:400])
     req = json.loads((out_ok / 'request.json').read_text(encoding='utf-8'))
-    check('e2e-ok request.json records stage/runtime/argv/prompt hash',
+    check('e2e-ok request.json records stage/runtime/daemon/worker/prompt hash',
           req['stage'] == stage_id and req['runtime']['qodercli'].endswith('stub_qodercli.py')
-          and req_runtime_argv(req) and len(req['prompt_sha256']) == 64,
-          json.dumps({k: req[k] for k in ('stage', 'runtime')}, ensure_ascii=False))
+          and req['argv'][-1] == '--sdk' and req_runtime_argv(req)
+          and len(req['prompt_sha256']) == 64,
+          json.dumps({k: req[k] for k in ('stage', 'runtime', 'transport')}, ensure_ascii=False))
 
     out_bad = RUN_DIR / 'e2e-badstop'
     r = run_transport('bad_stop', out_bad)
@@ -241,6 +250,13 @@ def main() -> int:
     check('e2e-badstop exit 3 and protocol failure',
           r.returncode == 3 and summary['protocol_success'] is False,
           f'rc={r.returncode}, stop_reason={summary.get("stop_reason")}')
+    with sqlite3.connect(store_paths[-1]) as conn:
+        attempt = conn.execute('SELECT state, terminal, success FROM attempts').fetchone()
+    check('failed protocol settles attempt with success zero',
+          attempt == ('finished', 'finished', 0)
+          and summary['capacity_released'] is True
+          and summary['capacity_success'] is False,
+          {'attempt': attempt, 'summary': summary})
 
     out_case3 = RUN_DIR / 'e2e-case3'
     r = run_transport('empty', out_case3)
@@ -286,12 +302,13 @@ def main() -> int:
 
 def req_runtime_argv(req: dict) -> bool:
     """request.json 的 argv 应为 [node, qodercli, ...官方旗标]，与 build_argv 形状一致。"""
-    argv = req['argv']
-    return (argv[0] == req['runtime']['node']
-            and argv[1] == req['runtime']['qodercli']
-            and '--permission-mode' in argv and 'dont_ask' in argv
-            and '--output-format' in argv and 'json' in argv
-            and argv[-1] == '-p')
+    worker = req['transport']['worker_args']
+    return (req['argv'][-1] == '--sdk'
+            and worker[0] == '--print'
+            and worker[worker.index('--permission-mode') + 1] == 'dont_ask'
+            and worker[worker.index('--permission-prompt-tool') + 1] == 'stdio'
+            and worker[worker.index('--output-format') + 1] == 'stream-json'
+            and worker[worker.index('--input-format') + 1] == 'stream-json')
 
 
 if __name__ == '__main__':

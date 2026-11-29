@@ -2,11 +2,11 @@
 
 > **当前状态（2026-10-18，BW-CODEBUDDY-GLM-FALLBACK-20261018 + BW-WORKER-WIDGET-20261018-S3；
 > 2026-10-19 BW-LIMIT30-20261019-S3 覆盖旧 GLM 证据门——明确新要求覆盖旧条件，历史证据不改写）：
-> 恢复两个精确模型，二者不共享名额、各自独立物理 1 槽，物理总 14。**
-> - `codebuddy:deepseek-v4.1-flash`：最高优先主力，无时段门；
-> - `codebuddy:glm-5.3-flash`：低层补位，层序在 ZCode 之后、两区 Qwen3.8-Flash 之前；
+> 恢复两个精确模型，二者不共享名额、各自独立物理 1 槽。当前物理总容量 18，`ALL_POOL_KEYS` 12 池容量和 17；DeepSeek 仅历史登记，GLM 为 weak 第 4 层。下文旧总 17/容量和 16 为历史。
+> - `codebuddy:deepseek-v4.1-flash`：物理登记 1 槽、无时段门；**2026-11-16 起三档均不参与新派**（`mode_excluded`），旧在途照常结算；
+> - `codebuddy:glm-5.3-flash`：**弱档层=4**（OpenCode DeepSeek 之后、Claude 之前），strong/medium 不参与；
 >   **与 DeepSeek 额度独立，缺省候选即含，不再要求"当轮 DeepSeek 已真实失败且当轮
->   `summary.json` 带明确 429/额度证据"前置门**（容量各 1 独立槽与优先级均不变）。
+>   `summary.json` 带明确 429/额度证据"前置门**（容量 1 独立槽不变）。
 >
 > 正式可执行传输只在 `scripts/codebuddy_live.py`：由 `scripts/codebuddy_direct.py` 的 `main()`
 > 在 `--model` 精确等于上述两个模型之一时惰性移交；`--codebuddy-quota-evidence`（BW-LIMIT30-20261019-S3
@@ -22,14 +22,9 @@
 
 ## 当前正式入口（codebuddy_live，两个精确模型）
 
-- 池与优先级：两个逻辑模型**各自独立物理 `capacity=1`、互不占位互斥**（BW-WORKER-WIDGET-
-  20261018-S3 用户 2026-10-18 最新明确；旧「共用同一物理 1 槽」口径作废、仅属历史）；
-  `deepseek-v4.1-flash` 为 AUTO 最高层，`glm-5.3-flash` 为 ZCode 之后、两区 Flash 之前的
-  低层补位。不同工作区两模型可并发各 1 在途；同模型第 2 个
+- 池与优先级：两个逻辑模型**各自独立物理 `capacity=1`、互不占位互斥**（旧「共用同一物理 1 槽」口径作废、仅属历史）。当前只有 `glm-5.3-flash` 参与 weak、层=4；`deepseek-v4.1-flash` 仅保留 1 槽物理登记，三档均不新派。不同工作区两模型的历史在途可各计 1，同模型第 2 个
   `reserved`/`running`/`unknown` 仍拒绝；一个结束只释放自己的槽。显式 `executor='codebuddy'`
-  只认这两个精确组合，绝不跨模型回退。总配置 14；BW-CUSTOM-MAX-RESUME-20261018-S1 已解除
-  CN 自定义 Max 暂停（自定义 2 槽；历史暂停期上限 11 属
-  当时状态）。Max 层内自定义先于两内置。
+  只认这两个精确组合，绝不跨模型回退。**当前物理总容量 18，`ALL_POOL_KEYS` 12 池/17 槽**；旧总 14、CN Max 旧恢复顺序与“DeepSeek AUTO 最高层”均属历史，不指导当前派发。
 - 额度独立（BW-LIMIT30-20261019-S3 覆盖旧"当轮证据"条件）：GLM 与 deepseek-v4.1-flash
   额度独立，规划/正式入口/池**不再要求**本轮 `round_failed_candidates` 含 DeepSeek、也不再
   要求 `--codebuddy-quota-evidence` / `codebuddy_quota_evidence` 复验通过；该参数若保留仅作
@@ -70,10 +65,9 @@
   生成）。缺失、无值、空白或重复均由 wrapper 输出 `source=codebuddy_direct`、
   `reason=task_id_required`、退出 2；不进入 live，不读取配置/提示词、不建目录、不认领或派发。
 
-当前公开入口示例（task-id 必须来自主脑本轮授权；工具清单按授权填写）：
+当前公开入口示例（task-id 必须来自主脑本轮授权；工具清单按授权填写；只有 GLM 当前可新派）：
 
 ```text
-python scripts/codebuddy_direct.py --model deepseek-v4.1-flash --task-id <本轮任务标识> --workspace <项目绝对路径> --prompt-file <UTF-8提示词绝对路径> --output-dir <不存在的新证据目录> --stage <阶段编号> --tools <本轮已授权工具逗号清单>
 python scripts/codebuddy_direct.py --model glm-5.3-flash --task-id <本轮任务标识> --workspace <项目绝对路径> --prompt-file <UTF-8提示词绝对路径> --output-dir <不存在的新证据目录> --stage <阶段编号> --tools <本轮已授权工具逗号清单>
 ```
 
@@ -87,11 +81,9 @@ python scripts/codebuddy_direct.py --model glm-5.3-flash --task-id <本轮任务
 
 ## 历史直连调用形状（仅存档）
 
-以下为**历史直连形状（仅存档）**；现在**只有** `--model deepseek-v4.1-flash` 或
-`--model glm-5.3-flash`（后者 BW-LIMIT30-20261019-S3 起不再需要 `--codebuddy-quota-evidence`，
-该参数仅兼容保留）会经
-`codebuddy_direct.main()` 移交 `codebuddy_live.main()`（新增 `--task-id`，证据/容量/超时
-参数见该入口 `--help`），其它模型仍被生产入口固定拒绝。历史形状只作解析档案：
+以下为**历史直连形状（仅存档）**；生产 wrapper 只对精确 `deepseek-v4.1-flash` 或 `glm-5.3-flash`
+移交 `codebuddy_live.main()`，但当前只有 GLM 可新派，DeepSeek 仅保留历史登记与在途结算。
+`--codebuddy-quota-evidence` 仅兼容保留；其它模型仍被生产入口固定拒绝。历史形状只作解析档案：
 
 ```text
 # 旧模型历史形状；当前两个精确模型须使用上方带 task-id 的正式示例。

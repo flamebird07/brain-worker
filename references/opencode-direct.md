@@ -1,7 +1,8 @@
 # OpenCode CLI 正式直连入口（opencode-direct，BW-OPENCODE-20261019-S1/S3）
 
-正式入口 `scripts/opencode_direct.py` 只服务
-`opencode:deepseek-v4.1-flash-free`，独立 1 槽。
+正式入口 `scripts/opencode_direct.py` 服务两个精确模型，各独立 1 槽：
+`opencode-go:hungerg-free`（弱档层1，provider `opencode-go`）与
+`opencode:deepseek-v4.1-flash-free`（弱档层3，provider `opencode`）。
 `opencode:glm-5.3-flash-free` 已于 2026-11-27 退役，旧记录仍可结算。
 
 ## 无进展看门狗（BW-DISPATCH-WAIT-20261019-S1）
@@ -14,9 +15,11 @@
 
 ## 精确模型硬门
 
-- 传入 `--model deepseek-v4.1-flash-free`，CLI 收到 `opencode/deepseek-v4.1-flash-free`。
+- 传入 `--model deepseek-v4.1-flash-free` 时 CLI 收到 `opencode/deepseek-v4.1-flash-free`；
+  传入 `--model hungerg-free` 时 CLI 收到 `opencode-go/hungerg-free`。
 - 其它模型在读配置、创建输出目录、申请容量或启动进程前以 `cli_model_rejected` 拒绝，退出码 2。
-- DeepSeek 在弱档排第一，无时段门或 CodeBuddy 额度前提，仍受国内总容量、
+- 弱档层序：OpenCode Go HungerG Free 排第一（层1），OpenCode DeepSeek 排第三（层3）；
+  两者均无时段门或 CodeBuddy 额度前提，仍受国内总容量、
   task ID 去重、同一工作区单写与 unknown 保占位约束。见 [全局派工](global-dispatch.md)。
 
 ## 工作区与快照
@@ -30,7 +33,7 @@
 
 ## CLI 形态与传输
 
-- argv：`<executable> run --pure --model opencode/<ID> --format json`，`shell=False`；
+- argv：`<executable> run --pure --model <provider>/<ID> --format json`，`shell=False`；
   `--pure` 禁外部插件。
 - **完整九节契约 + 任务原文经 stdin 发送**（`prompt_contract` 组合后的 payload 原字节，
   不裁剪、不进 argv）；每个 run 恰好一次 `communicate(input=payload, timeout=...)`。
@@ -130,7 +133,7 @@ sent_payload SHA-256、entry 配置摘要、`no_paid_fallback:true`、真实起�
 ```text
 python scripts/opencode_direct.py --workspace <abs ws> --prompt-file <abs> \
   --output-dir <abs, must not exist> --stage S --task-id T \
-  --model deepseek-v4.1-flash-free|glm-5.3-flash-free \
+  --model deepseek-v4.1-flash-free|hungerg-free \
   [--config <entry.json>] [--dispatch-claim TOKEN] [--dispatch-store <abs>] \
   [--dispatch-plan <json>] [--active-tasks <json>] [--timeout-seconds N]
 ```

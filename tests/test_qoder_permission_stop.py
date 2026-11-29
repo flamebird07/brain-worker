@@ -31,6 +31,7 @@ kill 表面（任务书允许的必要 fixture 调整），生产监视路径不
 """
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import io
 import json
@@ -44,6 +45,8 @@ from dispatch_mode_support import dispatch_mode  # noqa: E402
 
 import unittest
 from contextlib import closing, redirect_stdout
+from datetime import datetime, timezone
+from unittest.mock import patch
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -72,6 +75,8 @@ _REAL_DENIED_TEXT = ('Error: This action needs approval, and the "Don\'t ask" pe
 _LEGACY_DENIED_TEXT = 'Permission to use Write has been denied under dont_ask permission mode.'
 # 现场布局：config_dir/projects/<workspace-key>/<sessionId>.jsonl（不是 projects/<sid>.jsonl）。
 _WORKSPACE_KEY = 'synthetic-workspace-key'
+# 上海 23:00：CN Qwen Max 夜窗内，固定时钟避免白天误拒。
+_CN_NIGHT_T0 = datetime(2026, 10, 8, 15, 0, 0, tzinfo=timezone.utc)
 
 
 def _session_file(config_dir, session_id, workspace_key=_WORKSPACE_KEY):
@@ -116,7 +121,8 @@ def _tool_result_event(text, *, is_error=True, session_id=_SID, cwd='/abs/ws'):
 # ---------------------------------------------------------------------------
 class CnBareMutationRuleGateTests(unittest.TestCase):
     CFG = {'cli': '/abs/qodercn.exe', 'config_dir': '/abs/cfg',
-           'model_ids': {'DeepSeek-Flash': 'real-id-123'}}
+           'model_ids': {'Qwen-3.8-Max': 'real-id-cn-max',
+                                      'DeepSeek-Flash': 'real-id-123'}}
 
     def _build(self, **kw):
         sid = kw.pop('session_id', None)
@@ -211,7 +217,8 @@ class _CnMainBase(unittest.TestCase):
         (cfg_dir / 'projects').mkdir(parents=True, exist_ok=True)
         cfg = self.tmp / (tag + '-entry.json')
         cfg.write_text(json.dumps({'cli': str(cli), 'config_dir': str(cfg_dir),
-                                   'model_ids': {'DeepSeek-Flash': 'real-id-123'}}),
+                                   'model_ids': {'Qwen-3.8-Max': 'real-id-cn-max',
+                                      'DeepSeek-Flash': 'real-id-123'}}),
                        encoding='utf-8')
         return cfg, cfg_dir
 
@@ -227,15 +234,60 @@ class _CnMainBase(unittest.TestCase):
         return ['--runtime', 'qodercn', '--cn-config', str(cfg),
                 '--workspace', str(ws), '--prompt-file', str(pf),
                 '--output-dir', str(out), '--stage', 'BW-CN-PERM-STOP-' + tag,
-                # BW-WEAK-RESTRUCTURE-20261116：CN Qwen3.8-Flash 无档可派——机制测试改用
-                # CN 内置 Qwen4-Max-Preview（strong 可派）。
-                '--model', 'Qwen4-Max-Preview', '--task-id', 'T-' + tag,
+                # CN 自定义 Max 是 weak-only 夜间池；run_main 固定 weak 与夜窗。
+                '--model', 'Qwen-3.8-Max', '--task-id', 'T-' + tag,
                 '--dispatch-store', self.store, *extra]
 
+    def claimed_argv(self, tag, cfg, ws, pf, out, extra=()):
+        """为需要到达真实 Popen 的用例建立规划后的精确 CN Max claim。
+
+        静态拒绝用例仍走无 claim 入口并断言零 attempt；这里只给监视/终止用例
+        提供与 dispatch-plan 相同的 weak-only 夜间预留，不绕过 token 身份校验。
+        """
+        stage = 'BW-CN-PERM-STOP-' + tag
+        digest = hashlib.sha256(pf.read_bytes()).hexdigest()
+        with dispatch_mode('weak'), \
+                patch.object(qd.dp, 'utcnow', return_value=_CN_NIGHT_T0), \
+                patch.object(qd.dp.dm, 'night_window_open', return_value=True):
+            self._fill_weak_above_cn_max(tag)
+            reserved = qd.dp.reserve(
+                self.store, task_id='T-' + tag, runtime='qodercn',
+                model='Qwen-3.8-Max', workspace=str(ws.resolve()),
+                prompt_sha256=digest, stage=stage, executor='qodercn',
+                quota_store=str(self.tmp / 'quota-absent.sqlite3'),
+                now=_CN_NIGHT_T0, _planned_mode='weak')
+        self.assertTrue(reserved.get('allowed'), reserved)
+        self.assertEqual(reserved.get('pool_key'), 'qodercn:Qwen-3.8-Max', reserved)
+        return self.base_argv(tag, cfg, ws, pf, out,
+                              ['--dispatch-claim', reserved['token'], *extra])
+
+    def _fill_weak_above_cn_max(self, tag):
+        """仅正向用例：按 weak 纯队列填满 CN Max 之前的六槽。
+
+        这里只做临时 SQLite reserve，不启动 CLI；拒绝规则用例不调用，因而仍须在
+        config/容量 claim/Popen 前拒绝并保持零 attempt。
+        """
+        target = qd.dp.CN_CUSTOM_MAX_POOL_KEY
+        for pk in qd.dp.WEAK_POOL_KEYS:
+            if pk == target:
+                break
+            runtime, model = pk.split(':', 1)
+            for index in range(qd.dp.capacity_for(pk)):
+                task_id = f'T-{tag}-above-{runtime}-{model}-{index}'
+                workspace = self.tmp / ('ws-' + task_id)
+                workspace.mkdir(exist_ok=True)
+                out = qd.dp.reserve(
+                    self.store, task_id=task_id, runtime=runtime, model=model,
+                    workspace=str(workspace.resolve()),
+                    prompt_sha256='f' * 64, stage='BW-CN-PERM-STOP-FILL',
+                    now=_CN_NIGHT_T0, executor=runtime)
+                self.assertTrue(out['allowed'], out)
+
     def run_main(self, argv):
-        # BW-WEAK-RESTRUCTURE-20261116：Qwen4-Max-Preview 已移出弱档——机制测试固定
-        # strong 档（无时段门）。
-        with dispatch_mode('strong'):
+        # 固定夜间时钟，只隔离与权限机制无关的 Max 时段门。
+        with dispatch_mode('weak'), \
+                patch.object(qd.dp, 'utcnow', return_value=_CN_NIGHT_T0), \
+                patch.object(qd.dp.dm, 'night_window_open', return_value=True):
             return self._run_main_inner(argv)
 
     def _run_main_inner(self, argv):
@@ -303,18 +355,19 @@ class CnMainBareRuleRefusalTests(_CnMainBase):
             raise RuntimeError('sentinel: reached Popen (mutation gate passed)')
 
         qd.subprocess.Popen = recording_popen
-        rc, _printed = self.run_main(self.base_argv(
+        rc, _printed = self.run_main(self.claimed_argv(
             'edit-ok', cfg, ws, pf, out,
             ['--tools', 'Read,Write', '--allowed-tools', 'Edit(/nested/created.txt)']))
         self.assertIn('argv', captured, f'gate must not block scoped Edit rules (rc={rc})')
-        argv = captured['argv']
+        self.assertEqual(captured['argv'][-1], '--sdk')
+        request = json.loads((out / 'request.json').read_text(encoding='utf-8'))
+        argv = request['transport']['worker_args']
         rules = [argv[i + 1] for i, a in enumerate(argv) if a == '--allowed-tools']
         self.assertEqual(rules, ['Edit(/nested/created.txt)'])
         self.assertEqual(argv[argv.index('--tools') + 1], 'Read,Write')
         self.assertIn('--session-id', argv)
         sid = argv[argv.index('--session-id') + 1]
         self.assertTrue(qpw.is_safe_session_id(sid))
-        request = json.loads((out / 'request.json').read_text(encoding='utf-8'))
         self.assertEqual(request['cn_session_watch']['session_id'], sid)
         self.assertEqual(request['cn_session_watch']['source'], 'generated')
 
@@ -345,66 +398,40 @@ class InternationalUnchangedTests(unittest.TestCase):
                 self.addCleanup(os.environ.pop, k, None)
             else:
                 self.addCleanup(os.environ.__setitem__, k, v)
-        node = tmp / 'node'
-        node.write_text('stub', encoding='utf-8')
-        cli = tmp / 'qodercli.js'
-        cli.write_text('stub', encoding='utf-8')
+        report = tmp / 'report.txt'
+        report.write_text('synthetic result', encoding='utf-8')
         cfg = tmp / 'entry.json'
-        cfg.write_text(json.dumps({'node': str(node), 'qodercli': str(cli)}),
+        cfg.write_text(json.dumps({'node': sys.executable,
+                                   'qodercli': str(HERE / 'stub_qodercli.py')}),
                        encoding='utf-8')
         ws = tmp / 'ws'
         ws.mkdir()
         pf = tmp / 'prompt.txt'
-        pf.write_text('BW-CN-PERMISSION-STOP 国际不变用例', encoding='utf-8')
+        pf.write_text('BW-CN-PERMISSION-STOP international fixture', encoding='utf-8')
         out = tmp / 'out-intl'
-        captured = {}
-
-        class _IntlChild:
-            def __init__(self):
-                self.pid = 616161
-                self.returncode = 0
-
-            def communicate(self, input=None):
-                return (None, None)
-
-        real_identity = qd.dp.process_identity
-
-        def _identity(pid, platform=None):
-            try:
-                if int(pid) == 616161:
-                    return {'pid': pid, 'state': 'dead', 'created': None}
-            except (TypeError, ValueError):
-                pass
-            return real_identity(pid, platform)
-
-        def recording_popen(argv, *a, **k):
-            captured['argv'] = argv
-            return _IntlChild()
-
-        real_popen = qd.subprocess.Popen
-        qd.dp.process_identity = _identity
-        self.addCleanup(setattr, qd.dp, 'process_identity', real_identity)
-        qd.subprocess.Popen = recording_popen
+        old = sys.argv
+        sys.argv = ['qoder_direct.py', '--runtime', 'qoder', '--config', str(cfg),
+                    '--workspace', str(ws), '--prompt-file', str(pf),
+                    '--output-dir', str(out), '--stage', 'BW-CN-PERM-STOP-INTL',
+                    '--model', 'HungerG', '--task-id', 'T-intl',
+                    '--dispatch-store', str(tmp / 'pool.sqlite3'),
+                    '--tools', 'Read,Write', '--allowed-tools', 'Read',
+                    '--allowed-tools', 'Write']
+        printed = io.StringIO()
+        old_report = os.environ.get('STUB_REPORT_FILE')
+        os.environ['STUB_REPORT_FILE'] = str(report)
         try:
-            old = sys.argv
-            sys.argv = ['qoder_direct.py', '--runtime', 'qoder', '--config', str(cfg),
-                        '--workspace', str(ws), '--prompt-file', str(pf),
-                        '--output-dir', str(out), '--stage', 'BW-CN-PERM-STOP-INTL',
-                        '--model', 'Qwen4-Max-Preview', '--task-id', 'T-intl',
-                        '--dispatch-store', str(tmp / 'pool.sqlite3'),
-                        '--tools', 'Read,Write', '--allowed-tools', 'Read',
-                        '--allowed-tools', 'Write']
-            printed = io.StringIO()
-            try:
-                with dispatch_mode('strong'), redirect_stdout(printed):
-                    rc = qd.main()
-            finally:
-                sys.argv = old
+            with dispatch_mode('strong'), redirect_stdout(printed):
+                rc = qd.main()
         finally:
-            qd.subprocess.Popen = real_popen
-        self.assertEqual(rc, 3, printed.getvalue())  # 空 stdout → 解析失败，但协议路径走完
-        self.assertNotIn('--session-id', captured['argv'])
+            sys.argv = old
+            if old_report is None:
+                os.environ.pop('STUB_REPORT_FILE', None)
+            else:
+                os.environ['STUB_REPORT_FILE'] = old_report
+        self.assertEqual(rc, 0, printed.getvalue())
         request = json.loads((out / 'request.json').read_text(encoding='utf-8'))
+        self.assertNotIn('--session-id', request['transport']['worker_args'])
         self.assertNotIn('cn_session_watch', request)
         self.assertFalse((out / 'permission-stop.json').exists())
         summary = json.loads((out / 'summary.json').read_text(encoding='utf-8'))
@@ -780,7 +807,8 @@ class _WatchFakeChild:
             return (None, None)
         self._write_events()
         if self._hold:
-            self._stopped.wait(timeout=5)
+            while self.returncode is None and not self._stopped.wait(timeout=0.01):
+                pass
         self._finish(0)
         return (None, None)
 
@@ -799,6 +827,69 @@ class _WatchFakeChild:
 
     def kill(self):
         self.terminate()
+
+
+class _WatchDaemon:
+    def __init__(self, argv, child, output_dir):
+        self.argv = list(argv)
+        self.child = child
+        self.output_dir = output_dir
+        self.session_id = child._session_id()
+        self.system_init = {'type': 'system', 'subtype': 'init'}
+        self.permission_denials = []
+        self.lifecycle = []
+        self.result = None
+        self.error = None
+        self.watch_denial_observed = False
+
+    @property
+    def pid(self):
+        return self.child.pid
+
+    def start(self):
+        return self
+
+    def run(self, prompt, contract, worker_args, **kwargs):
+        self.child._argv = list(worker_args)
+        self.session_id = self.child._session_id()
+        errors = []
+
+        def execute():
+            try:
+                self.child.communicate()
+            except Exception as exc:
+                errors.append(exc)
+
+        thread = threading.Thread(target=execute, daemon=True)
+        thread.start()
+        on_tick = kwargs.get('on_tick')
+        while thread.is_alive():
+            denial = on_tick() if on_tick is not None else None
+            if denial is not None:
+                if self.child.poll() is None:
+                    self.watch_denial_observed = True
+                    self.child.terminate()
+                thread.join(timeout=2)
+                break
+            thread.join(timeout=0.01)
+        if on_tick is not None:
+            on_tick()
+        if errors:
+            raise errors[0]
+        if self.child._envelope is not None and not self.child.terminated:
+            self.result = {**self.child._envelope, 'session_id': self.session_id}
+            output = self.output_dir / 'stdout.json'
+            output.write_text(json.dumps(self.result, ensure_ascii=False), encoding='utf-8')
+        if self.child.terminated and self.child.returncode is None:
+            raise RuntimeError('permission watch terminated daemon')
+        if self.child.terminated and self.child._envelope is None:
+            raise RuntimeError('permission watch terminated daemon')
+
+    def close(self):
+        pass
+
+    def terminate(self):
+        self.child.terminate()
 
 
 class CnMainWatchTests(_CnMainBase):
@@ -825,18 +916,21 @@ class CnMainWatchTests(_CnMainBase):
                        release=True, events_after_exit=False):
         holder = {}
 
-        def popen(argv, *a, **k):
+        real_daemon = qd.qdaemon.DaemonSession
+
+        def daemon(argv, **kwargs):
             self.calls.append(argv)
-            child = _WatchFakeChild(self.CHILD_PID, argv, k.get('stdout'), str(cfg_dir),
+            child = _WatchFakeChild(self.CHILD_PID, argv, None, str(cfg_dir),
                                     events=events, envelope=envelope, hold=hold,
                                     release_on_terminate=release,
                                     events_after_exit=events_after_exit,
                                     on_exit=self._child_died)
             holder['child'] = child
             self._child_alive = True
-            return child
+            return _WatchDaemon(argv, child, kwargs['output_dir'])
 
-        qd.subprocess.Popen = popen
+        qd.qdaemon.DaemonSession = daemon
+        self.addCleanup(setattr, qd.qdaemon, 'DaemonSession', real_daemon)
         return holder
 
     def _child_died(self):
@@ -851,7 +945,7 @@ class CnMainWatchTests(_CnMainBase):
         ws, pf, out = self.make_case('stop')
         holder = self._install_child(
             cfg_dir, events=[_denial_event(cwd=str(ws))], hold=True)
-        rc, printed = self.run_main(self.base_argv(
+        rc, printed = self.run_main(self.claimed_argv(
             'stop', cfg, ws, pf, out, ['--tools', 'Read,Write',
                                        '--allowed-tools', 'Edit(/nested/created.txt)']))
         self.assertEqual(rc, 3, printed)
@@ -894,7 +988,7 @@ class CnMainWatchTests(_CnMainBase):
         ws, pf, out = self.make_case('natural')
         self._install_child(cfg_dir, events=[_denial_event(cwd=str(ws))],
                             envelope=self._success_envelope(), events_after_exit=True)
-        rc, printed = self.run_main(self.base_argv(
+        rc, printed = self.run_main(self.claimed_argv(
             'natural', cfg, ws, pf, out, ['--tools', 'Read,Write',
                                           '--allowed-tools',
                                           'Edit(/nested/created.txt)']))
@@ -916,7 +1010,7 @@ class CnMainWatchTests(_CnMainBase):
         real_grace = qpw.STOP_GRACE_SECONDS
         qpw.STOP_GRACE_SECONDS = 0.15  # 仅缩短测试等待；生产行为不变
         try:
-            rc, printed = self.run_main(self.base_argv(
+            rc, printed = self.run_main(self.claimed_argv(
                 'unknown', cfg, ws, pf, out,
                 ['--tools', 'Read,Write',
                  '--allowed-tools', 'Edit(/nested/created.txt)']))
@@ -941,7 +1035,7 @@ class CnMainWatchTests(_CnMainBase):
                                 'command not found: pytest (exit code 1)',
                                 is_error=True, cwd=str(ws))],
                             envelope=self._success_envelope())
-        rc, printed = self.run_main(self.base_argv(
+        rc, printed = self.run_main(self.claimed_argv(
             'normal-err', cfg, ws, pf, out, ['--tools', 'Read,Write',
                                              '--allowed-tools',
                                              'Edit(/nested/created.txt)']))
@@ -970,7 +1064,7 @@ class CnMainWatchTests(_CnMainBase):
                                    'resume_verifiable': True}), encoding='utf-8')
         self._install_child(cfg_dir, events=[],
                             envelope=self._success_envelope())
-        rc, printed = self.run_main(self.base_argv(
+        rc, printed = self.run_main(self.claimed_argv(
             'resume', cfg, ws, pf, out,
             ['--resume-session-id', _SID, '--resume-source', str(src)]))
         self.assertEqual(rc, 0, printed)
@@ -979,9 +1073,9 @@ class CnMainWatchTests(_CnMainBase):
         self.assertEqual(request['cn_session_watch']['source'], 'resume')
         self.assertEqual(request['cn_session_watch']['session_id'], _SID)
         self.assertGreater(request['cn_session_watch']['baseline_bytes'], 0)
-        argv = self.calls[0]
-        self.assertEqual(argv[argv.index('--resume') + 1], _SID)
-        self.assertNotIn('--session-id', argv)
+        worker_args = request['transport']['worker_args']
+        self.assertEqual(worker_args[worker_args.index('--resume') + 1], _SID)
+        self.assertNotIn('--session-id', worker_args)
 
 
 _FAKE_CN_CLI = r'''
@@ -1038,11 +1132,24 @@ class RealSubprocessStopTests(_CnMainBase):
         cfg, cfg_dir = self.write_cn_config(tag)
         ws, pf, out = self.make_case(tag)
         script = self.tmp / (tag + '-fake-cn.py')
-        script.write_text(_FAKE_CN_CLI, encoding='utf-8')
+        script.write_text((HERE / 'stub_qoder_daemon.py').read_text(encoding='utf-8'),
+                          encoding='utf-8')
         sentinel = self.tmp / (tag + '-sentinel.txt')
-        spec = {'mode': mode, 'sentinel': str(sentinel), 'workspace_key': _WORKSPACE_KEY}
-        if hold is not None:
-            spec['hold'] = hold
+        blocks = {
+            'deny-kind': {'type': 'tool_result', 'tool_use_id': 'toolu_real01',
+                          'is_error': False, 'content': 'Write blocked',
+                          'toolDenialKind': 'permission-rule'},
+            'deny-text': {'type': 'tool_result', 'tool_use_id': 'toolu_real02',
+                          'is_error': False,
+                          'content': 'Permission to use Write has been denied under dont_ask.'},
+            'normal': {'type': 'tool_result', 'tool_use_id': 'toolu_real03',
+                       'is_error': True, 'content': 'command not found: pytest (exit code 1)'},
+        }
+        spec = {'mode': mode, 'sentinel': str(sentinel), 'workspace_key': _WORKSPACE_KEY,
+                'config_dir': str(cfg_dir),
+                'hold': hold if hold is not None else (10 if mode.startswith('deny') else 0.3),
+                'events': [{'type': 'user', 'message': {'role': 'user',
+                             'content': [blocks[mode]]}}]}
         real_popen = self._real_popen
         holder = {}
 
@@ -1056,7 +1163,7 @@ class RealSubprocessStopTests(_CnMainBase):
             return child
 
         qd.subprocess.Popen = script_popen
-        rc, printed = self.run_main(self.base_argv(
+        rc, printed = self.run_main(self.claimed_argv(
             tag, cfg, ws, pf, out, ['--tools', 'Read,Write',
                                     '--allowed-tools', 'Edit(/nested/created.txt)']))
         return rc, printed, out, sentinel, holder.get('child'), cfg_dir

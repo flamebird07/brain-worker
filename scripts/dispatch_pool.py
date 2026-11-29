@@ -1,23 +1,18 @@
 """dispatch_pool — brain-worker 跨会话并发容量池与路由（标准库 sqlite3）。
 
-2026-11-15（BW-QWEN4-SONUS-REMOVE-20261115，用户明确指令，**当前权威**）：
-- Sonus（qoder:Sonus）从所有档位去除新派资格（dispatch_mode.SONUS_TEMP_DISABLED=True
-  为持久事实）；遗留 reserved 的 Sonus 精确 claim 不再放行 consume（sonus_legacy_reserved
-  例外已删除，reserved 安全释放为 start_failed）；running/unknown 在途不追杀、不假释放，
-  继续安全计数与结算。物理登记与容量 1 保留（legacy 计数语义不变）。
-- 两个 Qoder 内置 Max 改名 **Qwen4-Max-Preview**（qoder:Qwen4-Max-Preview /
-  qodercn:Qwen4-Max-Preview，SDK argv 与池键同一字面串）；旧池键 qoder:Qwen3.8-Max /
-  qodercn:Qwen3.8-Max 以 0 容量进 QWEN_MAX_LEGACY_POOL_KEYS/LEGACY_RETIRED_POOL_KEYS
-  ——旧池在途 attempt 继续安全计数（_domestic_active/物理总 17）与自然终态结算，绝不
-  丢失；任何新派（AUTO/executor/显式 combo）一律拒绝，绝不把旧键映射到新池。
-- 带短横线的 qodercn:Qwen-3.8-Max 是独立已禁用自定义池（2026-10-28 用户指令），历史身份
-  与禁用语义原样保留，与 CN 内置新名 qodercn:Qwen4-Max-Preview 互不冲突、互不映射。
-- 本文下方历史段落中的 Qwen3.8-Max / Sonus 相关描述按上文新口径理解，不再逐一改写历史。
+2026-11-29（BW-CN-WEAK-TAIL，当前权威）：
+- 物理登记容量 18；强/中/弱档分别可新派 3/3/8 池、4/4/11 槽。
+- 弱档尾部依次为 qodercn:Qwen-3.8-Max（2 槽，仅上海 22:00–次日 08:00）、
+  qodercn:DeepSeek-Flash（2 槽）。
+- 国际 Qoder 内置 HungerG 为 qoder:HungerG（1 槽）；CN HungerG 已退役为 0 容量历史键。
+  旧 Qwen Max 池键以 0 容量保留历史计数与结算，不接新派、不映射到其它模型。
+- Sonus 全档禁用但保留登记容量与旧在途生命周期；Luna 永不启动。
+- 切档不追杀、不假释放；权限、容量、时段、工作区与真实证据约束独立生效。
 
-2026-10-28：qodercn:Qwen-3.8-Max 按用户指令禁用新派；物理登记和遗留生命周期保留。
-以下涉及 CN 自定义 Max 恢复/三路 Max 新派资格的历史描述由 dispatch_mode 当前策略覆盖。
+以下历史段落中的池名、容量与层序由 dispatch_mode 当前策略覆盖。
+"""
 
-用户 2026-10-08 最终分配决策的可执行落地：所有会话共享同一持久池，绝不各自为政。
+"""用户 2026-10-08 最终分配决策的可执行落地：所有会话共享同一持久池，绝不各自为政。
 2026-10-10 用户最新分配（BW-POOL-SPLIT-20261010-S2）在 BW-QODER-CN-20261010-A 系列之上
 再次刷新：总数仍 8，五池布局（容量口径见 references/global-dispatch.md）：
 - 主力（3 池共 4 槽）：`zcode:GLM-5.3`=2、`qoder:Qwen4-Max-Preview`=1、`qodercn:Qwen4-Max-Preview`=1；
@@ -192,71 +187,38 @@ import dispatch_mode as dm  # noqa: E402
 #     qodercn:Qwen-3.8-Max=2（CN 自定义友好名 Qwen-3.8-Max（有短横线），属 Qoder 组主力，
 #     **不受内置 Max 时段门约束**，复用既有私有 model_ids 映射下发真实 ID）；
 #   兜底（同级两池共 4 槽）：qoder:Qwen3.8-Flash=2、qodercn:Qwen3.8-Flash=2；
-#   CN 独立补充池（qodercn:DeepSeek-Flash）仍在正常候选池移除（capacity=0，仅旧在途释放）。
-# 主力优先级（BW-MAIN-PRIORITY-20261011-S1，覆盖旧跨层 best-effort 1:1；BW-CUSTOM-MAX-
-# RESUME-20261018-S1 调整 CN Max 层内次序；BW-CLAUDE-ALLDAY-QMAX-AFTER-20261023 调整整表
-# 层序）：AUTO 只在**当前真实有空位**且合格的候选里，按主力优先级层排序——两个 CN Max
-# 最高，其中自定义 qodercn:Qwen-3.8-Max 先于 CN 内置 Max；同层内以当前真实在途数少者优先，
-# 平票才优先请求组合，再按 pool_key stable tie（`_select_main_force` 先按 capacity/active
-# 过滤再排序）。历史 committed 计数（rotation 两列 committed_zcode / committed_qoder 与
-# claude 提交历史）仍照旧记账并保留，但**不再参与跨层排序**，低层绝不能凭历史计数抢高层名额。
-# 不新增记分系统，复用既有 rotation 列与 `_count_active` 即足够。
-# BW-CLAUDE-DEEPSEEK-S3：Claude Code / deepseek-flash 纳入主力候选与 AUTO 可派集合，成为
-# **独立第三公平组 claude**（与 Z2 组、Qoder 组并列）；BW-CLAUDE-CAPACITY2：容量由 1 增至 2。
-# BW-CODEBUDDY-MAIN-S3（用户 2026-10-17 授权恢复）+ BW-CLAUDE-ALLDAY-QMAX-AFTER-20261023：
-# 独立 CodeBuddy CLI 的精确模型 **codebuddy:deepseek-v4.1-flash**（界面名
-# Deepseek-V4.1-Flash）为独立主力名额 1、**优先级层=5**——排在 claude:deepseek-flash 与
-# 国际 Qoder Max 之后、紧挨 opencode:deepseek-v4.1-flash-free 之前；旧「最高优先/层=0、
-# 高于所有 Qwen4-Max-Preview」口径作废、仅属历史。该模型仍**不受任何时段门约束**（不套 Max
-# 北京夜间窗）。
-# BW-WORKER-WIDGET-20261018-S3（用户 2026-10-18 最新明确）：codebuddy:deepseek-v4.1-flash
-# 与 codebuddy:glm-5.3-flash **不共享名额，各自独立 1 槽**（旧「同一物理 1 槽」口径作废）。
-# 当前 AUTO 层序（BW-CLAUDE-ALLDAY-QMAX-AFTER-20261023，**当前权威**，覆盖此前各版层序）：
-# 两个 CN Max(1) > ZCode(2) > claude:deepseek-flash(3，**全天可派**) > 国际 Qoder Max(4，
-# 全天可派，紧邻 claude 之后) > CodeBuddy deepseek(5) > 两 OpenCode 免费模型(6，同级、各自
-# 独立 1 槽、无时段门/无限额条件) > CodeBuddy GLM(7，额度独立的低层补位；BW-LIMIT30-20261019-S3
-# 起不再要求当轮 DeepSeek 限额证据，缺省候选即含) > 两地区 Flash 兜底(8)。
-# BW-ZCODE-RETIRE-20261020 → BW-ZCODE-RESTORE-1-20261022（用户明确指令）：zcode:GLM-5.3
-# 曾按 LEGACY_RETIRED_POOL_KEYS 机制全局退役；现按 BW-ZCODE-RESTORE-1-20261022 **恢复为
-# 正常可派主力池**——容量严格 **1**、优先级层=2（紧跟两个 CN Max 之后、claude 之前），
-# AUTO/executor=zcode/显式组合按既有资格门（1800 秒真实限额短窗、availability 诊断、
-# 同工作区单写、容量与总守卫）参与派发；历史 retired_active 语义仍只适用于真正退役池
-# （qodercn:DeepSeek-Flash）。
-# claude 仍 2 槽。物理调度总数 DOMESTIC_TOTAL_CAPACITY = 13(主力，含两个 CodeBuddy 各 1、
-# 两 OpenCode 各 1、ZCode GLM-5.3 与 GLM-5.3-Flash 各 1、Sonus 1) + 4(两地区 Flash) = 17
-# （由 MAIN_FORCE+OVERFLOW 求和自动得出；BW-WEAK-RESTRUCTURE-20261116 起含弱档专用
-# zcode:GLM-5.3-Flash 独立 1 槽，16→17）。BW-STRONG-SONUS-20261024：`qoder:Sonus` 是
-# strong 专属独立 1 槽正常池
-# （国际 Qoder CLI --list-models 核验的精确字面名）——strong 新派最优先（层=1）、无时段门、
-# 不纳入任何 Qwen Max 限额标记；medium/weak 一律 mode_excluded（绝不静默换模型）。weak 的
-# 可新派容量仍为原 15：weak 永远不能新派 Sonus，全局总守卫 16 只在 strong 派出的 Sonus
-# 真实在途时才被占到第 16 个（已有在途切档不追杀、不假释放）。
+# 物理登记容量 = MAIN_FORCE_CAPACITY 16 + OVERFLOW_CAPACITY 4 = 20。
+# Sonus 全档禁用但保留 1 槽登记；两地区旧 Flash 无新派资格但保留 4 槽登记。
+# 新派资格与优先级只由 dispatch_mode 当前档位策略决定。
 # WorkBuddy 仍 human-relay、CodeBuddy 其它旧模型（新旧 GLM 之外的组合）仍不恢复。
 MAIN_FORCE_POOLS = (('zcode', 'GLM-5.3'),
                     # BW-WEAK-RESTRUCTURE-20261116：弱档 ZCode 专用池——不进
                     # MAIN_FORCE_POOLS 的话 executor='zcode' 显式请求会 executor_conflict、
                     # AUTO 直接 unknown_pool（登记了容量却不可达）。
                     ('zcode', 'GLM-5.3-Flash'),
-                    ('qoder', 'Qwen4-Max-Preview'),
-                    ('qodercn', 'Qwen4-Max-Preview'),
+                    ('qoder', 'HungerG'),
                     ('qodercn', 'Qwen-3.8-Max'),
+                    ('qodercn', 'DeepSeek-Flash'),
                     ('claude', 'deepseek-flash'),
                     ('codebuddy', 'deepseek-v4.1-flash'),
                     ('opencode', 'deepseek-v4.1-flash-free'),
+                    ('opencode-go', 'hungerg-free'),
                     ('codebuddy', 'glm-5.3-flash'),
                     ('qoder', 'Sonus'))
 MAIN_FORCE_CAPACITY = {'zcode:GLM-5.3': 1,
-                       # BW-WEAK-RESTRUCTURE-20261116：弱档 ZCode 专用 GLM-5.3-Flash
-                       # 独立 1 槽（与 strong/medium 的 zcode:GLM-5.3 各自独立、互不占位；
-                       # 物理总容量 16→17）。
+                       # 弱档 ZCode 专用 GLM-5.3-Flash 独立 1 槽，与强/中档 ZCode 互不占位。
                        'zcode:GLM-5.3-Flash': 1,
                        'codebuddy:deepseek-v4.1-flash': 1,
                        'codebuddy:glm-5.3-flash': 1,
-                       'qoder:Qwen4-Max-Preview': 1,
-                       'qodercn:Qwen4-Max-Preview': 1,
+                       # 国际 Qoder HungerG 沿用原内置 Max 的 1 槽。
+                       'qoder:HungerG': 1,
                        'qodercn:Qwen-3.8-Max': 2,
+                       'qodercn:DeepSeek-Flash': 2,
                        'claude:deepseek-flash': 2,
                        'opencode:deepseek-v4.1-flash-free': 1,
+                       # BW-HUNGERG-WEAK-20261128：OpenCode Go／HungerG Free 独立 1 槽
+                       # （弱档层=1，与 OpenCode DeepSeek 各自独立、互不占位）。
+                       'opencode-go:hungerg-free': 1,
                        'qoder:Sonus': 1}
 OVERFLOW_POOLS = (('qoder', 'Qwen3.8-Flash'), ('qodercn', 'Qwen3.8-Flash'))
 OVERFLOW_CAPACITY = {'qoder:Qwen3.8-Flash': 2, 'qodercn:Qwen3.8-Flash': 2}
@@ -275,33 +237,41 @@ POOL_PRIORITY = dict(dm.WEAK_PRIORITY)
 WEAK_POOL_KEYS = tuple(dm.WEAK_POOL_KEYS)
 # 强/中档把被排除池统一拒成这一个机器可辨原因（不是 not_authorized、不是 window_closed）。
 MODE_EXCLUDED = 'mode_excluded'
-# BW-POOL-SPLIT-20261010-S2：CN DeepSeek-Flash 从正常池退出，但保留池名与 0 容量条目，
-# 让已有真实在途 attempt 仍能通过 `_count_active` 与 `finish/reconcile` 到达自然终态
-# 释放；不再有任何新 claim 落到该池（AUTO/executor=qodercn/显式 combo 均拒绝）。
-# BW-ZCODE-RETIRE-20261020 → BW-ZCODE-RESTORE-1-20261022：zcode:GLM-5.3 曾同机制全局
-# 退役，现按用户明确指令恢复为正常可派池（容量 1、层=2），不再列入退役清单。
+# 0 容量 legacy 池只保留历史 attempt 的计数与结算，不参与任何新派。
+# 当前退役池为旧 Qoder Max 键、Qoder CN HungerG 与 OpenCode GLM；CN DeepSeek-Flash
+# 已恢复为 weak-only、2 槽、最低优先级。
 OPENCODE_RUNTIME = 'opencode'
+# BW-HUNGERG-WEAK-20261128：models.dev 精确归属为 OpenCode Go 提供方（provider
+# `opencode-go`，model `hungerg-free`）。runtime 即 CLI 的 provider 前缀，故池键为
+# `opencode-go:hungerg-free`、argv 为 `--model opencode-go/hungerg-free`。
+OPENCODE_GO_RUNTIME = 'opencode-go'
 OPENCODE_DEEPSEEK_MODEL = 'deepseek-v4.1-flash-free'
 OPENCODE_DEEPSEEK_POOL_KEY = f'{OPENCODE_RUNTIME}:{OPENCODE_DEEPSEEK_MODEL}'
-OPENCODE_MODELS = (OPENCODE_DEEPSEEK_MODEL,)
-OPENCODE_POOL_KEYS = (OPENCODE_DEEPSEEK_POOL_KEY,)
+OPENCODE_GO_MODEL = 'hungerg-free'
+OPENCODE_GO_POOL_KEY = f'{OPENCODE_GO_RUNTIME}:{OPENCODE_GO_MODEL}'
+# 模型 ID -> provider/runtime；顺序固定（OpenCode DeepSeek 仍是默认模型）。
+OPENCODE_MODEL_PROVIDERS = {OPENCODE_DEEPSEEK_MODEL: OPENCODE_RUNTIME,
+                            OPENCODE_GO_MODEL: OPENCODE_GO_RUNTIME}
+OPENCODE_MODELS = tuple(OPENCODE_MODEL_PROVIDERS)
+OPENCODE_POOL_BY_MODEL = {m: f'{p}:{m}' for m, p in OPENCODE_MODEL_PROVIDERS.items()}
+OPENCODE_POOL_KEYS = tuple(OPENCODE_POOL_BY_MODEL[m] for m in OPENCODE_MODELS)
+# OpenCode 入口的合法 executor 名（'opencode' 覆盖整个免费模型族，含 opencode-go）。
+OPENCODE_EXECUTORS = (OPENCODE_RUNTIME, OPENCODE_GO_RUNTIME)
 # 已退役，仅用于识别历史账本记录及拒绝旧请求。
 OPENCODE_GLM_MODEL = 'glm-5.3-flash-free'
 OPENCODE_GLM_POOL_KEY = f'{OPENCODE_RUNTIME}:{OPENCODE_GLM_MODEL}'
-LEGACY_RETIRED_POOL_KEYS = ('qodercn:DeepSeek-Flash', OPENCODE_GLM_POOL_KEY)
-# BW-QWEN4-SONUS-REMOVE-20261115：两个 Qoder 内置 Max 改名 Qwen4-Max-Preview 后，旧池键
-# （qoder:Qwen3.8-Max / qodercn:Qwen3.8-Max）同样以 0 容量 legacy-retired 登记——旧池在途
-# attempt 继续安全计数（计入 _domestic_active/物理总 17 守卫）与结算（finish/reconcile 到
-# 自然终态），但不再接任何新派（AUTO/executor/显式 combo 一律拒绝，绝不把旧键映射到新池）。
-# 带短横线的 qodercn:Qwen-3.8-Max 不在此列：它是独立的已禁用自定义池（dm.USER_DISABLED_
-# POOL_KEYS），历史身份与禁用语义原样保留，与内置新名互不冲突。
-QWEN_MAX_LEGACY_POOL_KEYS = ('qoder:Qwen3.8-Max', 'qodercn:Qwen3.8-Max')
+LEGACY_RETIRED_POOL_KEYS = (OPENCODE_GLM_POOL_KEY,)
+# 旧 Qwen Max 池键与 Qoder CN HungerG 以 0 容量保留历史计数与结算，不映射到其它模型。
+# qodercn:Qwen-3.8-Max 是独立自定义池，weak-only 且仅上海夜间可派。
+QWEN_MAX_LEGACY_POOL_KEYS = ('qoder:Qwen3.8-Max', 'qodercn:Qwen3.8-Max',
+                             'qoder:Qwen4-Max-Preview', 'qodercn:Qwen4-Max-Preview',
+                             'qodercn:HungerG')
 LEGACY_RETIRED_POOL_KEYS = LEGACY_RETIRED_POOL_KEYS + QWEN_MAX_LEGACY_POOL_KEYS
 LUNA_RUNTIME = 'luna'
 LUNA_MODEL = 'native'
 LUNA_ASK_TIMEOUT_SECONDS = 300
 DOMESTIC_TOTAL_CAPACITY = (sum(MAIN_FORCE_CAPACITY.values())
-                           + sum(OVERFLOW_CAPACITY.values()))  # 12 主力 + 4 Flash = 16
+                           + sum(OVERFLOW_CAPACITY.values()))
 
 # pool_key -> capacity（None 表示无上限，仅 Luna；0 表示已退出正常池但保留历史真实在途）。
 CAPACITY = {}
@@ -320,27 +290,8 @@ MODE_POOLS_UNKNOWN = tuple(k for k in (dm.ALL_POOL_KEYS + dm.STRONG_ONLY_POOL_KE
 # 不再把 luna:native 登记为容量池、候选或浮窗行。
 # BW-CLAUDE-DEEPSEEK-S3：claude:deepseek-flash 已并入 MAIN_FORCE_POOLS/CAPACITY（独立第三公平组
 # claude），故其容量已在上面 CAPACITY.update 中登记；BW-CLAUDE-CAPACITY2 起容量为 2。
-# 关键口径（BW-OPENCODE-20261019 现行权威；BW-STRONG-SONUS-20261024 增补；
-# BW-WEAK-RESTRUCTURE-20261116 当前权威）：
-#  - DOMESTIC_TOTAL_CAPACITY = 16：ZCode GLM-5.3 与弱档专用 GLM-5.3-Flash 各 1 槽、
-#    两个 CodeBuddy 模型（deepseek-v4.1-flash / glm-5.3-flash）
-#    与 OpenCode 免费模型（deepseek-v4.1-flash-free）
-#    **各独立 1 槽、互不占位互斥**，qoder:Sonus 另有 strong 专属独立 1 槽
-#    （Sonus 现全档禁用，登记保留），
-#    claude 与它们在途都计入国内总在途（_domestic_active 只排除 Luna）；
-#  - _select_main_force 按主力优先级层排序（BW-CLAUDE-ALLDAY-QMAX-AFTER-20261023）：
-#    两个 CN Max > zcode:GLM-5.3（层=2，容量 1）> claude:deepseek-flash（层=3，全天）>
-#    qoder:Qwen4-Max-Preview（层=4，全天）> codebuddy:deepseek-v4.1-flash（层=5）> 两 OpenCode
-#    同级（层=6）> codebuddy:glm-5.3-flash（层=7，低层补位，额度独立，BW-LIMIT30-20261019-S3）；
-#    committed 仍只作历史记账、不参与跨层排序，低层绝不凭历史计数抢高层名额；
-#  - claude:deepseek-flash **已解除全部派发时段限制、全天可派**（BW-CLAUDE-ALLDAY-QMAX-
-#    AFTER-20261023）；1800 秒真实限额短窗、容量 2、总守卫与工作区单写照旧；
-#  - codebuddy:deepseek-v4.1-flash **不受任何时段门约束**：既不套 Max 北京夜间窗，也无
-#    Claude 离峰窗；仅经自身 capacity=1 与总在途 15 守卫，无任何跨模型回退。
-#    OpenCode DeepSeek 同样无时段门、无额度前提，仅经 capacity=1 与总守卫；
-#  - codebuddy:glm-5.3-flash 同样无时段门，额度独立（BW-LIMIT30-20261019-S3 起不再要求
-#    当轮 DeepSeek 限额证据，缺省候选即含），仅经自身 capacity=1 守卫。
-#    CodeBuddy 其它旧模型仍不恢复、不进候选池。
+# DOMESTIC_TOTAL_CAPACITY = 18，包含仍保留物理登记的禁用/退役池。
+# 优先级与可派集合只读 dispatch_mode；旧 rotation 计数不参与跨层排序。
 CLAUDE_RUNTIME = 'claude'
 CLAUDE_MODEL = 'deepseek-flash'
 CLAUDE_POOL_KEY = f'{CLAUDE_RUNTIME}:{CLAUDE_MODEL}'
@@ -370,20 +321,18 @@ CODEBUDDY_SHARED_POOL_KEYS: tuple = ()
 MAIN_FORCE_KEYS = tuple(f'{r}:{m}' for r, m in MAIN_FORCE_POOLS)
 OVERFLOW_KEYS = tuple(f'{r}:{m}' for r, m in OVERFLOW_POOLS)
 # 兼容既有引用名（CN_KEYS/CN_POOL_KEY 保留为空元组/空串，代码不再据此派工）；
-# 保留符号避免下游 import 报错，任何候选枚举只走 MAIN_FORCE_KEYS/OVERFLOW_KEYS。
+# CN_MAX_POOL_KEY 仅用于识别旧账本，已 0 容量 retired，绝不可新派。
 CN_KEYS: tuple = ()
 CN_RUNTIME = 'qodercn'
-CN_MODEL = 'Qwen4-Max-Preview'
-CN_POOL_KEY = f'{CN_RUNTIME}:{CN_MODEL}'  # 现指向 CN 主力 Qwen4-Max-Preview（正常池新组合）
-CN_MAX_POOL_KEY = f'{CN_RUNTIME}:Qwen4-Max-Preview'
-# BW-MAX-WINDOW-20261010-S2：CN 自定义 Qoder 主力友好名（短横线 Qwen-3.8-Max），真实 --model
-# 经既有私有 model_ids 映射下发，池名以友好名为准，属 Qoder 主力组；BW-CUSTOM-MAX-NIGHT-
-# 20261010-S1 起与 CN 内置 Max 同受北京时间夜间时段门（仅 22:00 含至 08:00 不含新派工）。
-# BW-QODER-INTL-MAX-ALLDAY-20261023：夜间门权威集合只剩本池与 CN 内置，国际 Max 已全天。
+CN_MODEL = 'HungerG'
+CN_POOL_KEY = ''
+CN_MAX_POOL_KEY = 'qodercn:HungerG'
+# BW-CUSTOM-MAX-NIGHT-20261010-S1 起 CN 自定义 Qwen-3.8-Max 仅在上海夜间可新派。
 CN_CUSTOM_MAX_POOL_KEY = f'{CN_RUNTIME}:Qwen-3.8-Max'
 CN_CUSTOM_MAX_MODEL = 'Qwen-3.8-Max'
 CN_FLASH_POOL_KEY = f'{CN_RUNTIME}:Qwen3.8-Flash'
-QMAX_POOL_KEY = 'qoder:Qwen4-Max-Preview'
+QMAX_POOL_KEY = 'qoder:HungerG'
+QMAX_MODEL = 'HungerG'
 # BW-STRONG-SONUS-20261024：国际 Qoder / Sonus 精确池（CLI --list-models 核验字面名）。
 # strong 专属独立 1 槽正常池：strong 优先级层=1（全档最前）、无时段门；medium/weak 由
 # 档位硬策略统一拒为 mode_excluded；绝不列入 QUOTA_LIMITABLE/QUOTA_LIMIT_WINDOW 池
@@ -391,7 +340,7 @@ QMAX_POOL_KEY = 'qoder:Qwen4-Max-Preview'
 SONUS_POOL_KEY = 'qoder:Sonus'
 SONUS_MODEL = 'Sonus'
 QFLASH_POOL_KEY = 'qoder:Qwen3.8-Flash'
-DEEPSEEK_RETIRED_KEY = 'qodercn:DeepSeek-Flash'
+CN_DEEPSEEK_POOL_KEY = 'qodercn:DeepSeek-Flash'
 LUNA_KEY = f'{LUNA_RUNTIME}:{LUNA_MODEL}'
 LUNA_DISABLED = True
 # BW-POOL-SPLIT-20261010-S3 + BW-MAX-WINDOW-20261010-S2：可承载“明确限额”最小标记的主力池——
@@ -416,10 +365,9 @@ QUOTA_LIMIT_WINDOW_BY_POOL = {
     CLAUDE_POOL_KEY: QUOTA_LIMIT_WINDOW_SECONDS,
     CODEBUDDY_POOL_KEY: QUOTA_LIMIT_WINDOW_SECONDS,
     QMAX_POOL_KEY: QUOTA_MAX_LIMIT_WINDOW_SECONDS,
-    CN_MAX_POOL_KEY: QUOTA_MAX_LIMIT_WINDOW_SECONDS,
 }
 QUOTA_LIMIT_WINDOW_POOLS = tuple(QUOTA_LIMIT_WINDOW_BY_POOL)
-QUOTA_LIMITABLE_POOLS = (QMAX_POOL_KEY, CN_MAX_POOL_KEY, CN_CUSTOM_MAX_POOL_KEY,
+QUOTA_LIMITABLE_POOLS = (QMAX_POOL_KEY, CN_CUSTOM_MAX_POOL_KEY,
                          CLAUDE_POOL_KEY, 'zcode:GLM-5.3')
 QUOTA_DISPLAY_ONLY_POOLS = (CODEBUDDY_POOL_KEY, CODEBUDDY_GLM_POOL_KEY)
 
@@ -490,6 +438,21 @@ def pool_key(runtime, model) -> str:
     return f'{runtime}:{model}'
 
 
+def opencode_runtime_for(model):
+    """OpenCode 模型 ID → CLI provider 前缀（runtime）。未知模型返回 None。"""
+    return OPENCODE_MODEL_PROVIDERS.get(str(model))
+
+
+def executor_matches_pool(executor, pk) -> bool:
+    """executor 是否覆盖该池：'opencode' 覆盖整个 OpenCode 免费模型族（含
+    opencode-go），其它 executor 只匹配同名 runtime 前缀。"""
+    if not executor:
+        return True
+    if executor == OPENCODE_RUNTIME:
+        return pk in OPENCODE_POOL_KEYS
+    return str(pk).startswith(str(executor) + ':')
+
+
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -509,13 +472,9 @@ def _parse(ts):
 
 
 # ------------------------------------------------------------------ 主力时段（北京时间）
-# BW-MANUAL-THREE-MODE-20261023（用户明确指令，**当前权威**，覆盖 BW-QODER-INTL-MAX-ALLDAY-
-# 20261023 / BW-CLAUDE-ALLDAY-QMAX-AFTER-20261023 的「无门」口径）：时段门改为**按档位**：
-# - strong：六个可派池**全部无时段门**（Sonus 无任何门，Claude 不套高峰门，三个 Max 不套
-#   夜间门）；
-# - medium / weak：三个 Qwen4-Max-Preview（CN 自定义 + CN 内置 + 国际内置）恢复北京 22:00（含）至
-#   次日 08:00（不含）夜间门；claude:deepseek-flash 恢复既有工作日高峰门（09:00–12:00、
-#   14:00–18:00，周末/法定假日/离峰放行）；ZCode 与其它原本无门的池保持无门。
+# 时段门按档位：strong 三池全无门；medium 的国际 Qoder HungerG 受上海
+# 22:00（含）–次日 08:00（不含）夜间门，Claude 另受工作日高峰门；weak 仅
+# CN Qwen-3.8-Max 受同一夜间门约束。权威判定统一在 dispatch_mode。
 # 北京时间固定按 UTC+8 计算，绝不依赖宿主系统时区：把注入的 now（缺省 utcnow）折算到
 # +08:00 再取小时，与本地钟点无关。22:00 可选、08:00 不可选（左闭右开跨午夜窗口）。
 # 权威判定集中在 dispatch_mode.window_blocks_for_mode；本模块只做薄封装，保证
@@ -523,8 +482,7 @@ def _parse(ts):
 BEIJING_UTC_OFFSET = timedelta(hours=8)
 MAIN_FORCE_WINDOW_START_HOUR = 22  # 北京时间 22:00 含
 MAIN_FORCE_WINDOW_END_HOUR = 8      # 北京时间 08:00 不含
-# 兼容别名：**weak 档**（默认档）受时段门约束的池 = 三个 Max + Claude。旧代码/测试若需要
-# 「哪些池有门」必须改用 `window_gated_pools(mode)`，本常量只保留 weak 口径。
+# 兼容别名：weak 档唯一受时段门约束的池是 CN 自定义 Qwen-3.8-Max。
 WINDOW_GATED_MAIN_FORCES = dm.window_gated_pools_for_mode('weak')
 
 
@@ -547,11 +505,9 @@ def window_gated_pools(mode=None) -> tuple:
 
 
 def _max_window_blocks(pk, now, mode=None) -> bool:
-    """该池在**当前档位**是否被时段门挡下（只影响新派发；已预留跨到门内时 consume 释放
-    本 token，running/unknown 绝不假释放）：
-    - strong：恒 False（五个可派池全部无时段门）；
-    - medium/weak：三个 Max 非北京 22:00–08:00 挡下；claude 工作日高峰挡下；其余不挡。
-    mode=None 时**现读**状态文件（绝不在 import 时缓存）。"""
+    """当前档位是否被时段门挡下；strong 恒 False，weak 仅 CN Qwen-3.8-Max
+    受上海夜间门约束，medium 的国际 HungerG 受夜间门、Claude 受高峰门约束。
+    mode=None 时现读状态文件。"""
     return dm.window_blocks_for_mode(pk, now, mode)
 
 
@@ -1099,7 +1055,7 @@ def _bump_rotation(conn, pk, now):
     if pk == 'zcode:GLM-5.3':
         conn.execute('UPDATE rotation SET committed_zcode=committed_zcode+1, '
                      'updated_at_utc=? WHERE pool_group=?', (_iso(now), 'main'))
-    elif pk in ('qoder:Qwen4-Max-Preview', 'qodercn:Qwen4-Max-Preview', CN_CUSTOM_MAX_POOL_KEY):
+    elif pk in (QMAX_POOL_KEY, CN_CUSTOM_MAX_POOL_KEY):
         conn.execute('UPDATE rotation SET committed_qoder=committed_qoder+1, '
                      'updated_at_utc=? WHERE pool_group=?', (_iso(now), 'main'))
 
@@ -1357,20 +1313,12 @@ def _probe_allowed(quota_store, probe_ticket, now=None):
 
 def _eligible_main_forces(conn, zcode_blocked, now=None, codebuddy_glm_allowed=False,
                           mode=None):
-    """可用主力集合（BW-POOL-SPLIT-20261010-S3 + BW-MANUAL-THREE-MODE-20261023）：
-    先按**当前档位**的可派集合硬过滤，再按时段门与 1800 秒真实限额窗口过滤，最后在可用
-    主力间按该档优先级层选择。
-    - strong：Sonus / ZCode / Claude / 三个 Max 六池在集合内；medium：ZCode / Claude /
-      三个 Max 五池（Sonus 强档专属）；CodeBuddy 两模型、两个 OpenCode、两个 Flash 在
-      strong/medium 一律**不在候选里**（由调用方统一回 `mode_excluded`）；weak 全表；
-    - 三个 Max：strong 无时段门；medium/weak 非北京 22:00–08:00 时剔除；
-      claude：strong 无门；medium/weak 工作日高峰剔除；ZCode 无时段门；
-      Sonus：无时段门（strong 之外被档位硬过滤，永远轮不到时段门）；
-    - ZCode/GLM-5.3 与 Claude/deepseek-flash 若绑定了**真实结构化 429/402** 且距该真实
-      失败结束不足 1800 秒，剔除；恰好 1800 秒及更久按现有优先级重新可选（不删除原标记，
-      不宣称恢复）。其它池不受该时间窗口影响；
-    - `codebuddy_glm_allowed` 仅为旧调用兼容保留（GLM 与 DeepSeek 额度独立）。
-    mode=None 时现读状态文件。"""
+    """当前档可派主力：先按档位硬过滤，再应用各池时段门与非弱档限额短窗。
+    strong/medium 均为三池；weak 为八池纯优先级队列，仅 CN Qwen-3.8-Max
+    受上海夜间门约束，其它 weak 池无时段门，也不查历史限额短窗。
+    ZCode GLM-5.3 与 Claude deepseek-flash 在非弱档仍受真实 429/402 的
+    1800 秒限额短窗约束；容量与工作区保护由调用方继续执行。
+    """
     mode = dm.normalize_mode(mode) if mode is not None else dm.current_mode()
     allowed = set(dm.allowed_pools_for_mode(mode))
     eligible = set()
@@ -1379,7 +1327,7 @@ def _eligible_main_forces(conn, zcode_blocked, now=None, codebuddy_glm_allowed=F
             continue
         if _max_window_blocks(k, now, mode):
             continue
-        if _quota_limit_window_active(conn, k, now):
+        if mode != 'weak' and _quota_limit_window_active(conn, k, now):
             continue
         eligible.add(k)
     return eligible
@@ -1402,14 +1350,21 @@ def _scope_combo_from_scope(scope):
     exec_runtime = {'qoder': 'qoder', 'zcode': 'zcode',
                     CN_RUNTIME: CN_RUNTIME, 'claude': 'claude',
                     CODEBUDDY_RUNTIME: CODEBUDDY_RUNTIME,
-                    OPENCODE_RUNTIME: OPENCODE_RUNTIME}.get(executor)
+                    OPENCODE_RUNTIME: OPENCODE_RUNTIME,
+                    OPENCODE_GO_RUNTIME: OPENCODE_GO_RUNTIME}.get(executor)
     if runtime and exec_runtime and str(runtime) != exec_runtime:
         return None, True
     combo_runtime = exec_runtime or (str(runtime) if runtime else None)
     if model:
         if combo_runtime is None:
             return None, False
-        combo = pool_key(combo_runtime, str(model))
+        if str(model) in OPENCODE_POOL_BY_MODEL:
+            combo = OPENCODE_POOL_BY_MODEL[str(model)]
+            # executor='opencode-go' 只接受它自己的精确模型，绝不跨到 opencode 族其它池。
+            if executor == OPENCODE_GO_RUNTIME and combo != OPENCODE_GO_POOL_KEY:
+                return None, True
+        else:
+            combo = pool_key(combo_runtime, str(model))
         if combo not in CAPACITY or combo in LEGACY_RETIRED_POOL_KEYS:
             return None, True
         return combo, False
@@ -1443,7 +1398,7 @@ def _scope_allowed_candidates(scope, zcode_blocked, codebuddy_glm_allowed=False)
         # 本函数自身不做档位裁决（维持既有只按执行器/combo 收窄的语义）。
         return [SONUS_POOL_KEY, QMAX_POOL_KEY, QFLASH_POOL_KEY]
     if executor == CN_RUNTIME:
-        return [CN_MAX_POOL_KEY, CN_CUSTOM_MAX_POOL_KEY, CN_FLASH_POOL_KEY]
+        return [CN_CUSTOM_MAX_POOL_KEY, CN_DEEPSEEK_POOL_KEY, CN_FLASH_POOL_KEY]
     if executor == 'claude':
         # 显式指定 claude 入口：只有独立 claude 池自身，绝不跨到其它国内槽或 Flash/回退模型。
         return [CLAUDE_POOL_KEY]
@@ -1452,12 +1407,14 @@ def _scope_allowed_candidates(scope, zcode_blocked, codebuddy_glm_allowed=False)
         # 20261019-S3 撤销”GLM 需当轮 DeepSeek 限额证据”的前置门；额度互不连带）。
         return [CODEBUDDY_POOL_KEY, CODEBUDDY_GLM_POOL_KEY]
     if executor == OPENCODE_RUNTIME:
-        # 显式 OpenCode 入口：只列两个精确免费模型，同级、无时段门/额度前提，绝不跨到
-        # CodeBuddy/其它池，也绝不自动付费回退。
+        # 显式 OpenCode 入口：覆盖整个免费模型族（OpenCode DeepSeek + OpenCode Go
+        # HungerG Free），同级、无时段门/额度前提，绝不跨到 CodeBuddy/其它池，也绝不
+        # 自动付费回退。
         return list(OPENCODE_POOL_KEYS)
-    # 默认/auto 受信任候选：现役主力在前、两地区 Flash 同级兜底在后；已退役的 CN
-    # DeepSeek-Flash 不在候选集合中，任何 AUTO 派工绝不新落退役池（zcode:GLM-5.3 已按
-    # BW-ZCODE-RESTORE-1-20261022 恢复为正常主力候选，命中旧 availability 证据时剔除）。
+    if executor == OPENCODE_GO_RUNTIME:
+        # 显式 OpenCode Go 入口：只接受 HungerG Free 自身，绝不跨模型。
+        return [OPENCODE_GO_POOL_KEY]
+    # 默认/auto 候选包含当前登记主力与旧 Flash；最终由 dispatch_mode 过滤档位。
     mains = [k for k in MAIN_FORCE_KEYS
              if not (k == ZCODE_POOL_KEY and zcode_blocked)]
     return mains + list(OVERFLOW_KEYS)
@@ -1470,15 +1427,13 @@ def _select_main_force(conn, requested_pk, now, eligible=None, mode=None):
     2. 只保留**当前真实有空位**的池（capacity_for > `_count_active`）——绝不因历史
        committed 计数拦有空位的候选；
     3. 排序第一键 = 该档主力优先级层（dispatch_mode.priority_map_for_mode）：
-       - strong：Sonus=1 > zcode=2 > claude=3 > 三个 Max=4（Max 组内保留既有 CN 自定义
-         子优先与稳定公平规则；Sonus 独立 1 槽、层内无子优先）；
-       - medium：三个 Max=1 > claude=2 > zcode=3；
-       - weak：CN Max=1 > claude=3 > 国际 Max=4 > CodeBuddy deepseek=5 >
-         两 OpenCode=6 > CodeBuddy GLM=7 > zcode=9（调用方在 ZCode 前检查两路 Flash）。
+       - strong：国际 HungerG=1 > Claude=2 > ZCode=3；
+       - medium：国际 HungerG=1 > Claude=2 > ZCode=3；
+       - weak：OpenCode Go HungerG Free=1 > Qoder 国际 HungerG=2 > OpenCode DeepSeek=3 >
+         CodeBuddy GLM=4 > Claude=5 > ZCode GLM-5.3-Flash=6 > CN Qwen-3.8-Max=7 >
+         CN DeepSeek-Flash=8。
        历史 committed、请求池偏好与在途数**绝不能**让低层抢高层名额；
-    3b. Max 层内保留自定义子优先键——CN 自定义 qodercn:Qwen-3.8-Max（0）先于 CN 内置
-       Max（1）；该子键位于真实在途数之前，故自定义即使已有 1 在途、内置 0 在途，仍先选
-       自定义直到其 2 槽全满；
+    3b. Max 层内子优先仅对同档可派 Max 生效；退休池不进入候选。
     4. 同层（同一子优先键）内保持现有在途平衡：当前真实在途数少者优先，平票才优先请求
        的组合，再按 pool_key stable tie；
     5. 全部主力都无可用槽才返回 main_force_full（由调用方决定兜底或拒绝）；
@@ -1495,8 +1450,8 @@ def _select_main_force(conn, requested_pk, now, eligible=None, mode=None):
         cap = capacity_for(pk)
         if cap is None:
             continue
-        # 两个精确池的真实 1800 秒限额窗口：只影响新派发，已运行 attempt 原样保留。
-        if _quota_limit_window_active(conn, pk, now):
+        # weak 只按层序与空位裁决；其它档保留真实限额短窗。
+        if mode != 'weak' and _quota_limit_window_active(conn, pk, now):
             continue
         # BW-WORKER-WIDGET-20261018-S3：所有池（含两个 CodeBuddy 模型）都按自身独立
         # 容量与自身在途数判断空位，绝不做跨模型占位互斥。
@@ -1505,10 +1460,8 @@ def _select_main_force(conn, requested_pk, now, eligible=None, mode=None):
             avail.append((pk, active))
     if not avail:
         return None, 'main_force_full'
-    # BW-CUSTOM-MAX-RESUME-20261018-S1：Max 层内自定义子优先（在途数/tie 之前）——
-    # qodercn:Qwen-3.8-Max 先于 CN 内置 Max。strong/medium 的三个 Max 同层，子优先键仍
-    # 只在 CN 两池间生效，国际 Max 用默认 0（与其真实在途数/stable tie 平衡）。
-    max_sub = {CN_CUSTOM_MAX_POOL_KEY: 0, CN_MAX_POOL_KEY: 1}
+    # 自定义 Max 子优先只在 qodercn:Qwen-3.8-Max 自身存在时生效；国际 Max 用默认 0。
+    max_sub = {CN_CUSTOM_MAX_POOL_KEY: 0}
 
     def _key(item):
         pk, active = item
@@ -1553,49 +1506,15 @@ def _flash_fallback_or_full(conn, requested_pk, mode=None, candidates=None):
 def _domestic_policy(conn, requested_pk, now, executor='auto', eligible=None,
                      zcode_blocked=None, probe_allowed=False,
                      codebuddy_glm_allowed=False, mode=None):
-    """reserve 与 select-and-claim 共用的统一国内裁决（BW-POOL-SPLIT-20261010-S2）：
-    返回 ('claim', pk) / ('routing', target_pk) / ('full', None) /
-    ('zcode_unavailable', None) / ('executor_conflict', None) / ('reject_luna', None) /
-    ('unknown_pool', None) / ('mode_excluded', None)。
-    BW-MANUAL-THREE-MODE-20261023（当前权威）：档位是共享策略，本函数**每次调用现读**当前
-    档（mode 显式给出时用该档，供同一事务内一致裁决）：
-    - strong：可派集合为 Sonus / ZCode / Claude / 三个 Max 六池；medium：ZCode / Claude /
-      三个 Max 五池。**被排除池**（strong 的 CodeBuddy 两模型/两 OpenCode/两 Flash，以及
-      medium/weak 的 qoder:Sonus）无论 AUTO / 显式 executor / fallback / 显式 combo
-      一律返回 `mode_excluded`（sent=false、零新占位、绝不改派到其它池），绝不冒充
-      not_authorized 或 window_closed；
-    - weak（BW-WEAK-TIER-ENFORCE-20261122，用户指令：简化逻辑）：**纯优先级队列**——
-      按 weak 层序取第一个有空位的池，不参照 availability/限额短窗/时段门/executor
-      冲突/入口运行时等任何其它判断；请求组合不是队首 → routing_required 到队首
-      （绝不跳队直派 zcode）；队列全满 → full；
-    - 时段门按档：strong 五个池全无门；medium/weak 三个 Max 恢复北京 22:00–08:00 夜间门、
-      Claude 恢复工作日高峰门；ZCode 与其它池保持无门；
-    - 档位切换只影响**新裁决**：已存在的 running/unknown 原样保留，reserved 在 consume 时
-      按当前档重新裁决（见 consume_for_entry），本函数绝不释放任何 attempt。
-    - Luna 永不在此自动放行（只能经 claim-due 票据裁决）；
-    - 已 retired 的 CN DeepSeek-Flash 一律 `unknown_pool`：不新派、绝不作为 AUTO/executor
-      任何分支的候选；已存在的真实在途 attempt 由 finish/reconcile 独立释放，与本策略无关；
-    - executor='qoder'（可信主脑显式指定 Qoder 入口）：有空位且**未被明确限额**的
-      qoder:Qwen4-Max-Preview 一律直接 claim，绝不因历史 committed 计数被改派到 ZCode 或 CN；
-      strong 档无夜间门；medium/weak 档恢复夜间门（时段外 `main_force_window_closed`）；
-      Max 满**或 Max 被明确限额标记命中** → routing 到自身 qoder:Qwen3.8-Flash（同级
-      Max→Flash 兜底，sent=false 明示改道、绝不偷偷提交限额 Max；strong/medium 档 Flash
-      被排除 → `mode_excluded`，绝不跨档兜底）；Flash 也满 → full；
-      绝不跨执行器；提交非 qoder 组合 → executor_conflict；
-    - executor='qodercn'（受信任主脑显式指定 CN 原生入口）：有空位且未被明确限额的
-      qodercn:Qwen4-Max-Preview 直接 claim，strong 档无门、medium/weak 档仅主力时段（时段外
-      `main_force_window_closed` 拒绝）；自定义 qodercn:Qwen-3.8-Max 同套门；Max 满或被
-      明确限额 → routing 到 qodercn:Qwen3.8-Flash（strong/medium 档 → `mode_excluded`）；
-      Flash 也满 → full；绝不跨执行器；提交非 CN 组合 → executor_conflict；
-    - executor='zcode'（ZCode 入口，最后的权威原子门；BW-ZCODE-RESTORE-1-20261022 恢复
-      可派）：最近一次真实结构化限额在 1800 秒内 → main_force_limited 如实拒绝；有空位 →
-      claim；满 → full（绝不回落 Flash/其它池）；提交非 ZCode 组合 → executor_conflict；
-    - executor='auto'：先按当前档可派集合 + 时段门过滤合格候选，再在可用主力之间按该档
-      优先级层 + 真实在途数选择；本池有空也不绕过层序；选中≠请求 → routing；主力都不可用/
-      已满 → 当前档允许时两地区 Flash 同级兜底，否则 `mode_excluded`；两 Flash 也满才 full。
-    - 迁移债务总额守卫（BW-CLAUDE-DEEPSEEK-S4 起对全部国内池生效，含 claude/codebuddy）：
-      真实国内在途（含在途 retired DeepSeek 与超额旧 Max）已达物理总 17
-      （BW-WEAK-RESTRUCTURE-20261116）时，即便某池按各自容量看似有空也一律 full，绝不派第 18 个。"""
+    """reserve 与 select-and-claim 共用的统一国内裁决。
+
+    strong/medium 各可派 ZCode、Claude 与国际 Qoder HungerG 三池；weak 按
+    dispatch_mode.WEAK_POOL_KEYS 的优先级取首个有空位的池。被当前档排除的
+    已知池一律 mode_excluded，unknown 池一律 unknown_pool，Luna 永不启动。
+    medium 的国际 HungerG 夜间门与 Claude 高峰门、各池容量、权限、工作区保护
+    与真实额度诊断继续生效；weak 仅 CN Qwen-3.8-Max 应用上海夜间门。
+    国内真实在途达到物理总容量 18 时拒绝任何新派，旧退役池仍计入总量。
+    """
     mode = dm.normalize_mode(mode) if mode is not None else dm.current_mode()
     if requested_pk == LUNA_KEY:
         return 'luna_disabled', None
@@ -1606,26 +1525,25 @@ def _domestic_policy(conn, requested_pk, now, executor='auto', eligible=None,
     # 零占位）。完全未知的组合仍走下方 unknown_pool，绝不把未知冒充成档位排除。
     if requested_pk in CAPACITY and requested_pk not in dm.allowed_pools_for_mode(mode):
         return MODE_EXCLUDED, None
-    # BW-WEAK-TIER-ENFORCE-20261122（用户指令：简化逻辑——弱档只看优先级，不参照其它
-    # 判断）：weak = **纯优先级队列**。按 weak 层序取第一个有空位的池——不查
-    # availability、不查限额短窗、不看时段门、不看 executor 组合冲突、不看入口运行时。
-    # 请求组合不是当前队首 → routing_required 到队首（绝不跳队直派 zcode——Cursor/
-    # Codex 等宿主直接调 zcode 入口也会被队列接管）；队列走完全满 → full（物理总守卫
-    # 在弱档为冗余：17 个登记槽全占才可能全满）。请求池不在弱档集合 → 上方
-    # mode_excluded 已拒；legacy-retired → 上方 unknown_pool 已拒；Luna → 上方已拒。
+    # weak = **纯优先级队列**：取第一个有空位的合格池；仅 CN Qwen-3.8-Max
+    # 按上海夜间门过滤，不查 availability、历史限额短窗或入口运行时。
+    # 请求组合不是队首 → routing_required；队列全满 → full。
     if mode == 'weak':
         # BW-WEAK-TIER-ENFORCE-20261122-R2（agent 验收发现的两个缺口）：
         # ① 完全未知的组合（不在 CAPACITY）必须 unknown_pool 拒绝——绝不静默改派队首
         #   （拼错的模型名不能被队列吞掉）；legacy-retired 已在上方 unknown_pool 拒。
         if requested_pk not in CAPACITY:
             return 'unknown_pool', None
-        # ② 物理总守卫照常：存在超额迁移在途（如 retired DeepSeek-Flash 的 0 容量历史
-        #   行）时物理在途可达 17 而弱档 6 槽仍有空——队列绝不派第 18 个。
+        if _max_window_blocks(requested_pk, now, 'weak'):
+            return 'main_force_window_closed', None
+        # 物理总守卫包括旧退役池与超额历史在途；达到 18 后不再新派。
         if _domestic_active(conn) >= DOMESTIC_TOTAL_CAPACITY:
             return 'full', None
         winner = None
         for _wk in sorted(dm.WEAK_POOL_KEYS,
                           key=lambda k: (dm.priority_for_pool(k, 'weak') or 99, k)):
+            if _max_window_blocks(_wk, now, 'weak'):
+                continue
             _wcap = capacity_for(_wk)
             if _wcap is not None and _count_active(conn, _wk) < _wcap:
                 winner = _wk
@@ -1635,18 +1553,8 @@ def _domestic_policy(conn, requested_pk, now, executor='auto', eligible=None,
         if requested_pk == winner:
             return 'claim', requested_pk
         return 'routing', winner
-    # BW-CLAUDE-DEEPSEEK-S4 + BW-CODEBUDDY-MAIN-S3：claude/codebuddy 已计入
-    # DOMESTIC_TOTAL_CAPACITY（BW-WEAK-RESTRUCTURE-20261116 起物理总 17），总守卫必须同样约束：
-    # 真实国内在途（含迁移债务/旧超额在途）
-    # 已满 17 时，即便该池按自身容量看似有空也绝不派第 18 个。显式点名 claude
-    # （executor='claude' 或 None）保持
-    # 精确组合：限额/总守卫都过且有空位才 claim，否则如实拒绝，绝不回退国内模型；
-    # AUTO 请求 claude（executor='auto'）绝不绕过公平选择——落入下方 auto 分支，与
-    # 其它主力一样经 `_eligible_main_forces`（限额剔除）+ `_select_main_force` 轮转。
-    # BW-MANUAL-THREE-MODE-20261023：claude 的时段门**按档**——strong 全天可派；
-    # medium/weak 恢复既有工作日高峰门。下面两处调用统一走 `_max_window_blocks(..., mode)`，
-    # 保证 AUTO/显式/consume/claim_due/浮窗同一口径。限额短窗、容量 2、总守卫与工作区
-    # 单写照旧（"无门"不等于无额度/无容量限制）。
+    # Claude 显式请求保持精确组合；AUTO 按统一优先级选择。strong 全天可派，
+    # medium 应用工作日高峰门，weak 已在上方按队列处理。
     if requested_pk == CLAUDE_POOL_KEY:
         if executor not in ('auto', 'claude', None):
             return 'executor_conflict', None
@@ -1662,8 +1570,7 @@ def _domestic_policy(conn, requested_pk, now, executor='auto', eligible=None,
                 return 'full', None
             if _max_window_blocks(CLAUDE_POOL_KEY, now, mode):
                 return 'main_force_window_closed', None
-            # BW-SIMPLE-PRIORITY-RETRY-S3：历史明确限额标记不再挡普通新一轮（真实尝试失败
-            # 才落诊断、CAS 结算不变）；claude 仍受总守卫约束，绝不误放第 16 个。
+            # 历史明确限额标记不挡普通新一轮；claude 仍受物理总容量约束。
             if _count_active(conn, CLAUDE_POOL_KEY) < capacity_for(CLAUDE_POOL_KEY):
                 return 'claim', CLAUDE_POOL_KEY
             return 'full', None
@@ -1705,23 +1612,22 @@ def _domestic_policy(conn, requested_pk, now, executor='auto', eligible=None,
             return 'full', None
         # executor='auto'：不直接认领，落入下方统一 auto 分支；更高优先主力全部
         # 受限/满/不合格后才轮到 tier=7 的 GLM。
-    # BW-OPENCODE-20261019：两个 OpenCode 免费模型各自独立 1 槽、同级、无时段门、
-    # 无额度前提。显式点名（executor='opencode' 或 None）时只在本池自身有空位时 claim，
-    # 满即如实 full，绝不自动付费回退/跨模型；AUTO 请求不直接认领，落入统一 auto 分支按
-    # tier=6 公平选择（两模型之间按真实在途数 + stable tie 平衡）。
+    # BW-OPENCODE-20261019 + BW-HUNGERG-WEAK-20261128：OpenCode 免费模型各自独立 1 槽、
+    # 无时段门、无额度前提。显式点名（executor='opencode'/'opencode-go' 或 None）时只在
+    # 本池自身有空位时 claim，满即如实 full，绝不自动付费回退/跨模型；AUTO 请求不直接
+    # 认领，落入统一 auto 分支按弱档层序公平选择。
     if requested_pk in OPENCODE_POOL_KEYS:
-        if executor not in ('auto', OPENCODE_RUNTIME, None):
+        if executor not in ('auto', None) + OPENCODE_EXECUTORS:
             return 'executor_conflict', None
-        if executor in (OPENCODE_RUNTIME, None):
+        if executor == OPENCODE_GO_RUNTIME and requested_pk != OPENCODE_GO_POOL_KEY:
+            return 'executor_conflict', None
+        if executor in OPENCODE_EXECUTORS or executor is None:
             if _domestic_active(conn) >= DOMESTIC_TOTAL_CAPACITY:
                 return 'full', None
             if _has_own_capacity(conn, requested_pk):
                 return 'claim', requested_pk
             return 'full', None
-    # 迁移债务总额守卫（BW-POOL-SPLIT-20261010-S3）：总在途已满 DOMESTIC_TOTAL_CAPACITY
-    # （BW-WEAK-RESTRUCTURE-20261116 起物理总 17）→ 任何新国内 claim 都不得放行（减少容量不杀
-    # 老任务，老任务真实终态自然
-    # 释放后计数才下降）。
+    # 物理总容量 18 的守卫适用于所有国内新派；旧任务按真实终态自然释放。
     if _domestic_active(conn) >= DOMESTIC_TOTAL_CAPACITY:
         return 'full', None
     elig = (set(eligible) if eligible is not None
@@ -1768,32 +1674,8 @@ def _domestic_policy(conn, requested_pk, now, executor='auto', eligible=None,
         return 'executor_conflict', None
 
     if executor == CN_RUNTIME:
-        if requested_pk == CN_MAX_POOL_KEY:
-            # BW-MANUAL-THREE-MODE-20261023：CN 内置 Max 夜间门按档（strong 无门）；
-            # 时段外无论 reserve/select_and_claim/consume 一律如实拒绝新启动，绝不静默换成
-            # 同区 CN Flash。
-            if _max_window_blocks(CN_MAX_POOL_KEY, now, mode):
-                return 'main_force_window_closed', None
-            # BW-QWEN-MAX-LIMIT15-20261028：与 qoder:Qwen4-Max-Preview 同口径的 900 秒只读短窗；
-            # 带短横线的 CN 自定义 Max（qodercn:Qwen-3.8-Max）不在窗口表、维持原语义。
-            if _quota_limit_window_active(conn, CN_MAX_POOL_KEY, now):
-                return 'main_force_limited', None
-            # BW-SIMPLE-PRIORITY-RETRY-S3：历史明确限额不挡新一轮真实尝试；CN 内置 Max
-            # 有空即 claim，满了才 CN Flash 兜底（Max→Flash），绝不误挡 Flash、绝不跨执行器；
-            # strong/medium 档 Flash 被排除 → mode_excluded。
-            cap = capacity_for(requested_pk)
-            if cap is not None and _count_active(conn, requested_pk) < cap:
-                return 'claim', requested_pk
-            if CN_FLASH_POOL_KEY in dm.allowed_pools_for_mode(mode) \
-                    and capacity_for(CN_FLASH_POOL_KEY) is not None \
-                    and _count_active(conn, CN_FLASH_POOL_KEY) < capacity_for(CN_FLASH_POOL_KEY):
-                return 'routing', CN_FLASH_POOL_KEY
-            return ('full', None) if CN_FLASH_POOL_KEY in dm.allowed_pools_for_mode(mode) \
-                else (MODE_EXCLUDED, None)
         if requested_pk == CN_CUSTOM_MAX_POOL_KEY:
-            # BW-MANUAL-THREE-MODE-20261023：自定义 CN Max 与 CN 内置 Max 同套**按档**夜间门
-            # （strong 无门；medium/weak 22:00 含至 08:00 不含）；时段外无论 reserve/
-            # select_and_claim/consume 一律如实拒绝新启动，绝不静默换成同区 CN Flash。
+            # CN 自定义 Qwen-3.8-Max 仅 weak 且仅上海夜间可新派；绝不用 Flash 静默替换。
             if _max_window_blocks(CN_CUSTOM_MAX_POOL_KEY, now, mode):
                 return 'main_force_window_closed', None
             cap = capacity_for(requested_pk)
@@ -1833,8 +1715,9 @@ def _domestic_policy(conn, requested_pk, now, executor='auto', eligible=None,
     # executor == 'codebuddy' 但请求的不是精确恢复组合：绝不落回 AUTO 选择/别的池。
     if executor == CODEBUDDY_RUNTIME:
         return 'executor_conflict', None
-    # executor == 'opencode' 但请求的不是两个精确免费组合：绝不落回 AUTO/别的池。
-    if executor == OPENCODE_RUNTIME:
+    # executor == 'opencode' / 'opencode-go' 但请求的不是对应精确免费组合：绝不落回
+    # AUTO/别的池。
+    if executor in OPENCODE_EXECUTORS:
         return 'executor_conflict', None
 
     # executor == 'auto'
@@ -2190,10 +2073,13 @@ def reserve(store_path=None, *, task_id, runtime, model, workspace, prompt_sha25
                                ['dispatch mode changed after planning; replan before reserving'])
             if _planned_mode == 'weak' and pk in dm.allowed_pools_for_mode(mode):
                 # The planner already ordered the task's authorized, eligible candidates.
-                # Recheck capacity atomically for that exact pool; never route outside the scope.
-                has_room = (_domestic_active(conn) < DOMESTIC_TOTAL_CAPACITY
-                            and _has_own_capacity(conn, pk))
-                verdict, target = ('claim', pk) if has_room else ('full', None)
+                # Recheck the time gate and capacity atomically for that exact pool.
+                if _max_window_blocks(pk, now, mode):
+                    verdict, target = 'main_force_window_closed', None
+                else:
+                    has_room = (_domestic_active(conn) < DOMESTIC_TOTAL_CAPACITY
+                                and _has_own_capacity(conn, pk))
+                    verdict, target = ('claim', pk) if has_room else ('full', None)
             else:
                 zcode_blocked = _zcode_availability_blocked(quota_store, now=now,
                                                             routes_path=quota_routes)
@@ -3540,10 +3426,10 @@ def claim_due(store_path=None, *, task_id, now=None, scope=None,
                     # 钉死 model 的 scope_combo 分支已在上游精确锁定。
                     allowed = {ZCODE_POOL_KEY, ZCODE_FLASH_POOL_KEY}
                 elif scope_executor == CN_RUNTIME:
-                    # CN-bound ticket reclaims only the CN Max (built-in + custom)/Flash pools,
-                    # never international/ZCode, never Luna; retired DeepSeek-Flash is not a
-                    # reclaim candidate either.
-                    allowed = {CN_MAX_POOL_KEY, CN_CUSTOM_MAX_POOL_KEY, CN_FLASH_POOL_KEY}
+                    # CN-bound tickets only consider CN Qwen/DeepSeek/Flash,
+                    # never retired HungerG, international/ZCode or Luna.
+                    allowed = {CN_CUSTOM_MAX_POOL_KEY,
+                               CN_DEEPSEEK_POOL_KEY, CN_FLASH_POOL_KEY}
                 elif scope_executor == 'claude':
                     # BW-WEAK-RESTRUCTURE-20261116：scope 绑定 claude 的票据只回收
                     # claude:deepseek-flash 自身——此前 allowed=None 不受约束，回收可能
@@ -3552,6 +3438,10 @@ def claim_due(store_path=None, *, task_id, now=None, scope=None,
                 elif scope_executor == CODEBUDDY_RUNTIME:
                     # scope 绑定 codebuddy 的票据只回收两个精确 CodeBuddy 池。
                     allowed = {CODEBUDDY_POOL_KEY, CODEBUDDY_GLM_POOL_KEY}
+                elif scope_executor == OPENCODE_GO_RUNTIME:
+                    # BW-HUNGERG-WEAK-20261128：scope 绑定 opencode-go 的票据只回收
+                    # HungerG Free 自身，绝不跨到 OpenCode DeepSeek 或其它池。
+                    allowed = {OPENCODE_GO_POOL_KEY}
                 elif scope_executor == OPENCODE_RUNTIME:
                     # scope 绑定 opencode 的票据只回收仍开放的免费模型池。
                     allowed = set(OPENCODE_POOL_KEYS)
@@ -4247,7 +4137,7 @@ def cancel_pending(store_path=None, *, task_id, now=None, reason='domestic_slot_
 # process.json，绝不自动扫描用户目录；宿主负责确认该 PID 与该 receipt 的真实命令/
 # 工作区对应（可信操作前提，见 handoff/revision3-report.md）。仅允许 GLM-5.3 与
 # Qwen4-Max-Preview/Flash；CB/WB 等其它组合一律拒绝且不触摸其 quota/并发锁。
-ADOPTABLE_POOL_KEYS = ('zcode:GLM-5.3', 'qoder:Qwen4-Max-Preview', 'qoder:Qwen3.8-Flash')
+ADOPTABLE_POOL_KEYS = ('zcode:GLM-5.3', 'qoder:HungerG', 'qoder:Qwen3.8-Flash')
 
 
 def _normalize_legacy_request(request):

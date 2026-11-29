@@ -189,38 +189,36 @@ class _SpawnMixin(unittest.TestCase):
         with closing(dp.connect(self.store)) as conn:
             return [dict(r) for r in conn.execute(sql, params).fetchall()]
 
-    def _fill_six_via_api(self):
-        """真实 API 填满物理 17 满基线（BW-WEAK-RESTRUCTURE-20261116：物理总 16→17；
-        weak 只可新派 6 槽——两 OpenCode 各 1 + CBGLM 1 + claude 2 + ZCode
-        GLM-5.3-Flash 1，T0=北京周四 23:00 claude offhours、OpenCode 无时段门）。
-        - weak 档 6 槽经显式 executor 逐一 claim（toks[0] 固定 OpenCode deepseek——
-          竞态释放后由 weak 档 domestic_reclaim 真实回收该层）；
-        - strong 档 5 槽（两内置 Max 各 1 + zcode:GLM-5.3 1 + CN 自定义 Max×2 按禁用前
-          legacy 占位构造，临时空禁用集）；
-        - strong-only `qoder:Sonus` 1 槽按真实在途记录占住（weak/medium 无法新派）；
-        - 已移出所有档位的池（codebuddy deepseek 1 + 两地区 Flash 各 2 = 5 槽）按
-          「重构前派出、仍在途」的历史形态直插，继续真实计数。
-        全部可新派槽经显式 executor 保证确定性，返回 12 个真实新派 token。"""
+    def _fill_full_via_api(self):
+        """真实 API 填满物理 18 槽基线。
+        weak 档 11 槽按纯优先级队列序逐一真实 claim；strong 专属 zcode:GLM-5.3 1 槽；
+        禁用的历史 Sonus 1 槽与已移出所有档位的 5 个历史槽按真实在途直插。
+        返回 weak 档首个 token（opencode-go），释放后由 weak domestic_reclaim 回收队首。"""
         toks = []
-        weak_plan = [('opencode', dp.OPENCODE_DEEPSEEK_MODEL, 'opencode'),
+        weak_plan = [('opencode-go', dp.OPENCODE_GO_MODEL, 'opencode-go'),
+                     ('qoder', dp.QMAX_MODEL, 'qoder'),
+                     ('opencode', dp.OPENCODE_DEEPSEEK_MODEL, 'opencode'),
                      ('codebuddy', 'glm-5.3-flash', 'codebuddy'),
                      ('claude', 'deepseek-flash', 'claude'),
                      ('claude', 'deepseek-flash', 'claude'),
-                     ('zcode', 'GLM-5.3-Flash', 'zcode')]
-        strong_plan = [('qoder', 'Qwen4-Max-Preview', 'qoder'),
-                       ('qodercn', 'Qwen4-Max-Preview', 'qodercn'),
-                       ('zcode', 'GLM-5.3', 'zcode')]
-        # BW-WEAK-RESTRUCTURE-20261116: weak 档 6 槽先填（toks[0]=opencode deepseek）。
-        for i, (rt, md, ex) in enumerate(weak_plan):
-            out = dp.select_and_claim(self.store, task_id=f'base-{i}', runtime=rt,
-                                      model=md, workspace=f'C:/mp/base-{i}',
-                                      chat_id=f'bc{i}',
-                                      stage=f'bs{i}', prompt_sha256=f'{i:x}' * 64,
-                                      executor=ex, now=T0,
-                                      codebuddy_glm_allowed=(md == 'glm-5.3-flash'),
-                                      _preclaim=False)
-            self.assertTrue(out['allowed'], out)
-            toks.append(out['token'])
+                     ('zcode', 'GLM-5.3-Flash', 'zcode'),
+                     ('qodercn', 'Qwen-3.8-Max', 'qodercn'),
+                     ('qodercn', 'Qwen-3.8-Max', 'qodercn'),
+                     ('qodercn', 'DeepSeek-Flash', 'qodercn'),
+                     ('qodercn', 'DeepSeek-Flash', 'qodercn')]
+        strong_plan = [('zcode', 'GLM-5.3', 'zcode')]
+        # weak 档 11 槽按队列序先填（toks[0]=opencode-go:hungerg-free）。
+        with dispatch_mode('weak'):
+            for i, (rt, md, ex) in enumerate(weak_plan):
+                out = dp.select_and_claim(self.store, task_id=f'base-{i}', runtime=rt,
+                                          model=md, workspace=f'C:/mp/base-{i}',
+                                          chat_id=f'bc{i}',
+                                          stage=f'bs{i}', prompt_sha256=f'{i:x}' * 64,
+                                          executor=ex, now=T0,
+                                          codebuddy_glm_allowed=(md == 'glm-5.3-flash'),
+                                          _preclaim=False)
+                self.assertTrue(out['allowed'], out)
+                toks.append(out['token'])
         # BW-WEAK-RESTRUCTURE-20261116: strong/medium 专属池在 strong 档真实新派。
         with dispatch_mode('strong'):
             for i, (rt, md, ex) in enumerate(strong_plan, start=len(weak_plan)):
@@ -231,20 +229,7 @@ class _SpawnMixin(unittest.TestCase):
                                           executor=ex, now=T0, _preclaim=False)
                 self.assertTrue(out['allowed'], out)
                 toks.append(out['token'])
-            # BW-QODERCN-TOKEN-MAX-DISABLE-20261028：目标池两槽按禁用前 legacy 占位构造
-            # 物理满基线（临时空禁用集，仅限本 fill；后续竞态断言不变）。
-            with user_disabled_pools(frozenset()):
-                for i in (9, 10):
-                    out = dp.select_and_claim(self.store, task_id=f'base-{i}',
-                                              runtime='qodercn', model='Qwen-3.8-Max',
-                                              workspace=f'C:/mp/base-{i}',
-                                              chat_id=f'bc{i}',
-                                              stage=f'bs{i}',
-                                              prompt_sha256=f'{i:x}' * 64,
-                                              executor='qodercn', now=T0,
-                                              _preclaim=False)
-                    self.assertTrue(out['allowed'], out)
-                    toks.append(out['token'])
+            # 自定义 Qwen Max 已在弱档夜间窗内真实占满，不再跨档重复认领。
         # BW-STRONG-SONUS-20261024：物理总容量含 strong-only `qoder:Sonus` 1 槽；本基线
         # 在 strong 档，故该槽按真实在途记录占住（weak/medium 无法新派 Sonus）。
         with closing(dp.connect(self.store)) as conn:
@@ -282,7 +267,7 @@ class TestConcurrentClaims(_SpawnMixin, unittest.TestCase):
             n = 12
             barrier = _CTX.Barrier(n)
             q = _CTX.Queue()
-            combos = [('zcode', 'GLM-5.3'), ('qoder', 'Qwen4-Max-Preview'),
+            combos = [('zcode', 'GLM-5.3'), ('qoder', dp.QMAX_MODEL),
                       ('qoder', 'Qwen3.8-Flash')]
             for i in range(n):
                 rt, md = combos[i % 3]
@@ -291,7 +276,7 @@ class TestConcurrentClaims(_SpawnMixin, unittest.TestCase):
             results = self._drain(q, n)
             allowed = [r for r in results if r['allowed']]
             denied = [r for r in results if not r['allowed']]
-            # 六池总 10（BW-MAX-WINDOW-20261010-S2）：12 个竞争者最多 10 个 allowed，必有人被拒。
+            # strong 只有 ZCode 与 qoder HungerG 两个合法请求池，12 个竞争者必有人被拒。
             self.assertLessEqual(len(allowed), dp.DOMESTIC_TOTAL_CAPACITY)
             self.assertTrue(denied, f'with {n} racers on a '
                                     f'{dp.DOMESTIC_TOTAL_CAPACITY}-slot pool some must be denied')
@@ -305,17 +290,14 @@ class TestConcurrentClaims(_SpawnMixin, unittest.TestCase):
             for r in allowed:
                 self.assertEqual(len(by_task[f"mpc-{r['worker']}"]), 1)
             # 各池 ≤2；pool_key 恒等于 runtime+':'+model（无偷换落库）。
-            for pk in ('zcode:GLM-5.3', 'qoder:Qwen4-Max-Preview', 'qoder:Qwen3.8-Flash',
-                       'qodercn:Qwen4-Max-Preview', 'qodercn:Qwen-3.8-Max', 'qodercn:Qwen3.8-Flash'):
+            for pk in dp.allowed_pools('strong'):
                 act = dp.status(self.store, now=T0)['pools'][pk]['active']
-                self.assertLessEqual(act, 2, f'{pk} over capacity: {act}')
+                self.assertLessEqual(act, dp.capacity_for(pk), f'{pk} over capacity: {act}')
             for row in rows:
                 self.assertEqual(row['pool_key'], f"{row['runtime']}:{row['model']}")
-            # 持久 1:1：committed_zcode 等于 Z 真实 claim 数；committed_qoder 等于 Qoder 主力组
-            # （两内置 Max + 自定义 Max）真实 claim 总数（_bump_rotation 三池同记入 committed_qoder）。
+            # committed_qoder 等于当前 qoder HungerG 真实 claim 数；退役 CN Max 不计入。
+            qq = sum(1 for r in rows if r['pool_key'] == 'qoder:HungerG')
             z = sum(1 for r in rows if r['pool_key'] == 'zcode:GLM-5.3')
-            qgroup = ('qoder:Qwen4-Max-Preview', 'qodercn:Qwen4-Max-Preview', 'qodercn:Qwen-3.8-Max')
-            qq = sum(1 for r in rows if r['pool_key'] in qgroup)
             st = dp.status(self.store, now=T0)['rotation']
             self.assertEqual(st['committed_zcode'], z)
             self.assertEqual(st['committed_qoder'], qq)
@@ -356,7 +338,7 @@ class TestConcurrentConsume(_SpawnMixin, unittest.TestCase):
 
 class TestSixFullRace(_SpawnMixin, unittest.TestCase):
     def test_release_vs_deadline_vs_reply_single_final_claim(self):
-        toks = self._fill_six_via_api()
+        toks = self._fill_full_via_api()
         scope = {'task_id': 'race', 'stage': 'rs', 'chat_id': 'rc',
                  'workspace': 'C:/mp/race', 'prompt_sha256': 'r' * 64}
         self.assertTrue(dp.ask_record(self.store, task_id='race', scope=scope,
@@ -464,7 +446,7 @@ class TestPidReuseAndLateFinish(_SpawnMixin, unittest.TestCase):
             # 同 task 新 attempt（显式 executor='qoder' 固定 Qoder Max 组合），旧 token 晚到的
             # 重复 finish 只能幂等，绝不影响/释放新在途行。
             new = dp.select_and_claim(self.store, task_id='lat', runtime='qoder',
-                                      model='Qwen4-Max-Preview', workspace='C:/mp',
+                                      model=dp.QMAX_MODEL, workspace='C:/mp',
                                       prompt_sha256='n' * 64, stage='ls', chat_id='lc',
                                       executor='qoder', now=T0, _preclaim=False)
             self.assertTrue(new['allowed'], new)
@@ -600,7 +582,7 @@ class TestAdoptLegacyOffline(_SpawnMixin, unittest.TestCase):
                          ['active'], 3)
         with dispatch_mode('strong'):
             nxt = dp.select_and_claim(self.store, task_id='after', runtime='qoder',
-                                      model='Qwen4-Max-Preview', workspace='C:/mp',
+                                      model=dp.QMAX_MODEL, workspace='C:/mp',
                                       prompt_sha256='z' * 64, stage='as', chat_id='ac',
                                       executor='qoder', now=T0, _preclaim=False)
             # Max 池不受影响可 claim（显式 executor='qoder' 固定该组合：CodeBuddy 空位存在时
@@ -717,7 +699,7 @@ class TestAdoptLegacyRealSchemaZ4(_SpawnMixin, unittest.TestCase):
         # 真实旧 Qoder 原件：runtime 是 {node, qodercli} 对象（不是字符串），模型在
         # model_requested；task 来自 dispatch_plan.task_id。process.json 只有 pid/state。
         rp.write_text(json.dumps({
-            'model_requested': 'Qwen4-Max-Preview',
+            'model_requested': 'HungerG',
             'runtime': {'node': 'SYNTHETIC_NODE', 'qodercli': 'SYNTHETIC_QODER_CLI'},
             'workspace': 'C:/legacy-q', 'prompt_sha256': 'f' * 64,
             'stage': 'qs', 'chat_id': 'qc',
@@ -747,11 +729,11 @@ class TestAdoptLegacyRealSchemaZ4(_SpawnMixin, unittest.TestCase):
         rp, pp = self._qoder_receipts(self._tmp.name)
         prober = lambda pid: {'pid': pid, 'state': 'alive', 'created': 'vb-1'}
         out = dp.adopt_legacy(self.store, task_id='dq1', runtime='qoder',
-                              model='Qwen4-Max-Preview', request_path=str(rp),
+                              model=dp.QMAX_MODEL, request_path=str(rp),
                               process_path=str(pp), prober=prober, now=T0,
                               child_created='vb-1')
         self.assertTrue(out['adopted'], out)
-        self.assertEqual(out['pool_key'], 'qoder:Qwen4-Max-Preview')
+        self.assertEqual(out['pool_key'], 'qoder:HungerG')
         row = self._rows("SELECT * FROM attempts WHERE token=?", (out['token'],))[0]
         self.assertEqual(row['child_pid'], 5555)
         self.assertEqual(row['child_created'], 'vb-1')
@@ -779,7 +761,7 @@ class TestAdoptLegacyRealSchemaZ4(_SpawnMixin, unittest.TestCase):
     def test_legacy_drift_and_missing_identity_refused(self):
         rp, pp = self._qoder_receipts(self._tmp.name)
         prober = lambda pid: {'pid': pid, 'state': 'alive', 'created': 'vb-1'}
-        # 调用组合漂移：原 request 是 Qwen4-Max-Preview，不能按 GLM-5.3 计入。
+        # 调用组合漂移：原 request 是 HungerG，不能按 GLM-5.3 计入。
         bad = dp.adopt_legacy(self.store, task_id='dq1', runtime='zcode',
                               model='GLM-5.3', request_path=str(rp),
                               process_path=str(pp), prober=prober, now=T0,
@@ -788,20 +770,20 @@ class TestAdoptLegacyRealSchemaZ4(_SpawnMixin, unittest.TestCase):
         self.assertEqual(bad['reason'], 'request_combo_mismatch')
         # task 与 dispatch_plan.task_id 不一致。
         badtask = dp.adopt_legacy(self.store, task_id='OTHER', runtime='qoder',
-                                  model='Qwen4-Max-Preview', request_path=str(rp),
+                                  model=dp.QMAX_MODEL, request_path=str(rp),
                                   process_path=str(pp), prober=prober, now=T0,
                                   child_created='vb-1')
         self.assertFalse(badtask['adopted'])
         self.assertEqual(badtask['reason'], 'request_task_mismatch')
         # 缺 child_created 又缺 receipt created：待核验拒绝，不凭裸 PID 接纳。
         noid = dp.adopt_legacy(self.store, task_id='dq1', runtime='qoder',
-                               model='Qwen4-Max-Preview', request_path=str(rp),
+                               model=dp.QMAX_MODEL, request_path=str(rp),
                                process_path=str(pp), prober=prober, now=T0)
         self.assertFalse(noid['adopted'])
         self.assertEqual(noid['reason'], 'process_identity_missing')
         # 宿主留证身份与真实探针观测不一致（birth 漂移）→ 拒绝。
         drift = dp.adopt_legacy(self.store, task_id='dq1', runtime='qoder',
-                                model='Qwen4-Max-Preview', request_path=str(rp),
+                                model=dp.QMAX_MODEL, request_path=str(rp),
                                 process_path=str(pp),
                                 prober=lambda pid: {'pid': pid, 'state': 'alive',
                                                     'created': 'REUSED'},
@@ -814,7 +796,7 @@ class TestAdoptLegacyRealSchemaZ4(_SpawnMixin, unittest.TestCase):
         pp2 = Path(self._tmp.name) / 'unk-process.json'
         pp2.write_text(json.dumps({'pid': 5557}), encoding='utf-8')
         unk = dp.adopt_legacy(self.store, task_id='dq1', runtime='qoder',
-                              model='Qwen4-Max-Preview', request_path=str(rp2),
+                              model=dp.QMAX_MODEL, request_path=str(rp2),
                               process_path=str(pp2), prober=prober, now=T0,
                               child_created='vb-1')
         self.assertFalse(unk['adopted'])
@@ -825,7 +807,7 @@ class TestAdoptLegacyRealSchemaZ4(_SpawnMixin, unittest.TestCase):
         rp, pp = self._qoder_receipts(self._tmp.name)
         prober = lambda pid: {'pid': pid, 'state': 'alive', 'created': 'vb-1'}
         first = dp.adopt_legacy(self.store, task_id='dq1', runtime='qoder',
-                                model='Qwen4-Max-Preview', request_path=str(rp),
+                                model=dp.QMAX_MODEL, request_path=str(rp),
                                 process_path=str(pp), prober=prober, now=T0,
                                 child_created='vb-1')
         self.assertTrue(first['adopted'], first)

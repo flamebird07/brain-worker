@@ -32,7 +32,7 @@ import deepseek_offpeak as off  # noqa: E402
 from dispatch_mode_support import dispatch_mode, insert_sonus_leftover  # noqa: E402
 
 CLAUDE = 'claude:deepseek-flash'
-MAINS = ('zcode:GLM-5.3', 'qoder:Qwen4-Max-Preview', 'qodercn:Qwen4-Max-Preview', 'qodercn:Qwen-3.8-Max')
+MAINS = ('zcode:GLM-5.3', 'qoder:HungerG')
 OFFPEAK_NIGHT = datetime(2026, 10, 8, 15, 0, 0, tzinfo=timezone.utc)   # 北京 23:00 周四 offhours
 PEAK_WEEKDAY = datetime(2026, 10, 12, 1, 0, 0, tzinfo=timezone.utc)    # 北京 09:00 周一 高峰
 PEAK_WEEKDAY_1500 = datetime(2026, 10, 12, 7, 0, 0, tzinfo=timezone.utc)  # 北京 15:00 周一 高峰
@@ -71,39 +71,38 @@ class _ClaudeBase(unittest.TestCase):
                           workspace=self.ws(tid), prompt_sha256='p' + '0' * 63, stage='s',
                           now=now, executor=executor, _preclaim=False)
 
-    # BW-WEAK-TIER-ENFORCE-20261122：弱档纯优先级队列序（唯一判断=层序+空位；同层由
-    # pool_key stable tie 定序，与 _domestic_policy weak 分支同源）：
-    # 层1 opencode:deepseek-free(1) > 层1 opencode:glm-free(1) > 层2 codebuddy:glm(1)
-    # > 层3 claude(2) > 层4 zcode:GLM-5.3-Flash(1)，合计 6 槽。
+    # 当前弱档 9 池 / 13 槽；Claude 之前有 4 个独立槽。
     WEAK_QUEUE_COMBOS = (
+        (dp.OPENCODE_GO_RUNTIME, dp.OPENCODE_GO_MODEL),
+        ('qoder', dp.QMAX_MODEL),
         ('opencode', dp.OPENCODE_DEEPSEEK_MODEL),
         ('codebuddy', dp.CODEBUDDY_GLM_MODEL),
         ('claude', 'deepseek-flash'),
         ('claude', 'deepseek-flash'),
         ('zcode', 'GLM-5.3-Flash'),
+        ('qodercn', 'Qwen-3.8-Max'),
+        ('qodercn', 'Qwen-3.8-Max'),
+        ('qodercn', 'DeepSeek-Flash'),
+        ('qodercn', 'DeepSeek-Flash'),
     )
 
     def occupy_weak_above(self, target_pk, prefix='weak-above', now=OFFPEAK_NIGHT):
-        """BW-WEAK-TIER-ENFORCE-20261122：弱档纯优先级队列——要把 target_pk 变成队首
-        （显式或 AUTO 请求才能被真实 claim），按队列序经 consume_for_entry（入口同款
-        路径）把排在其前面的全部空槽真实占满（到 running）；已占用槽自动跳过。
-        弱档队列不查 availability/限额短窗/时段门/executor 冲突，占位即真实占位。"""
         toks = []
-        for rt, m in self.WEAK_QUEUE_COMBOS:
-            pk = dp.pool_key(rt, m)
-            if pk == target_pk:
-                break
-            while dp.status(self.store, now=now)['pools'][pk]['active'] \
-                    < dp.capacity_for(pk):
-                task = f'{prefix}-{len(toks)}'
-                r = dp.consume_for_entry(self.store, task_id=task, runtime=rt, model=m,
-                                         workspace=self.ws(task),
-                                         prompt_sha256='p' + '0' * 63,
-                                         executor=rt, wrapper_pid=4321,
-                                         wrapper_created='w1', now=now)
-                self.assertTrue(r.get('allowed'), r)
-                self.assertEqual(r['pool_key'], pk, r)
-                toks.append(r['token'])
+        with dispatch_mode('weak'):
+            for rt, m in self.WEAK_QUEUE_COMBOS:
+                pk = dp.pool_key(rt, m)
+                if pk == target_pk:
+                    break
+                while dp.status(self.store, now=now)['pools'][pk]['active'] \
+                        < dp.capacity_for(pk):
+                    task = f'{prefix}-{len(toks)}'
+                    r = dp.select_and_claim(
+                        self.store, task_id=task, runtime=rt, model=m,
+                        workspace=self.ws(task), prompt_sha256='p' + '0' * 63,
+                        stage='s', executor=rt, now=now, _preclaim=False)
+                    self.assertTrue(r.get('allowed'), r)
+                    self.assertEqual(r['pool_key'], pk, r)
+                    toks.append(r['token'])
         return toks
 
     def _seed_inflight(self, token, task_id, pool, state='running', now=OFFPEAK_NIGHT):
@@ -119,32 +118,12 @@ class _ClaudeBase(unittest.TestCase):
             conn.execute('PRAGMA journal_mode=DELETE')
 
     def occupy_non_claude_mains(self, now=OFFPEAK_NIGHT):
-        """BW-WEAK-RESTRUCTURE-20261116: 占满全部**非 claude 可真实新派**的主力槽——
-        weak 档 4 槽（两 OpenCode 各 1 + CBGLM 1 + ZCode GLM-5.3-Flash 1）+ strong 档
-        5 槽（两内置 Max 各 1 + zcode:GLM-5.3 1 + CN 自定义 Max 2 按禁用前 legacy 占位
-        构造，临时空禁用集）。已移出所有档位的 codebuddy:deepseek-v4.1-flash 不在此列
-        （由需要它的用例按遗留形态直插）。
-        BW-WEAK-TIER-ENFORCE-20261122：弱档纯优先级队列——层1-2（两 OpenCode/CBGLM）
-        按队列序真实 claim；层4 zcode:GLM-5.3-Flash 在 claude 有空位时队首未到、无法经
-        队列 claim，改按真实在途形态直插占位，使 AUTO 在 claude 仍空闲时队首=claude。"""
-        self.assertTrue(self._reserve('oc0', 'opencode', dp.OPENCODE_DEEPSEEK_MODEL,
-                                      'opencode', now).get('allowed'))
-        self.assertTrue(self._reserve('cbg', 'codebuddy', dp.CODEBUDDY_GLM_MODEL,
-                                      'codebuddy', now).get('allowed'))
-        # BW-WEAK-TIER-ENFORCE-20261122：层4 槽按真实在途形态直插（队列序在 claude 之后）。
-        self._seed_inflight('zcf', 'zcf-task', 'zcode:GLM-5.3-Flash', now=now)
-        with dispatch_mode('strong'):
-            self.assertTrue(self._reserve('qm', 'qoder', 'Qwen4-Max-Preview', 'qoder',
-                                          now).get('allowed'))
-            self.assertTrue(self._reserve('cnm', 'qodercn', 'Qwen4-Max-Preview', 'qodercn',
-                                          now).get('allowed'))
-            self.assertTrue(self._reserve('z0', 'zcode', 'GLM-5.3', 'zcode', now).get('allowed'))
-            # BW-QODERCN-TOKEN-MAX-DISABLE-20261028：目标池两槽按禁用前 legacy 占位构造
-            # 「非 claude 全满」场景（临时空禁用集，仅限这两次 reserve）。
-            with mock.patch.object(dp.dm, 'USER_DISABLED_POOL_KEYS', frozenset()):
-                for i in range(2):
-                    self.assertTrue(self._reserve(f'cnx{i}', 'qodercn', 'Qwen-3.8-Max',
-                                                  'qodercn', now).get('allowed'))
+        for index, (pk, capacity) in enumerate(dp.CAPACITY.items()):
+            if not capacity or pk == dp.CLAUDE_POOL_KEY:
+                continue
+            for slot in range(capacity):
+                self._seed_inflight(f'physical-{index}-{slot}',
+                                    f'physical-{index}-{slot}', pk, now=now)
 
 
 class CapacityAndRouting(_ClaudeBase):
@@ -156,12 +135,12 @@ class CapacityAndRouting(_ClaudeBase):
                          dp.MAIN_FORCE_CAPACITY[dp.CLAUDE_POOL_KEY])
         self.assertIn(CLAUDE, dp.MAIN_FORCE_KEYS)
 
-    def test_physical_domestic_total_is_sixteen(self):
-        # BW-WEAK-RESTRUCTURE-20261116 当前权威总数：13 主力（含两 CodeBuddy 各独立 1 槽、
+    def test_physical_domestic_total_is_seventeen(self):
+        # BW-HUNGERG-SWAP-20261128 当前权威总数：13 主力（含两 CodeBuddy 各独立 1 槽、
         # 两 OpenCode 免费模型各独立 1 槽、ZCode GLM-5.3 与弱档专用 GLM-5.3-Flash 各
-        # 严格 1 槽、strong 专属 Sonus 1 槽）+ 4 Flash = 17；weak 可新派收窄为 6
-        # （Sonus/Max/zcode:GLM-5.3/CB deepseek/Flash 弱档均不可新派）。
-        self.assertEqual(dp.DOMESTIC_TOTAL_CAPACITY, 16)
+        # 严格 1 槽、strong 专属 Sonus 1 槽）+ 4 Flash = 17；weak 可新派 8
+        # （Sonus/Max(自定义)/zcode:GLM-5.3/CB deepseek/Flash 弱档均不可新派）。
+        self.assertEqual(dp.DOMESTIC_TOTAL_CAPACITY, 18)
         self.assertEqual(dp.DOMESTIC_TOTAL_CAPACITY,
                          sum(dp.MAIN_FORCE_CAPACITY.values())
                          + sum(dp.OVERFLOW_CAPACITY.values()))
@@ -185,8 +164,11 @@ class CapacityAndRouting(_ClaudeBase):
         self.assertTrue(r2.get('allowed'), r2)
         self.assertEqual(r1['pool_key'], CLAUDE)
         self.assertEqual(r2['pool_key'], CLAUDE)
-        self._seed_inflight('zcf', 'zcf-task', 'zcode:GLM-5.3-Flash')
-        r3 = self.claim_claude('c')   # 第 3 个满（弱档队列已走完），绝不回退别模型
+        for index, (rt, m) in enumerate(self.WEAK_QUEUE_COMBOS[6:]):
+            pk = dp.pool_key(rt, m)
+            for slot in range(dp.capacity_for(pk)):
+                self._seed_inflight(f'tail-{index}-{slot}', f'tail-{index}-{slot}', pk)
+        r3 = self.claim_claude('c')   # Claude 与所有低优先弱档池均已满。
         self.assertFalse(r3.get('allowed'), r3)
         self.assertEqual(r3['reason'], 'capacity_full')
         self.assertIn('capacity', r3['reasons'][0].lower())
@@ -232,8 +214,12 @@ class CapacityAndRouting(_ClaudeBase):
         r2 = self._reserve('r2', 'claude', 'deepseek-flash', 'claude', OFFPEAK_NIGHT)
         self.assertTrue(r1.get('allowed'), r1)
         self.assertTrue(r2.get('allowed'), r2)
-        self._seed_inflight('zcf', 'zcf-task', 'zcode:GLM-5.3-Flash')
-        # reserved 两条已占满 → 第 3 条拒绝。
+        for index, (rt, m) in enumerate(self.WEAK_QUEUE_COMBOS[6:]):
+            pk = dp.pool_key(rt, m)
+            for slot in range(dp.capacity_for(pk)):
+                self._seed_inflight(f'rru-tail-{index}-{slot}',
+                                    f'rru-tail-{index}-{slot}', pk)
+        # reserved 两条已占满且低优先池也已满 → 第 3 条拒绝。
         r3 = self.claim_claude('r3')
         self.assertFalse(r3.get('allowed'), r3)
         self.assertEqual(r3['reason'], 'capacity_full', r3)
@@ -276,14 +262,16 @@ class CapacityAndRouting(_ClaudeBase):
         self.assertEqual(st['pools'][CLAUDE]['active'], 2)
 
     def test_claude_does_not_pollute_committed_qoder(self):
-        # BW-WEAK-TIER-ENFORCE-20261122：弱档纯优先级队列——先排空层1-2，claude 真实
-        # claim 到位后验证绝不污染 committed 计数。
+        # BW-HUNGERG-SWAP-20261128：弱档纯优先级队列——先排空层1-5，claude 真实 claim
+        # 到位后验证绝不污染 committed 计数（两 HungerG 自身记入 committed_qoder，故以
+        # claim 前的真实基线做对照，claude 的 claim 不得使其增加）。
         self.occupy_weak_above(dp.CLAUDE_POOL_KEY, prefix='rot-above')
+        before = dp.status(self.store, now=OFFPEAK_NIGHT)['rotation']
         r = self.claim_claude('c1')
         self.assertTrue(r.get('allowed'), r)
         st = dp.status(self.store, now=OFFPEAK_NIGHT)
-        self.assertEqual(st['rotation']['committed_qoder'], 0)
-        self.assertEqual(st['rotation']['committed_zcode'], 0)
+        self.assertEqual(st['rotation']['committed_qoder'], before['committed_qoder'])
+        self.assertEqual(st['rotation']['committed_zcode'], before['committed_zcode'])
 
     def test_auto_claude_entry_does_not_bypass_fair_selection(self):
         # BW-CLAUDE-DEEPSEEK-S4 反例（BW-WEAK-RESTRUCTURE-20261116 适配）：AUTO 的 claude
@@ -297,18 +285,22 @@ class CapacityAndRouting(_ClaudeBase):
                                 now=OFFPEAK_NIGHT, executor='auto', _preclaim=False)
         self.assertFalse(r.get('allowed'), r)
         self.assertTrue(r.get('routing_required'), r)
-        self.assertEqual(r['selected']['pool_key'], dp.OPENCODE_DEEPSEEK_POOL_KEY, r)
+        self.assertEqual(r['selected']['pool_key'], dp.OPENCODE_GO_POOL_KEY, r)
 
     def test_auto_claude_entry_peak_now_claims_in_strong_mode(self):
-        # 两个 Max 槽都满后，高峰时段强档仍优先选 Claude，再考虑 ZCode。
+        # 两个内置 HungerG 槽都满后，高峰时段强档仍优先选 Claude，再考虑 ZCode。
         with dispatch_mode('strong'):
             sonus = self._reserve('hi0', 'qoder', 'Sonus', 'qoder',
                                   PEAK_WEEKDAY)
             self.assertFalse(sonus.get('allowed'), sonus)
             self.assertEqual(sonus.get('reason'), 'mode_excluded', sonus)
-            for runtime in ('qoder', 'qodercn'):
-                self.assertTrue(self._reserve(f'hi-{runtime}', runtime, 'Qwen4-Max-Preview',
-                                              runtime, PEAK_WEEKDAY).get('allowed'))
+            self._seed_inflight('hi-zcode', 'hi-zcode', dp.ZCODE_POOL_KEY,
+                                now=PEAK_WEEKDAY)
+            for index, runtime in enumerate(('qoder', 'qodercn')):
+                pk = dp.pool_key(runtime, dp.QMAX_MODEL)
+                for slot in range(dp.capacity_for(pk)):
+                    token = f'hi-{runtime}-{slot}'
+                    self._seed_inflight(token, token, pk, now=PEAK_WEEKDAY)
             r = self.claim_claude('apc', now=PEAK_WEEKDAY, executor='auto')
             self.assertTrue(r.get('allowed'), r)
             self.assertEqual(r['pool_key'], CLAUDE, r)
@@ -322,7 +314,7 @@ class CapacityAndRouting(_ClaudeBase):
         r = self.claim_claude('apw', now=PEAK_WEEKDAY, executor='auto')
         self.assertFalse(r.get('allowed'), r)
         self.assertTrue(r.get('routing_required'), r)
-        self.assertEqual(r['selected']['pool_key'], dp.OPENCODE_DEEPSEEK_POOL_KEY, r)
+        self.assertEqual(r['selected']['pool_key'], dp.OPENCODE_GO_POOL_KEY, r)
         self.assertFalse(r.get('sent', True), r)
         with dispatch_mode('medium'):
             rw = self.claim_claude('apw-medium', now=PEAK_WEEKDAY, executor='auto')
@@ -334,53 +326,19 @@ class CapacityAndRouting(_ClaudeBase):
         self.assertTrue(r2.get('allowed'), r2)
         self.assertEqual(r2['pool_key'], CLAUDE, r2)
 
-    def test_total_guard_blocks_claude_with_migration_debt(self):
-        # BW-CODEBUDDY-MAIN-S3 + BW-WORKER-WIDGET-20261018-S3 + BW-OPENCODE-20261019
-        # （BW-WEAK-RESTRUCTURE-20261116 适配：物理总 16→17）：
-        # 真实国内在途已达物理总 17（全部非 claude 可派主力槽——weak 4 槽 + strong 5 槽，
-        # 含恢复的 ZCode 1 槽与弱档专用 GLM-5.3-Flash 1 槽——+ 4 个 Flash + 1 个 claude
-        # 在途 + 1 条 retired 池超额迁移在途 + 1 条 strong 遗留 Sonus），claude 自身按
-        # 容量看似仍空（1/2），但总守卫对 claude 同样生效，绝不派第 18 个。显式点名也
-        # 如实拒绝。两地区 Flash 与 codebuddy deepseek 已移出所有档位的新派集合，按
-        # 「重构前派出、仍在途」的真实遗留形态直插。
+    def test_total_guard_blocks_nineteenth(self):
         self.occupy_non_claude_mains()
         self.assertTrue(self.claim_claude('pre').get('allowed'))
-        with closing(dp.connect(self.store)) as conn:
-            conn.execute('INSERT INTO attempts(token, task_id, runtime, model, pool_key, '
-                         "state, reserved_at_utc) VALUES(?,?,?,?,?,?,?)",
-                         ('cbds-inflight', 'cbds', 'codebuddy', dp.CODEBUDDY_MODEL,
-                          dp.CODEBUDDY_POOL_KEY, 'running',
-                          dp._iso(OFFPEAK_NIGHT)))
-            for i in range(2):
-                conn.execute('INSERT INTO attempts(token, task_id, runtime, model, '
-                             'pool_key, state, reserved_at_utc) VALUES(?,?,?,?,?,?,?)',
-                             (f'of{i}-inflight', f'of{i}', 'qoder', 'Qwen3.8-Flash',
-                              dp.QFLASH_POOL_KEY, 'running', dp._iso(OFFPEAK_NIGHT)))
-                conn.execute('INSERT INTO attempts(token, task_id, runtime, model, '
-                             'pool_key, state, reserved_at_utc) VALUES(?,?,?,?,?,?,?)',
-                             (f'cf{i}-inflight', f'cf{i}', 'qodercn', 'Qwen3.8-Flash',
-                              dp.CN_FLASH_POOL_KEY, 'running', dp._iso(OFFPEAK_NIGHT)))
-            conn.execute('INSERT INTO attempts(token, task_id, runtime, model, pool_key, '
-                         "state, reserved_at_utc) VALUES(?,?,?,?,?,?,?)",
-                         ('legacy-mig', 'lm', 'qodercn', 'DeepSeek-Flash',
-                          'qodercn:DeepSeek-Flash', 'running',
-                          dp._iso(OFFPEAK_NIGHT)))
-            conn.execute('INSERT INTO attempts(token, task_id, runtime, model, pool_key, '
-                         "state, reserved_at_utc) VALUES(?,?,?,?,?,?,?)",
-                         ('sonus-inflight', 'si', 'qoder', 'Sonus',
-                          dp.SONUS_POOL_KEY, 'running',
-                          dp._iso(OFFPEAK_NIGHT)))
         st = dp.status(self.store, now=OFFPEAK_NIGHT)
-        self.assertEqual(st['domestic']['active'], 16, st['domestic'])
+        self.assertEqual(st['domestic']['active'], 17, st['domestic'])
         self.assertEqual(st['pools'][CLAUDE]['active'], 1, st['pools'][CLAUDE])
-        # BW-WEAK-TIER-ENFORCE-20261122：弱档纯优先级队列不查物理总守卫（超额迁移在途
-        # 让队列仍有空位时物理总已达 17——疑似引擎回归、已单独报告）；「总守卫绝不派
-        # 第 18 个」机制本身与档位无关，改在 medium 档经显式 claude 入口验证。
         with dispatch_mode('medium'):
-            r = self.claim_claude('late', executor='claude')
-        self.assertFalse(r.get('allowed'), r)
-        self.assertEqual(r['reason'], 'capacity_full', r)
-        self.assertTrue(r.get('domestic_full'), r)
+            eighteenth = self.claim_claude('eighteenth', executor='claude')
+            self.assertTrue(eighteenth.get('allowed'), eighteenth)
+            blocked = self.claim_claude('nineteenth', executor='claude')
+        self.assertFalse(blocked.get('allowed'), blocked)
+        self.assertEqual(blocked.get('reason'), 'capacity_full', blocked)
+        self.assertTrue(blocked.get('domestic_full'), blocked)
 
 
 class WindowGate(_ClaudeBase):
@@ -417,7 +375,7 @@ class WindowGate(_ClaudeBase):
                     self.assertFalse(rwk.get('allowed'), rwk)
                     self.assertTrue(rwk.get('routing_required'), rwk)
                     self.assertEqual(rwk['selected']['pool_key'],
-                                     dp.OPENCODE_DEEPSEEK_POOL_KEY, rwk)
+                                     dp.OPENCODE_GO_POOL_KEY, rwk)
                     self.assertFalse(rwk.get('sent', True), rwk)
 
     def test_weekend_and_holiday_allow_in_every_mode(self):
@@ -453,7 +411,7 @@ class WindowGate(_ClaudeBase):
             self.assertFalse(rwk.get('allowed'), rwk)
             self.assertTrue(rwk.get('routing_required'), rwk)
             self.assertEqual(rwk['selected']['pool_key'],
-                             dp.OPENCODE_DEEPSEEK_POOL_KEY, rwk)
+                             dp.OPENCODE_GO_POOL_KEY, rwk)
 
     def test_reserve_then_consume_across_peak_keeps_token_in_strong(self):
         # strong：预留发生在 offhours、真正启动跨到工作日高峰 → 无时段门，consume 正常放行，

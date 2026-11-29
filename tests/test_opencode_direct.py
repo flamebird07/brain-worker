@@ -34,6 +34,7 @@ import dispatch_pool as dp            # noqa: E402
 import execution_control as ec        # noqa: E402
 import opencode_direct as od          # noqa: E402
 import prompt_contract as pc          # noqa: E402
+from dispatch_mode_support import dispatch_mode  # noqa: E402
 
 STAGE = 'BW-TEST-S1'
 DEEPSEEK = dp.OPENCODE_DEEPSEEK_MODEL
@@ -558,6 +559,16 @@ class LifecycleTests(unittest.TestCase):
                                     return_value={'state': 'alive', 'created': 'c1'})
         self._p.start()
         self.addCleanup(self._p.stop)
+        # 本组全程显式 weak；额度状态同样隔离，绝不读取宿主共享库。
+        self._mode = dispatch_mode('weak')
+        self._mode.__enter__()
+        self.addCleanup(self._mode.__exit__, None, None, None)
+        self._env = mock.patch.dict(os.environ, {
+            'BRAIN_WORKER_QUOTA_STORE': str(self.base / 'quota.sqlite3'),
+            'BRAIN_WORKER_QUOTA_ROUTES': str(self.base / 'quota-routes-absent.json'),
+        })
+        self._env.start()
+        self.addCleanup(self._env.stop)
         self.addCleanup(self.tmp.cleanup)
 
     def cfg(self):
@@ -566,7 +577,27 @@ class LifecycleTests(unittest.TestCase):
     def sha(self):
         return hashlib.sha256(self.prompt.read_bytes()).hexdigest()
 
+    def _fill_higher_tiers(self):
+        """弱档队首是 opencode-go，其次是 qoder:HungerG；两者占满后 OpenCode
+        DeepSeek 才成为可精确认领的队首。按权威顺序真实 claim，绝不跳队。"""
+        with dispatch_mode('weak'):
+            for i, (runtime, model) in enumerate(
+                    (('opencode-go', dp.OPENCODE_GO_MODEL),
+                     ('qoder', dp.QMAX_MODEL))):
+                pk = dp.pool_key(runtime, model)
+                if self.active(pk) >= dp.capacity_for(pk):
+                    continue
+                ws = self.base / f'higher-{i}'
+                ws.mkdir(exist_ok=True)
+                r = dp.select_and_claim(
+                    self.store, task_id=f'higher-{i}', runtime=runtime,
+                    model=model, workspace=str(ws), prompt_sha256='p',
+                    stage=STAGE, executor=runtime, now=NOW, _preclaim=False)
+                self.assertTrue(r.get('allowed'), r)
+                self.assertEqual(r['pool_key'], pk, r)
+
     def claim(self, task='t1', model=DEEPSEEK, ws=None):
+        self._fill_higher_tiers()
         r = dp.reserve(self.store, task_id=task, runtime='opencode', model=model,
                        workspace=str(ws or self.ws), prompt_sha256=self.sha(),
                        stage=STAGE, executor='opencode', now=NOW, _preclaim=False)
@@ -692,8 +723,10 @@ class LifecycleTests(unittest.TestCase):
         self.assertFalse((self.base / 'out').exists())
 
     def test_auto_claim_without_token_scoped_to_opencode_no_window_gate(self):
-        # 北京时间白天（Max 时段门关闭处）：executor='opencode' 的自动认领照常落到
-        # 本免费池——无时段门；结束后真实释放。
+        # 北京时间白天（Max 时段门关闭处）：先把弱档更高两层填满，使 OpenCode DeepSeek
+        # 成为队首；executor='opencode' 的自动认领照常落到本免费池——无时段门；
+        # 结束后真实释放。
+        self._fill_higher_tiers()
         fake = FakePopen(success_stream(workspace=str(self.ws)), sink=self.sink)
         out = self.run_entry(fake, claim_token=None)
         self.assertTrue(out['sent'], out)
@@ -762,7 +795,9 @@ class LifecycleTests(unittest.TestCase):
             self.assertEqual(conn.execute('SELECT COUNT(*) n FROM attempts').fetchone()['n'], 0)
 
     def test_pool_full_refused_zero_popen(self):
-        # 两个 OpenCode 槽各被别的 task 真实占满（不同 workspace）→ 本 task 拒绝、0 Popen。
+        # OpenCode DeepSeek 槽被别的 task 真实占满（不同 workspace）；先填满弱档更高
+        # 两层，使本次显式 DeepSeek 成为队首而不是被 routing 走 → 本 task 拒绝、0 Popen。
+        self._fill_higher_tiers()
         other_workspace = self.base / 'ws2'
         other_workspace.mkdir()
         r = dp.reserve(self.store, task_id='o1', runtime='opencode', model=DEEPSEEK,

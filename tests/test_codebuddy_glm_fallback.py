@@ -12,18 +12,16 @@
   eligible 才限制范围；
 - 独立名额（BW-WORKER-WIDGET-20261018-S3 用户最新明确，覆盖旧共享 1 槽口径）：
   DeepSeek 与 GLM 各独立 1 槽、互不占位互斥；同模型第 2 个在途仍拒绝；并发同模型只有
-  一个赢家、两模型可同时各赢一个；finish 只释放自己的槽；物理总 15（BW-ZCODE-RESTORE-
-  1-20261022 恢复 ZCode 1 槽；BW-OPENCODE-20261019 起含两 OpenCode 免费模型各 1 槽）
-  不双计、status 按各自独立容量口径；
+  一个赢家、两模型可同时各赢一个；finish 只释放自己的槽；物理总 18（ALL_POOL_KEYS
+  12 池 17 槽，另有禁用但登记的 Sonus 1 槽）、不双计、status 按各自独立容量口径；
 - planner 与正式 reserve/consume 裁决一致（均不要求 DeepSeek 限额证据）；正式 GLM 无
   proof 仍可进入配置读取并 Popen；带 proof 的 CLI argv/model/pool/evidence 正确，不硬记
   DeepSeek；
 - 其它旧 CodeBuddy 模型与 WorkBuddy 仍退休。
-- BW-WEAK-RESTRUCTURE-20261116（用户明确指令，本文件按其同步期望）：弱档收窄为 5 池
-  （两 OpenCode 层1 > CodeBuddy GLM 层2 > Claude 层3 > ZCode GLM-5.3-Flash 层4），
-  codebuddy:deepseek-v4.1-flash 从弱档移除且本就不在 strong/medium——无任何档位可新派；
-  原「DeepSeek 真实 claim」类用例改为负例（mode_excluded、sent=false）或按真实形态
-  seed 遗留在途；GLM 兜底层序对照改在新弱档层序下复现，绝不删除测试、绝不弱化断言。
+- BW-CN-WEAK-TAIL（当前权威）：弱档为 8 池 11 槽纯优先级队列（OpenCode Go >
+  qoder:HungerG > OpenCode DeepSeek > CodeBuddy GLM > Claude×2 > ZCode Flash >
+  qodercn:Qwen-3.8-Max×2（仅上海夜间）> qodercn:DeepSeek-Flash×2）；
+  国内物理容量 18。qodercn:HungerG 已退役为 0 容量，不参与新派。
 """
 import io
 import json
@@ -47,6 +45,8 @@ import codebuddy_direct as cb  # noqa: E402
 import codebuddy_fallback as cbf  # noqa: E402
 import codebuddy_live as cl  # noqa: E402
 import dispatch_pool as dp  # noqa: E402
+import dispatch_mode as dm  # noqa: E402
+from dispatch_mode_support import dispatch_mode  # noqa: E402
 import execution_control as ec  # noqa: E402
 import prompt_contract as pc  # noqa: E402
 import stage_selection as ss  # noqa: E402
@@ -56,19 +56,15 @@ CB = 'codebuddy:deepseek-v4.1-flash'
 GLM = 'codebuddy:glm-5.3-flash'
 CB_MODEL = 'deepseek-v4.1-flash'
 GLM_MODEL = 'glm-5.3-flash'
-QMAX = 'qoder:Qwen4-Max-Preview'
-CN_MAX = 'qodercn:Qwen4-Max-Preview'
+QMAX = 'qoder:HungerG'
 CN_CUSTOM_MAX = 'qodercn:Qwen-3.8-Max'
 CLAUDE = 'claude:deepseek-flash'
 ZCODE = 'zcode:GLM-5.3'
 QFLASH = 'qoder:Qwen3.8-Flash'
 CN_FLASH = 'qodercn:Qwen3.8-Flash'
-MAXES = (QMAX, CN_MAX, CN_CUSTOM_MAX)
-# BW-WEAK-RESTRUCTURE-20261116: 弱档层表重排后高于 GLM（层2）的只有两 OpenCode 免费模型
-# （层1）；codebuddy:deepseek-v4.1-flash 与全部 Qoder 池已移出弱档可派集合（列进轮内
-# 失败只作记录，实际由 mode_excluded 排除，不影响层序）。GLM 之下的弱档层是 claude（3）
-# 与 zcode:GLM-5.3-Flash（4）。
-HIGHER_THAN_GLM = (CB, dp.OPENCODE_DEEPSEEK_POOL_KEY, dp.OPENCODE_GLM_POOL_KEY)
+MAXES = (QMAX, CN_CUSTOM_MAX)
+# Pools ahead of CodeBuddy GLM in the authoritative 11-slot weak queue.
+HIGHER_THAN_GLM = (dp.OPENCODE_GO_POOL_KEY, QMAX, dp.OPENCODE_DEEPSEEK_POOL_KEY)
 ALL_CANDIDATES = list(dp.MAIN_FORCE_KEYS) + list(dp.OVERFLOW_KEYS)
 SHA = 'p' + '0' * 63
 SECRET = 'SYNTHETIC_SECRET_SHOULD_NOT_BE_ECHOED'
@@ -150,24 +146,25 @@ class _Base(unittest.TestCase):
         return str(path)
 
     def occupy_layer1_weak_slots(self, store=None):
-        # BW-WEAK-TIER-ENFORCE-20261122: 弱档纯优先级队列——层1 两 OpenCode 未满时，
-        # 层2 codebuddy:glm-5.3-flash 请求一律被队列接管（routing_required 到队首）；
-        # 要真实 claim GLM 必须先占满层1 两 OpenCode（与 test_zcode_appserver_direct
-        # 的 _occupy_higher_weak_slots 同一模式）。
-        for i, m in enumerate(dp.OPENCODE_MODELS):
-            r = dp.reserve(store or self.store, task_id=f'pre-weak-oc-{i}',
-                           runtime='opencode', model=m,
-                           workspace=self.ws(f'pre-weak-oc-{i}'),
-                           prompt_sha256=SHA, stage='pre-weak',
-                           executor='opencode', _preclaim=False)
-            assert r.get('allowed'), (m, r)
+        combos = HIGHER_THAN_GLM
+        with dispatch_mode('weak'):
+            for i, pk in enumerate(combos):
+                rt, m = pk.split(':', 1)
+                r = dp.select_and_claim(
+                    store or self.store, task_id=f'pre-weak-{i}',
+                    runtime=rt, model=m,
+                    workspace=self.ws(f'pre-weak-{i}'),
+                    prompt_sha256=SHA, stage='pre-weak',
+                    executor=rt, _preclaim=False)
+                assert r.get('allowed'), (pk, r)
 
     def fill_below_layer2_weak_slots(self):
-        # BW-WEAK-TIER-ENFORCE-20261122: 弱档纯优先级队列——GLM（层2）满后，要让下一个
-        # GLM 请求如实 capacity_full（而非被队列改派到层3/层4 空位），必须同时占满
-        # claude×2（层3）与 zcode:GLM-5.3-Flash（层4），队列全满才拒绝。
+        # GLM and every lower-priority weak pool must be occupied to produce
+        # capacity_full instead of routing to an available lower-priority pool.
         self.seed(CLAUDE, 2, task_prefix='pre-weak-cl')
         self.seed(dp.ZCODE_FLASH_POOL_KEY, 1, task_prefix='pre-weak-zf')
+        self.seed(CN_CUSTOM_MAX, 2, task_prefix='pre-weak-ccm')
+        self.seed(dp.CN_DEEPSEEK_POOL_KEY, 2, task_prefix='pre-weak-cds')
 
 
 class TestQuotaEvidenceSanitized(_Base):
@@ -280,7 +277,6 @@ class TestSelectMainForceDefault(_Base):
     def test_explicit_eligible_containing_glm_sorts_it_last(self):
         self.seed(ZCODE, 2)
         self.seed(QMAX, 1)
-        self.seed(CN_MAX, 1)
         self.seed(CN_CUSTOM_MAX, 2)
         self.seed(CLAUDE, 2)
         with closing(dp.connect(self.store)) as conn:
@@ -317,9 +313,9 @@ class TestPlannerGlmCondition(_Base):
             workspace=self.ws('T'), now=T_NIGHT, **kw)
 
     def test_max_still_before_glm_when_evidence_valid(self):
-        # BW-WEAK-RESTRUCTURE-20261116: 三个 Qoder Max 已全部移出弱档——「更高层优先于
-        # GLM（证据有效也不改层序）」的对照改用弱档层1两 OpenCode 复现；GLM（层2）绝不
-        # 越过更高合格层。
+        # BW-HUNGERG-SWAP-20261128: 弱档队首是 OpenCode Go HungerG Free——「更高层优先于
+        # GLM（证据有效也不改层序）」的对照继续用更高层的 OpenCode Go 复现；GLM（层5）
+        # 绝不越过更高合格层。
         receipt = self.plan(self.auth(),
                             round_failed_candidates=[CB],
                             codebuddy_quota_evidence=self.evidence())
@@ -328,10 +324,14 @@ class TestPlannerGlmCondition(_Base):
                       dp.OPENCODE_POOL_KEYS,
                       receipt)
         self.assertNotEqual(receipt['selected']['pool_key'], GLM)
-        # BW-WEAK-RESTRUCTURE-20261116: 被移出的池在弱档如实标 mode_excluded。
-        for removed in (QMAX, CN_MAX, CN_CUSTOM_MAX, CB, ZCODE):
+        # CN custom Max is weak-only and eligible at 23:00; retired pools remain excluded.
+        for removed in (CB, ZCODE):
             self.assertEqual(receipt['candidate_filters'][removed],
                              'mode_excluded', receipt)
+        for eligible in (QMAX, CN_CUSTOM_MAX,
+                         dp.CN_DEEPSEEK_POOL_KEY, dp.OPENCODE_GO_POOL_KEY):
+            self.assertEqual(receipt['candidate_filters'][eligible], 'eligible',
+                             receipt)
 
     def test_glm_after_zcode_and_before_flash(self):
         # BW-WEAK-RESTRUCTURE-20261116: 弱档层序 = 两 OpenCode(1) > GLM(2) > claude(3) >
@@ -616,12 +616,11 @@ class TestIndependentModelSlots(_Base):
             self.assertEqual(dp._count_active(conn, CB), 0)
             self.assertEqual(dp._count_active(conn, GLM), 1)
 
-    def test_total_physical_capacity_16_and_status_independent_counts(self):
-        # BW-STRONG-SONUS-20261024：物理总 16（原 15 + strong 专属 Sonus 1 槽）；
-        # BW-WEAK-RESTRUCTURE-20261116: 16→17（新增弱档专用 zcode:GLM-5.3-Flash 独立
-        # 1 槽）。两 OpenCode 免费模型各独立 1 槽、独立计数。弱档不能新派 Sonus，这里
-        # 按真实形态 seed 一条 strong 遗留在途以满足 17/17。
-        self.assertEqual(dp.DOMESTIC_TOTAL_CAPACITY, 16)
+    def test_total_physical_capacity_eighteen_and_status_independent_counts(self):
+        # ALL_POOL_KEYS accounts for 17 slots; disabled-but-registered Sonus
+        # contributes the eighteenth physical slot. Retired pools stay at zero.
+        self.assertEqual(dp.DOMESTIC_TOTAL_CAPACITY, 18)
+        self.assertEqual(sum(dp.CAPACITY[k] for k in dm.ALL_POOL_KEYS), 17)
         self.assertEqual(dp.CAPACITY[GLM], 1)
         self.assertEqual(dp.MAIN_FORCE_CAPACITY[GLM], 1)
         self.seed(ZCODE, 1)
@@ -629,16 +628,17 @@ class TestIndependentModelSlots(_Base):
         self.seed(CB, 1)
         self.seed(GLM, 1)
         self.seed(QMAX, 1)
-        self.seed(CN_MAX, 1)
         self.seed(CN_CUSTOM_MAX, 2)
+        self.seed(dp.CN_DEEPSEEK_POOL_KEY, 2)
         self.seed(CLAUDE, 2)
         self.seed(dp.OPENCODE_DEEPSEEK_POOL_KEY, 1)
+        self.seed(dp.OPENCODE_GO_POOL_KEY, 1)
         self.seed(QFLASH, 2)
         self.seed(CN_FLASH, 2)
         self.seed(dp.SONUS_POOL_KEY, 1)
         st = dp.status(self.store, now=T_NIGHT)
-        self.assertEqual(st['domestic']['capacity'], 16)
-        self.assertEqual(st['domestic']['active'], 16)
+        self.assertEqual(st['domestic']['capacity'], 18)
+        self.assertEqual(st['domestic']['active'], 18)
         self.assertEqual(st['pools'][CB]['active'], 1)
         self.assertEqual(st['pools'][CB]['free'], 0)
         self.assertEqual(st['pools'][GLM]['active'], 1)
@@ -648,7 +648,7 @@ class TestIndependentModelSlots(_Base):
         self.assertNotIn('shared_active', st['pools'][GLM])
         self.assertNotIn('shared_group', st['pools'][GLM])
         self.assertNotIn('shared_capacity', st['pools'][CB])
-        self.assertEqual(sum(p['active'] for p in st['pools'].values()), 16)
+        self.assertEqual(sum(p['active'] for p in st['pools'].values()), 18)
         # BW-WEAK-RESTRUCTURE-20261116: 满载后 GLM 如实 capacity_full；deepseek 已无
         # 任何档位可新派——显式请求如实 mode_excluded（sent=false、零占位）。
         out = dp.reserve(self.store, task_id='full-glm',

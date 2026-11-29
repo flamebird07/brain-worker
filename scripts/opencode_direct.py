@@ -60,6 +60,14 @@ DEFAULT_CONFIG = _SCRIPTS_DIR / 'opencode-entry.json'
 EXAMPLE_CONFIG = _SCRIPTS_DIR / 'opencode-entry.json.example'
 
 
+def runtime_for(model):
+    """模型 ID → CLI provider 前缀（deepseek… → opencode，hungerg-free → opencode-go）。"""
+    runtime = dp.opencode_runtime_for(model)
+    if runtime is None:
+        raise ValueError(f'unsupported OpenCode model {model!r}')
+    return runtime
+
+
 def installed_engine_entry_config() -> Path:
     """本用户已安装 brain-worker 引擎（复用 install_desktop_skill 既有引擎根约定，
     含 BRAIN_WORKER_HOME 覆盖）下的 opencode-entry.json 跨用户默认路径。只用于
@@ -119,9 +127,13 @@ class FreeQuotaExhausted(Exception):
     """The selected free model reported exhaustion in its private runtime log."""
 
 
-def _free_quota_exhausted(log_path):
+def _free_quota_exhausted(log_path, model=None):
     if log_path is None:
         return False
+    model = str(model or DEFAULT_MODEL)
+    provider = dp.opencode_runtime_for(model) or RUNTIME
+    provider_token = f'providerID={provider}'.encode()
+    model_token = f'modelID={model}'.encode()
     try:
         with log_path.open('rb') as log:
             log.seek(max(0, log.seek(0, os.SEEK_END) - 65536))
@@ -129,8 +141,8 @@ def _free_quota_exhausted(log_path):
                 metadata, _, error = line.partition(b' error.error=')
                 fields = metadata.split()
                 if (b'level=ERROR' in fields and b'message="stream error"' in metadata
-                        and b'providerID=opencode' in fields
-                        and b'modelID=deepseek-v4.1-flash-free' in fields
+                        and provider_token in fields
+                        and model_token in fields
                         and b'agent=title' not in fields
                         and b'Free usage limit reached' in error):
                     return True
@@ -182,7 +194,8 @@ def _json_progress_count(raw) -> int:
 
 
 def _communicate_with_no_progress_watch(proc, payload, total_seconds, idle_seconds,
-                                        monotonic=time.monotonic, *, workspace=None, stdout_path=None, quota_log=None):
+                                        monotonic=time.monotonic, *, workspace=None,
+                                        stdout_path=None, quota_log=None, model=None):
     """用短等待片段观察 stdout JSONL；总墙钟和无进展墙钟彼此独立。"""
     started = monotonic()
     last_progress = started
@@ -203,7 +216,7 @@ def _communicate_with_no_progress_watch(proc, payload, total_seconds, idle_secon
             return proc.communicate(input=payload if first else None, timeout=wait_for)
         except subprocess.TimeoutExpired as exc:
             first = False
-            if _free_quota_exhausted(quota_log):
+            if _free_quota_exhausted(quota_log, model):
                 raise FreeQuotaExhausted() from exc
             partial = stdout_path.read_bytes() if stdout_path is not None else (exc.output or b'')
             if workspace is not None:
@@ -283,10 +296,10 @@ def resolve_executable(cfg=None, environ=None) -> str:
 
 
 def build_argv(executable: str, model: str) -> list[str]:
-    """正式 CLI 参数。任务正文不放进 argv，优先经 stdin 发送。"""
-    if model not in MODELS:
-        raise ValueError(f'unsupported OpenCode model {model!r}')
-    return [str(executable), 'run', '--pure', '--model', f'opencode/{model}',
+    """正式 CLI 参数。任务正文不放进 argv，优先经 stdin 发送。模型按真实 provider
+    前缀下发（opencode/<ID> 或 opencode-go/<ID>）。"""
+    provider = runtime_for(str(model))
+    return [str(executable), 'run', '--pure', '--model', f'{provider}/{model}',
             '--format', 'json']
 
 
@@ -574,8 +587,8 @@ def _build_actual(*, cfg, task_id, stage, model, workspace, prompt_sha256, argv)
     denied = sorted(k for k, v in permission.items() if v == 'deny')
     grants = ec.grants_from_rules(allowed_rules=allowed, add_dirs=[],
                                   disallowed_rules=denied, tools_items=allowed)
-    return {'task_id': task_id, 'stage': stage, 'runtime': RUNTIME, 'model': model,
-            'workspace': str(workspace), 'cwd': str(workspace),
+    return {'task_id': task_id, 'stage': stage, 'runtime': runtime_for(str(model)),
+            'model': model, 'workspace': str(workspace), 'cwd': str(workspace),
             'prompt_sha256': prompt_sha256, 'argv': list(argv), 'shell': False,
             'grants': grants}
 
@@ -605,6 +618,7 @@ def run(cfg, *, workspace, prompt_file, out_dir, stage, task_id, model,
                 'reason': 'cli_model_rejected',
                 'reasons': [f'--model must be one of {list(MODELS)!r}; no paid fallback '
                             f'or other OpenCode model is accepted, got {model!r}']}
+    runtime = runtime_for(str(model))
     if timeout_seconds <= 0:
         return {'dispatch_failed': True, 'sent': False, 'dispatched': False,
                 'reason': 'timeout_out_of_bounds',
@@ -639,7 +653,7 @@ def run(cfg, *, workspace, prompt_file, out_dir, stage, task_id, model,
         argv = build_argv(executable, str(model))
         build_opencode_config(cfg)  # 提前校验配置，不等到 Popen
         # 合约/输入在认领之前构建并校验，避免构造失败泄漏已占用的槽位。
-        contract_text = pc.build_contract(stage, str(workspace), runtime=RUNTIME,
+        contract_text = pc.build_contract(stage, str(workspace), runtime=runtime,
                                           model=str(model))
         sent_payload = pc.compose_task_payload(contract_text, task_text).encode('utf-8')
     except (ValueError, OSError, UnicodeDecodeError) as exc:
@@ -665,16 +679,16 @@ def run(cfg, *, workspace, prompt_file, out_dir, stage, task_id, model,
                     'reason': 'dispatch_plan_rejected', 'preflight': pf,
                     'reasons': pf.get('reasons') or []}
 
-    # (4) 原子容量认领（executor='opencode'，无时段门/无限额前提）。
+    # (4) 原子容量认领（executor 按模型真实 provider，如 opencode / opencode-go）。
     gate = dp.consume_for_entry(
-        dispatch_store, task_id=task_id, runtime=RUNTIME, model=str(model),
+        dispatch_store, task_id=task_id, runtime=runtime, model=str(model),
         workspace=str(workspace), prompt_sha256=actual_prompt_sha, stage=stage,
-        claim_token=claim_token, now=now, executor=RUNTIME, wrapper_pid=os.getpid())
+        claim_token=claim_token, now=now, executor=runtime, wrapper_pid=os.getpid())
     if not gate.get('allowed'):
         return {'dispatch_failed': True, 'sent': False, 'dispatched': False,
                 'gate': gate}
     claim = gate['token']
-    pool_key = dp.pool_key(RUNTIME, str(model))
+    pool_key = dp.pool_key(runtime, str(model))
 
     started = False
     child_verified = False
@@ -745,7 +759,8 @@ def run(cfg, *, workspace, prompt_file, out_dir, stage, task_id, model,
             if popen_factory is subprocess.Popen:
                 stdout_bytes, stderr_bytes = _communicate_with_no_progress_watch(
                     proc, sent_payload, timeout_seconds, no_progress_timeout_seconds,
-                    workspace=workspace, stdout_path=stdout_path, quota_log=quota_log)
+                    workspace=workspace, stdout_path=stdout_path, quota_log=quota_log,
+                    model=str(model))
             else:
                 stdout_bytes, stderr_bytes = proc.communicate(input=sent_payload,
                                                               timeout=timeout_seconds)
@@ -832,7 +847,7 @@ def run(cfg, *, workspace, prompt_file, out_dir, stage, task_id, model,
         parsed = parse_events(stdout_bytes)
         workspace_boundary_denied |= _workspace_boundary_denied(stdout_bytes, workspace)
         if ec_exit != 0 or not parsed['protocol_success']:
-            free_quota_exhausted |= _free_quota_exhausted(quota_log)
+            free_quota_exhausted |= _free_quota_exhausted(quota_log, str(model))
         if free_quota_exhausted:
             parsed['failure_classification']['quota'] = True
             parsed['failure_classification']['model_execution_failure'] = False
@@ -880,7 +895,7 @@ def run(cfg, *, workspace, prompt_file, out_dir, stage, task_id, model,
                       and execution_evidence_ok and not timed_out
                       and not stalled_no_progress)
         summary = {
-            'runtime': RUNTIME, 'model': str(model), 'pool_key': pool_key,
+            'runtime': runtime, 'model': str(model), 'pool_key': pool_key,
             'requested_model': str(model),
             'model_backend_identity_verified': False,
             'identity_source': ('entry runtime + requested model; not a verified '
@@ -930,7 +945,7 @@ def run(cfg, *, workspace, prompt_file, out_dir, stage, task_id, model,
             'started_at_utc': started_at_utc.isoformat(),
             'finished_at_utc': finished_at_utc.isoformat(),
             'workspace': str(workspace), 'cwd': str(workspace),
-            'runtime': RUNTIME, 'model': str(model), 'pool_key': pool_key,
+            'runtime': runtime, 'model': str(model), 'pool_key': pool_key,
             'task_id': task_id, 'stage': stage,
             'argv': argv, 'shell': False, 'stdin_payload': True,
             'timeout_seconds': timeout_seconds,

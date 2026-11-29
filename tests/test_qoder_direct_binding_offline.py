@@ -141,17 +141,7 @@ def main():
           fb['bound'] is False and any('readback' in r for r in fb['reasons']), fb['reasons'])
 
     # ---------- end-to-end via env-driven offline stub ----------
-    stub = RUN_DIR / 'stub_env.py'
-    stub.write_text(
-        'import json,os,sys\nfrom pathlib import Path\n'
-        'sys.stdin.buffer.read()\n'
-        'mode=os.environ.get("STUB_MODE","ok")\n'
-        'rep=Path(os.environ["STUB_REPORT_FILE"]).read_text(encoding="utf-8")\n'
-        'env={"type":"result","subtype":"success","is_error":False,'
-        '"stop_reason":"end_turn","session_id":"sess_stub_direct","modelUsage":"stub","total_credits":0,"result":rep}\n'
-        'if mode=="bad_stop": env["stop_reason"]="max_tokens"\n'
-        'if mode=="no_session": env.pop("session_id",None)\n'
-        'sys.stdout.write(json.dumps(env,ensure_ascii=False))\n', encoding='utf-8')
+    stub = HERE / 'stub_qodercli.py'
     cfgp = RUN_DIR / 'stub-entry.json'
     cfgp.write_text(json.dumps({'node': sys.executable, 'qodercli': str(stub)}), encoding='utf-8')
     promptp = RUN_DIR / 'prompt.txt'
@@ -190,16 +180,16 @@ def main():
     check('e2e positive resume still binds',
           rs['bound'] is True and rs['requested_session_id'] == 'sess_stub_direct', rs['reasons'])
 
-    o = RUN_DIR / 'e-resume-bad'; run('ok', o, ['--resume-session-id', 'other-session']); rs, sm = state(o)
-    check('e2e wrong resumed session refuses binding',
-          rs['bound'] is False and any('not an exact match' in r for r in rs['reasons'])
-          and (o / 'response.md').exists(), rs['reasons'])
+    o = RUN_DIR / 'e-resume-bad'; run('resume_mismatch', o, ['--resume-session-id', 'other-session']); rs, sm = state(o)
+    check('e2e wrong resumed session refuses binding at native transport boundary',
+          rs['bound'] is False and rs['protocol_success'] is False
+          and sm['transport_error'] is not None
+          and 'does not match' in sm['transport_error'], sm['transport_error'])
 
     o = RUN_DIR / 'e-no-session'; run('no_session', o); rs, sm = state(o)
-    check('e2e missing session refuses binding, keeps response',
-          rs['bound'] is False and rs['protocol_success'] is True
-          and any('non-empty session_id' in r for r in rs['reasons'])
-          and (o / 'response.md').exists(), rs['reasons'])
+    check('e2e missing native session refuses protocol and binding',
+          rs['bound'] is False and rs['protocol_success'] is False
+          and sm['transport_error'] is not None, sm['transport_error'])
 
     o = RUN_DIR / 'e-badstop'; rb = run('bad_stop', o); rs, sm = state(o)
     check('e2e protocol false but valid body: body_ok True yet final bound False',

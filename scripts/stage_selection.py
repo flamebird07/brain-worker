@@ -41,7 +41,7 @@ import dispatch_mode as dmode  # noqa: E402  手动三档（strong/medium/weak�
 SELECTION_MODES = ('auto', 'fixed', 'executor', 'temporary_fallback')
 USER_DIRECT_SELECTION_FIELD = 'user_direct_selection'
 EXECUTORS = ('auto', 'qoder', 'zcode', dp.CN_RUNTIME, 'claude', dp.CODEBUDDY_RUNTIME,
-             dp.OPENCODE_RUNTIME)
+             dp.OPENCODE_RUNTIME, dp.OPENCODE_GO_RUNTIME)
 TERMINAL_PREVIOUS_STATES = ('finished', 'start_failed', 'cancelled', 'reconciled_exit',
                             'native_failed', 'failed')
 BLOCKING_PREVIOUS_STATES = ('reserved', 'running', 'unknown', 'executing',
@@ -122,6 +122,20 @@ def _allowed_candidate(pk) -> bool:
     """只认已知真实池；Luna、已退休组合、未知组合绝不因列表文字自动授权。"""
     return (isinstance(pk, str) and pk in dp.CAPACITY
             and pk not in dp.LEGACY_RETIRED_POOL_KEYS and pk != dp.LUNA_KEY)
+
+
+def _normalize_candidate_exclusions(value, field):
+    if value is None:
+        return []
+    if not isinstance(value, (list, tuple)):
+        raise ValueError(f'{field} must be a list of exact pool keys')
+    out = []
+    for pk in value:
+        if not _allowed_candidate(pk):
+            raise ValueError(f'{field} contains unknown or retired pool: {pk!r}')
+        if pk not in out:
+            out.append(pk)
+    return out
 
 
 def _normalize_permission_grants(grants):
@@ -368,10 +382,9 @@ def _filter_candidates(conn, allowed, zcode_blocked, now, requirements=None,
         if pk in entry_missing:
             filters[pk] = 'entry_runtime_missing'
             continue
-        # BW-LIMIT30-20261019-S3：ZCode/GLM-5.3 与 Claude/deepseek-flash 的最近真实
-        # 结构化 429/402 在 1800 秒只读窗口内跳过；恰好 1800 秒及更久按现有优先级重新
-        # 可选，不删除原标记/证据、不宣称额度恢复。每个精确池独立。
-        if dp._quota_limit_window_active(conn, pk, now):
+        # BW-WEAK-TIER-ENFORCE-20261122：weak 是纯优先级队列，不按历史限额短窗越级过滤。
+        # 其它档保留真实结构化 429/402 的只读窗口；原标记与证据永不删除。
+        if mode != 'weak' and dp._quota_limit_window_active(conn, pk, now):
             filters[pk] = 'main_force_limited'
             continue
         if pk in failed_this_round:
@@ -420,10 +433,10 @@ def _relational_select(conn, mode, auth, allowed, passed, now, dispatch_mode=Non
     ex = str(auth.get('executor')) if mode == 'executor' and auth.get('executor') else None
     mains = [k for k in dp.MAIN_FORCE_KEYS
              if k in allowed and k in mode_allowed
-             and (ex is None or k.startswith(ex + ':'))]
+             and dp.executor_matches_pool(ex, k)]
     flashes = [k for k in dp.OVERFLOW_KEYS
                if k in allowed and k in mode_allowed
-               and (ex is None or k.startswith(ex + ':'))]
+               and dp.executor_matches_pool(ex, k)]
     elig = [k for k in mains if k in pset]
     if elig:
         if not _rotation_present(conn):
@@ -458,7 +471,9 @@ def engine_revision():
 def plan_stage_selection(authorization, *, previous=None, store_path=None, quota_store=None,
                          task_id=None, stage=None, workspace=None, now=None,
                          permission_grants=None, task_scope=None,
-                         round_failed_candidates=None):
+                         round_failed_candidates=None, require_complete_candidate_set=False,
+                         host_excluded_candidates=None,
+                         authorization_excluded_candidates=None):
     """只读规划：返回最小 receipt；任何冲突整项拒绝（selected=None + refused 原因）。
 
     `permission_grants`（可选，与 authorization 分开）：当阶段实际所需的最小权限
@@ -483,6 +498,10 @@ def plan_stage_selection(authorization, *, previous=None, store_path=None, quota
         'authorization_quote': auth.get('quote'),
         'authorization_scope': auth.get('authorization_scope'),
         'allowed_candidates': list(auth.get('allowed_candidates') or []),
+        'candidate_scope_required': bool(require_complete_candidate_set),
+        'candidate_scope_complete': None,
+        'host_excluded_candidates': [],
+        'authorization_excluded_candidates': [],
         'round_failed_candidates': [],
         'effective_round_failed_candidates': [],
         'round_failed_events': [],
@@ -605,6 +624,35 @@ def plan_stage_selection(authorization, *, previous=None, store_path=None, quota
         # Keep the original scope in the receipt and filter that pool out.
         if pk != dp.OPENCODE_GLM_POOL_KEY and not _allowed_candidate(pk):
             return _refuse('unauthorized_candidate', repr(pk))
+
+    if require_complete_candidate_set and mode == 'auto':
+        try:
+            host_excluded = _normalize_candidate_exclusions(
+                host_excluded_candidates, 'host_excluded_candidates')
+            authorization_excluded = _normalize_candidate_exclusions(
+                authorization_excluded_candidates, 'authorization_excluded_candidates')
+        except ValueError as exc:
+            return _refuse('invalid_candidate_exclusions', str(exc))
+        receipt['host_excluded_candidates'] = host_excluded
+        receipt['authorization_excluded_candidates'] = authorization_excluded
+        mode_pools = set(receipt['dispatch_mode_allowed_pools'])
+        excluded = set(host_excluded) | set(authorization_excluded)
+        invalid_exclusions = sorted(excluded - mode_pools)
+        if invalid_exclusions:
+            return _refuse('invalid_candidate_exclusions',
+                           f'exclusions outside current mode: {invalid_exclusions!r}')
+        expected = mode_pools - excluded
+        actual = set(allowed)
+        missing = sorted(expected - actual)
+        unexpected = sorted(actual - expected)
+        receipt['candidate_scope_complete'] = not missing and not unexpected
+        if missing or unexpected:
+            receipt['candidate_scope_missing'] = missing
+            receipt['candidate_scope_unexpected'] = unexpected
+            return _refuse('incomplete_auto_candidate_set',
+                           f'missing={missing!r} unexpected={unexpected!r}; '
+                           'rebuild from current dispatch_mode allowed_pools and '
+                           'declare every host/authorization exclusion explicitly')
 
     # BW-LIMIT30-20261019-S3 用户最新明确（覆盖 BW-CODEBUDDY-GLM-FALLBACK-20261018 的旧条件）：
     # CodeBuddy / glm-5.3-flash 与 deepseek-v4.1-flash 额度独立、各自独立 1 槽；规划阶段不再
@@ -973,7 +1021,10 @@ def plan_stage_selection(authorization, *, previous=None, store_path=None, quota
 def plan_and_claim_stage(authorization, *, prompt_sha256, previous=None,
                          store_path=None, quota_store=None, task_id, stage,
                          workspace, permission_grants=None, task_scope=None,
-                         now=None, round_failed_candidates=None, expected_engine_revision=None):
+                         now=None, round_failed_candidates=None, expected_engine_revision=None,
+                         require_complete_candidate_set=False,
+                         host_excluded_candidates=None,
+                         authorization_excluded_candidates=None):
     """按一次权威选择结果直接取得正式入口 claim。
 
     普通 AUTO 仍由 dispatch_pool 的同一套优先级原子复核；用户明确点名的 fixed/executor
@@ -985,7 +1036,10 @@ def plan_and_claim_stage(authorization, *, prompt_sha256, previous=None,
         authorization, previous=previous, store_path=store_path,
         quota_store=quota_store, task_id=task_id, stage=stage,
         workspace=workspace, permission_grants=permission_grants,
-        task_scope=task_scope, now=now, round_failed_candidates=round_failed_candidates)
+        task_scope=task_scope, now=now, round_failed_candidates=round_failed_candidates,
+        require_complete_candidate_set=require_complete_candidate_set,
+        host_excluded_candidates=host_excluded_candidates,
+        authorization_excluded_candidates=authorization_excluded_candidates)
     selected = receipt.get('selected')
     if not selected:
         receipt['dispatch_claim'] = None
@@ -1040,6 +1094,12 @@ def main(argv=None) -> int:
     ap.add_argument('--previous-json', default=None, help='flat prior-stage JSON record')
     ap.add_argument('--failed-candidate', action='append', default=[],
                     help='pool key rejected in this round; repeat for multiple pools')
+    ap.add_argument('--host-excluded-candidate', action='append', default=[],
+                    help='exact pool key excluded by the current desktop host; repeat '
+                         'for every host exclusion')
+    ap.add_argument('--authorization-excluded-candidate', action='append', default=[],
+                    help='exact pool key explicitly excluded by the user authorization; '
+                         'repeat for every authorization exclusion')
     ap.add_argument('--expected-engine-revision',
                     help='with --claim, require the revision printed by the preview')
     ap.add_argument('--task-id', dest='task_id', required=True)
@@ -1058,7 +1118,10 @@ def main(argv=None) -> int:
         store_path=args.store, quota_store=args.quota_store,
         task_id=args.task_id, stage=args.stage, workspace=args.workspace,
         permission_grants=_load_json_arg(args.permission_grants_json),
-        task_scope=_load_json_arg(args.task_scope_json))
+        task_scope=_load_json_arg(args.task_scope_json),
+        require_complete_candidate_set=True,
+        host_excluded_candidates=args.host_excluded_candidate,
+        authorization_excluded_candidates=args.authorization_excluded_candidate)
     authorization = _load_json_arg(args.authorization_json)
     if args.failed_candidate and isinstance(authorization, dict):
         prior = authorization.get('round_failed_candidates')

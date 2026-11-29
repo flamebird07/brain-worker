@@ -120,7 +120,7 @@ def main() -> int:
           build(tools='Read'))
     z = build(tools='')
     check('empty --tools grants zero --allowed-tools',
-          '--allowed-tools' not in z and z[-1] == '-p', z)
+          '--allowed-tools' not in z and z[-1] != '-p', z)
 
     # --tools 只影响可见性：--tools 参数本身仍在 argv
     vis = build(tools='Read,Grep')
@@ -136,7 +136,7 @@ def main() -> int:
           e)
     ee = build(tools='Read,Write,Edit,Bash', allowed_tools=[])
     check('explicit empty allowed_tools yields zero allow rules (no fallback)',
-          '--allowed-tools' not in ee and ee[-1] == '-p', ee)
+          '--allowed-tools' not in ee and ee[-1] != '-p', ee)
     ed = build(allowed_tools=['Edit(/scripts/qoder_direct.py)'])
     check('no --tools still works when explicit rules given',
           find_all(ed, '--allowed-tools') == ['Edit(/scripts/qoder_direct.py)']
@@ -283,8 +283,8 @@ def main() -> int:
     rA = run_cli(outA, [])
     reqA = json.loads((outA / 'request.json').read_text(encoding='utf-8'))
     check('CLI default zero: no --allowed-tools in argv, no --tools value',
-          rA.returncode == 0 and '--allowed-tools' not in reqA['argv']
-          and reqA['argv'][reqA['argv'].index('--tools') + 1] == ''
+          rA.returncode == 0 and '--allowed-tools' not in reqA['transport']['worker_args']
+          and reqA['transport']['worker_args'][reqA['transport']['worker_args'].index('--tools') + 1] == ''
           and reqA['allowed_tools'] == [],
           f'rc={rA.returncode}, argv={reqA["argv"]}, allowed_tools={reqA.get("allowed_tools")}')
 
@@ -294,7 +294,7 @@ def main() -> int:
     reqB = json.loads((outB / 'request.json').read_text(encoding='utf-8'))
     check('CLI --tools Read emits one --allowed-tools Read (compat fallback)',
           rB.returncode == 0
-          and find_all(reqB['argv'], '--allowed-tools') == ['Read']
+          and find_all(reqB['transport']['worker_args'], '--allowed-tools') == ['Read']
           and reqB['allowed_tools'] == ['Read']
           and reqB['tools'] == 'Read',
           f'rc={rB.returncode}, argv={reqB["argv"]}')
@@ -310,24 +310,23 @@ def main() -> int:
                         '--add-dir', str(work / 'outside'),
                         '--add-dir', str(RUN_DIR)])
     reqC = json.loads((outC / 'request.json').read_text(encoding='utf-8'))
-    contracts = find_all(reqC['argv'], '--append-system-prompt')
-    check('CLI carries stage and workspace report contract in system channel',
-          len(contracts) == 1 and reqC['stage'] in contracts[0]
-          and str(work) in contracts[0], contracts)
+    contract = (outC / 'sent-contract-system-prompt.txt').read_text(encoding='utf-8')
+    check('CLI carries stage and workspace report contract in SDK system channel',
+          reqC['stage'] in contract and str(work) in contract, contract)
     check('CLI repeated --allowed-tools reaches stub argv verbatim (comma rule preserved)',
           rC.returncode == 0
-          and find_all(reqC['argv'], '--allowed-tools')
+          and find_all(reqC['transport']['worker_args'], '--allowed-tools')
           == ['Edit(/scripts/qoder_direct.py)', rule_with_comma],
           f'rc={rC.returncode}, argv={reqC["argv"]}')
     check('CLI repeated --disallowed-tools reaches stub argv verbatim',
-          find_all(reqC['argv'], '--disallowed-tools')
-          == ['WebFetch', 'Bash(rm -rf:*)'], reqC['argv'])
+          find_all(reqC['transport']['worker_args'], '--disallowed-tools')
+          == ['WebFetch', 'Bash(rm -rf:*)'], reqC['transport']['worker_args'])
     check('CLI repeated --add-dir reaches stub argv',
-          find_all(reqC['argv'], '--add-dir')
-          == [str(work / 'outside'), str(RUN_DIR)], reqC['argv'])
+          find_all(reqC['transport']['worker_args'], '--add-dir')
+          == [str(work / 'outside'), str(RUN_DIR)], reqC['transport']['worker_args'])
     check('CLI explicit --allowed-tools replaces --tools fallback (no Read leak)',
-          'Read' not in find_all(reqC['argv'], '--allowed-tools'),
-          reqC['argv'])
+          'Read' not in find_all(reqC['transport']['worker_args'], '--allowed-tools'),
+          reqC['transport']['worker_args'])
     check('request.json records effective rules and dirs for audit',
           reqC['allowed_tools'] == ['Edit(/scripts/qoder_direct.py)', rule_with_comma]
           and reqC['disallowed_tools'] == ['WebFetch', 'Bash(rm -rf:*)']
@@ -364,7 +363,7 @@ def main() -> int:
     reqF = json.loads((outF / 'request.json').read_text(encoding='utf-8'))
     check('task_scope generates exact rules on first real CLI dispatch',
           rF.returncode == 0
-          and find_all(reqF['argv'], '--allowed-tools')
+          and find_all(reqF['transport']['worker_args'], '--allowed-tools')
           == ['Read', 'Glob', 'Grep', 'Edit(/app/main.py)',
               'Edit(/tests/test_main.py)',
               'Bash(python -m unittest tests.test_main)']

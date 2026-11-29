@@ -51,6 +51,59 @@ class AuthenticationFactsTests(unittest.TestCase):
         self.assertNotIn('model_execution_failure', d['failure_types'])
         self.assertNotIn('quota_429', d['failure_types'])
 
+    def test_daemon_authentication_terminal_is_structured_auth(self):
+        summary = _s3_auth_summary(
+            exit_code=0,
+            parse_error=None,
+            result_errors=['Authentication required. Log in with qodercli login '
+                           'or provide valid SDK credentials.'],
+            result_errors_info=None)
+        facts = qd._qoder_failure_facts(summary)
+        self.assertTrue(facts['authentication_failure'])
+        self.assertFalse(facts['model_execution_failure'])
+        self.assertFalse(facts['protocol_parse_failure'])
+        self.assertEqual(ec.diagnose(facts)['failure_types'],
+                         ['authentication_failure'])
+
+    def test_missing_daemon_auth_payload_is_structured_auth(self):
+        summary = _s3_auth_summary(
+            exit_code=0,
+            result_errors=['AUTH_PAYLOAD_REQUIRED: daemon has no credentials; '
+                           'pass an authPayload to daemon.auth() or provide '
+                           'auth to startDaemon'],
+            result_errors_info=None)
+        facts = qd._qoder_failure_facts(summary)
+        self.assertTrue(facts['authentication_failure'])
+        self.assertFalse(facts['model_execution_failure'])
+        self.assertEqual(ec.diagnose(facts)['failure_types'],
+                         ['authentication_failure'])
+
+    def test_transport_login_expired_is_auth_not_missing_stdout_parse(self):
+        summary = _s3_auth_summary(
+            result_errors=[],
+            transport_error='daemon request: DAEMON_ERROR: models.list failed: '
+                            'HTTP 403: Login expired',
+            parse_error="[Errno 2] No such file or directory: 'stdout.json'")
+        facts = qd._qoder_failure_facts(summary)
+        self.assertTrue(facts['authentication_failure'])
+        self.assertFalse(facts['protocol_parse_failure'])
+        self.assertFalse(facts['model_execution_failure'])
+        self.assertEqual(ec.diagnose(facts)['failure_types'],
+                         ['authentication_failure'])
+        self.assertIn('Login expired', facts['evidence']['transport_error'])
+
+    def test_signed_out_status_text_is_authentication_failure(self):
+        summary = _s3_auth_summary(
+            result_errors=[],
+            transport_error='Your Qoder login is no longer valid. '
+                            'You have been signed out. Please sign in again.')
+        self.assertTrue(qd._qoder_failure_facts(summary)['authentication_failure'])
+
+    def test_success_transport_text_is_not_authentication_failure(self):
+        summary = _s3_auth_summary(protocol_success=True,
+                                   transport_error='Login expired')
+        self.assertFalse(qd._qoder_failure_facts(summary)['authentication_failure'])
+
     def test_input_not_mutated(self):
         summary = _s3_auth_summary()
         before = copy.deepcopy(summary)

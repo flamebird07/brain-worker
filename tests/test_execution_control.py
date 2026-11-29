@@ -761,10 +761,10 @@ class AdapterDispatchPlanTests(unittest.TestCase):
         self.entry.write_text(json.dumps(
             {'node': sys.executable, 'qodercli': str(STUB_QODER)}), encoding='utf-8')
         self.stage = 'BW-PLAN-TEST-01'
-        # BW-MAX-WINDOW-20261010-S2：计划默认用内置 Qwen4-Max-Preview（主力时段门约束），真实入口
-        # 在子进程用墙钟判定 → 白天会如实拒绝。本组只验 dispatch plan 预检/Popen 链路，故用
-        # 测试创建的临时 wrapper 把 dispatch_pool.utcnow 固定到主力时段内（北京 23:00）再原样
-        # 运行 qoder_direct 入口；时钟控制仅在此离线夹具，生产入口不加 --now/环境开关。
+        # BW-HUNGERG-SWAP-20261128：计划默认用国际内置 HungerG（strong 无门），真实入口
+        # 在子进程用墙钟判定。本组只验 dispatch plan 预检/Popen 链路，故仍用测试创建的
+        # 临时 wrapper 把 dispatch_pool.utcnow 固定到北京 23:00 再原样运行 qoder_direct
+        # 入口；时钟控制仅在此离线夹具，生产入口不加 --now/环境开关。
         self.runner = self.ws / 'qd_in_window_runner.py'
         self.runner.write_text(
             'import sys\n'
@@ -793,7 +793,7 @@ class AdapterDispatchPlanTests(unittest.TestCase):
         g = _grants(rules=allowed, tools=('Read',))
         plan = {
             'task_id': 'TP', 'stage': self.stage, 'runtime': 'qoder',
-            'model': 'Qwen4-Max-Preview', 'workspace': str(self.ws), 'cwd': str(self.ws),
+            'model': 'HungerG', 'workspace': str(self.ws), 'cwd': str(self.ws),
             'prompt_sha256': _sha(prompt.read_bytes()),
             'grants': {'edits': g['edits'], 'bash': g['bash'],
                        'read_dirs': g['read_dirs']},
@@ -812,8 +812,8 @@ class AdapterDispatchPlanTests(unittest.TestCase):
         # ~/.brain-worker 池，也不继承全局 BRAIN_WORKER_DISPATCH_STORE 的在途名额。
         env['BRAIN_WORKER_DISPATCH_STORE'] = str(self.ws / 'dispatch-pool.sqlite3')
         plan = json.loads(Path(plan_path).read_text(encoding='utf-8'))
-        # BW-WEAK-RESTRUCTURE-20261116：Qwen4-Max-Preview 已移出弱档——计划链路测试
-        # 与档位无关，固定 strong 档真实 claim（Qwen4 在 strong 无门）。
+        # BW-HUNGERG-SWAP-20261128：HungerG 已移出弱档——计划链路测试与档位无关，固定
+        # strong 档真实 claim（HungerG 在 strong 无门）。
         with dispatch_mode('strong'):
             claim = dp.reserve(
                 env['BRAIN_WORKER_DISPATCH_STORE'], task_id=plan['task_id'],
@@ -831,8 +831,8 @@ class AdapterDispatchPlanTests(unittest.TestCase):
                '--dispatch-claim', claim['token']]
         for rule in allowed:
             cmd += ['--allowed-tools', rule]
-        # BW-WEAK-RESTRUCTURE-20261116：子进程 consume_for_entry 也读档位文件——env
-        # 必须在 with 内刷新，否则子进程仍拿弱档路径把 Qwen4 拒成 mode_excluded。
+        # BW-HUNGERG-SWAP-20261128：子进程 consume_for_entry 也读档位文件——env
+        # 必须在 with 内刷新，否则子进程仍拿弱档路径把 HungerG 拒成 mode_excluded。
         with dispatch_mode('strong'):
             env['BRAIN_WORKER_DISPATCH_MODE_FILE'] = os.environ[
                 'BRAIN_WORKER_DISPATCH_MODE_FILE']

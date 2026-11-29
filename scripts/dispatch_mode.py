@@ -8,8 +8,10 @@ BW-MANUAL-THREE-MODE-20261023（用户明确指令，当前权威）：
 - 缺文件 / 畸形 / 读失败一律**安全回落 weak**，并把真实来源与读取错误如实回报（
   `source` / `error`），绝不把错误冒充成用户选过的 strong/medium。
 
-三档常态新派池数 strong/medium/weak=4/4/4，槽数=5/5/5；物理登记为 16。
-2026-11-27 起 OpenCode GLM 退役。strong 常态：两内置 Qwen4-Max-Preview(1) > Claude(2) > ZCode(3)，全部无时段门。
+三档常态新派池数 strong/medium/weak=3/3/8，槽数=4/4/11；物理登记为 18。
+BW-CN-WEAK-TAIL-20261129（当前权威）：Qoder CN 两池置于弱档尾部，顺序为
+Qwen-3.8-Max（2 槽，仅上海时区 22:00–次日 08:00）> DeepSeek-Flash（2 槽）；
+qodercn:HungerG 已退役为 0 容量历史键，不接新派。Qoder 国际 HungerG 保持 1 槽。
 
 BW-QWEN4-SONUS-REMOVE-20261115（用户明确指令，**当前权威**）：
 - Sonus（qoder:Sonus）从**所有档位**（含 strong）去除新派资格——`SONUS_TEMP_DISABLED
@@ -17,18 +19,15 @@ BW-QWEN4-SONUS-REMOVE-20261115（用户明确指令，**当前权威**）：
   （dispatch_pool 的 sonus_legacy_reserved 例外已删除，reserved 被安全释放为
   start_failed，真实释放、不泄漏容量）；已在途 running/unknown 不追杀、不假释放，按既有
   安全语义自然结束。
-- 两个 Qoder 内置 Max 官方显示名改为 **Qwen4-Max-Preview**（qoder:Qwen4-Max-Preview /
-  qodercn:Qwen4-Max-Preview，SDK argv 与池键同一字面串）；旧池键 qoder:Qwen3.8-Max /
-  qodercn:Qwen3.8-Max 在 dispatch_pool 降为 legacy-retired：不再接任何新派，旧池在途
-  attempt 继续安全计数与结算，绝不丢失。
-- 带短横线的 qodercn:Qwen-3.8-Max 仍为独立**已禁用**自定义池：历史身份与禁用语义原样
-  保留，与 CN 内置新名 qodercn:Qwen4-Max-Preview 互不冲突、互不映射。
-medium：两内置 Max(1) > Claude(2) > ZCode(3)；weak（BW-WEAK-RESTRUCTURE-20261116）：
-两 OpenCode(1) > CodeBuddy GLM(2) > Claude(3，倒数第二) > ZCode GLM-5.3-Flash(4，最后)。
-全部 Qoder 池与 codebuddy:deepseek-v4.1-flash 自弱档移除（weak 一律 mode_excluded）。
-medium 保留 Max 夜间门与 Claude 高峰门；weak 只保留 Claude 高峰门。
-2026-10-28 用户要求禁用 qodercn:Qwen-3.8-Max 新派；登记、历史和精确遗留 claim 保留。
-历史「CN 自定义 Max 恢复/三路 Max」的新派口径已被该禁用覆盖。
+- 国际 Qoder 内置 Max 显示名 **HungerG**（qoder:HungerG）；CN CLI 不提供可验证的
+  HungerG 后端，qodercn:HungerG 已退役为 0 容量历史键。上述 Qwen4 旧池键与
+  更旧的 qoder:Qwen3.8-Max / qodercn:Qwen3.8-Max 均在 dispatch_pool 降为
+  legacy-retired：不再接任何新派，旧池在途 attempt 继续安全计数与结算，绝不丢失。
+- 带短横线的 qodercn:Qwen-3.8-Max 为独立自定义池，与退休的 CN HungerG 互不映射。
+  BW-CN-WEAK-TAIL-20261129 起改为 weak 专属，仅上海夜间可派；旧全档禁用口径已被覆盖。
+medium：国际 HungerG(1) > Claude(2) > ZCode(3)，保留 HungerG 夜间门与 Claude 高峰门。
+weak 按优先级队列推进，但 Qwen-3.8-Max 仍受上海夜间门约束，白天必须跳过该池。
+codebuddy:deepseek-v4.1-flash 仍不在弱档（weak 一律 mode_excluded）。
 
 BW-SONUS-REENABLE-20261029-R3（历史，已被 BW-QWEN4-SONUS-REMOVE-20261115 覆盖，
 不再生效）：曾**恢复使用**
@@ -81,6 +80,7 @@ BW-STRONG-SONUS-20261024（常态口径，BW-SONUS-REENABLE-20261029-R3 起恢�
 本模块只做**策略事实**（档位、优先级表、可派集合、时段门）与状态文件读写：不起进程、
 不联网、不读凭据、不写任何调度库。dispatch_pool 是唯一消费方，浮窗只读展示。
 """
+import argparse
 import json
 import os
 import tempfile
@@ -92,18 +92,17 @@ DEFAULT_MODE = 'weak'
 MODE_ENV_VAR = 'BRAIN_WORKER_DISPATCH_MODE_FILE'
 MODE_LABELS = {'strong': '强', 'medium': '中', 'weak': '弱'}
 MODE_NOTES = {
-    'strong': '强档 · 两内置 Qwen4-Max-Preview／Claude／ZCode · 全部无时段门',
-    'medium': '中档 · 仅 ZCode／Claude／两内置 Qwen4-Max-Preview · Max 夜间门 + Claude 高峰门',
-    'weak': '弱档 · 4 个可新派池 · 纯优先级队列（无时段门）',
+    'strong': '强档 · Qoder 国际 HungerG／Claude／ZCode · 全部无时段门',
+    'medium': '中档 · 仅 Qoder 国际 HungerG／Claude／ZCode · HungerG 夜间门 + Claude 高峰门',
+    'weak': '弱档 · 8 个可新派池 · Qoder CN 尾部 · Qwen-3.8-Max 仅上海夜间',
 }
 # 每档可新派范围的纯文字描述（回执/浮窗文案用，绝不承载数字层号/容量，防漂移）。
-# BW-QWEN4-SONUS-REMOVE-20261115：Sonus 已从所有档位去除；两内置 Max 改为 Qwen4-Max-Preview。
-# BW-WEAK-RESTRUCTURE-20261116：弱档去掉全部 Qoder 与 codebuddy deepseek；ZCode 只用
-# GLM-5.3-Flash；Claude 倒数第二。
 MODE_SCOPE_TEXT = {
-    'strong': '两内置 Qwen4-Max-Preview／Claude／ZCode（4 池）',
-    'medium': 'ZCode／Claude／两内置 Qwen4-Max-Preview（4 池）',
-    'weak': 'OpenCode DeepSeek／CodeBuddy GLM／Claude／ZCode GLM-5.3-Flash（4 池）',
+    'strong': 'Qoder 国际 HungerG／Claude／ZCode（3 池）',
+    'medium': 'Qoder 国际 HungerG／Claude／ZCode（3 池）',
+    'weak': 'OpenCode Go HungerG Free／Qoder 国际 HungerG／OpenCode DeepSeek／'
+            'CodeBuddy GLM／Claude／ZCode GLM-5.3-Flash／Qoder CN Qwen-3.8-Max／'
+            'Qoder CN DeepSeek-Flash（8 池）',
 }
 
 # ------------------------------------------------------------------ 池名（权威字面量）
@@ -115,20 +114,28 @@ ZCODE_POOL_KEY = 'zcode:GLM-5.3'
 # strong/medium 的 zcode:GLM-5.3 各自独立 1 槽、互不占位）。
 ZCODE_FLASH_POOL_KEY = 'zcode:GLM-5.3-Flash'
 CLAUDE_POOL_KEY = 'claude:deepseek-flash'
-# BW-QWEN4-SONUS-REMOVE-20261115：两个 Qoder 内置 Max 官方显示名 Qwen4-Max-Preview。
-# 旧池键（qoder:Qwen3.8-Max / qodercn:Qwen3.8-Max）在 dispatch_pool 以 0 容量
-# legacy-retired 登记，仅供旧池在途 attempt 继续安全计数与结算，不参与任何档位/新派。
-QMAX_INTL_POOL_KEY = 'qoder:Qwen4-Max-Preview'
-QMAX_CN_POOL_KEY = 'qodercn:Qwen4-Max-Preview'
+# BW-HUNGERG-SWAP-20261128（用户明确指令）：中/强档两个内置 Qwen4-Max-Preview 全部
+# 换成 HungerG（Qoder 桌面版已有该模型，CLI `-m` 走模型显示名 `HungerG`）。
+# qoder:Qwen4-Max-Preview / qodercn:Qwen4-Max-Preview 转为 0 容量 legacy-retired，
+# 仅供旧池在途 attempt 继续安全计数与结算，不参与任何档位/新派。
+# Qoder CN CLI 不提供可验证的 HungerG 后端；该键仅保留给历史账本识别，
+# 不属于任何档位、候选、时段门或限额窗口。
+QMAX_INTL_POOL_KEY = 'qoder:HungerG'
+QMAX_CN_POOL_KEY = 'qodercn:HungerG'
+QMAX_INTL_RETIRED_POOL_KEY = 'qoder:Qwen4-Max-Preview'
+QMAX_CN_RETIRED_POOL_KEY = 'qodercn:Qwen4-Max-Preview'
 QMAX_INTL_LEGACY_POOL_KEY = 'qoder:Qwen3.8-Max'
 QMAX_CN_LEGACY_POOL_KEY = 'qodercn:Qwen3.8-Max'
-# 带短横线的 CN 自定义池：独立已禁用（BW-QODERCN-TOKEN-MAX-DISABLE-20261028），
-# 与 CN 内置新名 Qwen4-Max-Preview 是两个不同池，互不冲突、互不映射。
+# 带短横线的 CN 自定义 Qwen-3.8-Max 是独立 weak-only 池。
 QMAX_CN_CUSTOM_POOL_KEY = 'qodercn:Qwen-3.8-Max'
-USER_DISABLED_POOL_KEYS = frozenset((QMAX_CN_CUSTOM_POOL_KEY,))
+CN_DEEPSEEK_POOL_KEY = 'qodercn:DeepSeek-Flash'
+USER_DISABLED_POOL_KEYS = frozenset()
 CODEBUDDY_DEEPSEEK_POOL_KEY = 'codebuddy:deepseek-v4.1-flash'
 CODEBUDDY_GLM_POOL_KEY = 'codebuddy:glm-5.3-flash'
 OPENCODE_DEEPSEEK_POOL_KEY = 'opencode:deepseek-v4.1-flash-free'
+# BW-HUNGERG-WEAK-20261128：OpenCode Go 提供方的 HungerG Free（models.dev 精确 ID
+# `hungerg-free`，provider `opencode-go`）。弱档严格第一、独立 1 槽、无时段门。
+OPENCODE_GO_POOL_KEY = 'opencode-go:hungerg-free'
 QFLASH_INTL_POOL_KEY = 'qoder:Qwen3.8-Flash'
 QFLASH_CN_POOL_KEY = 'qodercn:Qwen3.8-Flash'
 # BW-STRONG-SONUS-20261024：国际 Qoder / Sonus 的精确池字面量（runtime qoder + CLI
@@ -145,30 +152,32 @@ SONUS_POOL_KEY = 'qoder:Sonus'
 # 语义自然结束（不追杀、不假释放）。
 SONUS_TEMP_DISABLED = True
 
-# 三个 Qwen4-Max-Preview（CN 自定义 + CN 内置 + 国际内置）。strong 全不设门；medium/weak 全部门。
-# Sonus 不在其中：它不是 Qwen4-Max-Preview，任何 Max 夜间门/限额标记都不得连坐到 Sonus。
-MAX_POOL_KEYS = (QMAX_CN_CUSTOM_POOL_KEY, QMAX_CN_POOL_KEY, QMAX_INTL_POOL_KEY)
-# strong/medium 共用的五池**硬**可派集合（strong 在此之上再加 Sonus）。
+# 国际 Qoder HungerG 与 CN 自定义 Qwen-3.8-Max：strong 全不设门；
+# medium 夜间门。Sonus 不在其中：它不是 HungerG，任何夜间门/限额标记都不得连坐到 Sonus。
+MAX_POOL_KEYS = (QMAX_CN_CUSTOM_POOL_KEY, QMAX_INTL_POOL_KEY)
+# strong/medium 当前共用三池；strong 额外拼接的 Sonus 由全档禁用开关硬过滤。
 NARROW_POOL_KEYS = (ZCODE_POOL_KEY, CLAUDE_POOL_KEY,
-                    QMAX_INTL_POOL_KEY, QMAX_CN_POOL_KEY, QMAX_CN_CUSTOM_POOL_KEY)
-# BW-STRONG-SONUS-20261024：strong 的完整可派集合 = Sonus 第一 + 原五池。
+                    QMAX_INTL_POOL_KEY)
+# strong 的登记集合 = Sonus + 原三池；Sonus 当前由 SONUS_TEMP_DISABLED 硬过滤。
 STRONG_POOL_KEYS = (SONUS_POOL_KEY,) + NARROW_POOL_KEYS
 # strong 专属、medium/weak 排除的池（当前只有 Sonus）。供一致性自检与浮窗「本档不参与」
 # 判定使用；这些池必须在 dispatch_pool.CAPACITY 里真实登记（tests/test_dispatch_mode.py
 # 断言），否则就是键名漂移。
 STRONG_ONLY_POOL_KEYS = (SONUS_POOL_KEY,)
-# weak 的完整可派集合（BW-WEAK-RESTRUCTURE-20261116：用户指令——全部 Qoder 池与
-# codebuddy:deepseek-v4.1-flash 从弱档去除，弱档 ZCode 只用 GLM-5.3-Flash，Claude 调到
-# 倒数第二；Sonus 本就不属于 weak 全候选）。现有 4 池：
-WEAK_POOL_KEYS = (OPENCODE_DEEPSEEK_POOL_KEY,
-                  CODEBUDDY_GLM_POOL_KEY, CLAUDE_POOL_KEY, ZCODE_FLASH_POOL_KEY)
+# weak 的完整可派集合：Qoder CN 两池整体置尾，CN 内部 Qwen Max > DeepSeek。
+# Qwen Max 另有上海夜间门；其它池仍只按层序与真实空位裁决。
+WEAK_POOL_KEYS = (OPENCODE_GO_POOL_KEY, QMAX_INTL_POOL_KEY,
+                  OPENCODE_DEEPSEEK_POOL_KEY, CODEBUDDY_GLM_POOL_KEY,
+                  CLAUDE_POOL_KEY, ZCODE_FLASH_POOL_KEY,
+                  QMAX_CN_CUSTOM_POOL_KEY, CN_DEEPSEEK_POOL_KEY)
 # 全部档位策略池的并集（浮窗行登记与「本档不参与」遗留显示的判定来源）：weak 新集 +
 # 曾属弱档、现被移出但仍在 strong/medium 或留有历史在途的池。集合成员必须都在
 # dispatch_pool.CAPACITY 真实登记（tests/test_dispatch_mode.py 断言），否则就是键名漂移。
-ALL_POOL_KEYS = (WEAK_POOL_KEYS
-                 + (QMAX_CN_CUSTOM_POOL_KEY, QMAX_CN_POOL_KEY, QMAX_INTL_POOL_KEY,
-                    CODEBUDDY_DEEPSEEK_POOL_KEY, QFLASH_INTL_POOL_KEY,
-                    QFLASH_CN_POOL_KEY, ZCODE_POOL_KEY))
+ALL_POOL_KEYS = tuple(dict.fromkeys(
+    WEAK_POOL_KEYS
+    + (QMAX_CN_CUSTOM_POOL_KEY, QMAX_INTL_POOL_KEY,
+       CODEBUDDY_DEEPSEEK_POOL_KEY, QFLASH_INTL_POOL_KEY,
+       QFLASH_CN_POOL_KEY, ZCODE_POOL_KEY)))
 # 档位策略管辖的全部已知池（weak 全表 + strong 专属池）：浮窗据此判断一行是否属于
 # 「本档不参与」语义；集合外的行（如已禁用的 Luna）不属于任何档位，绝不冒充排除标记。
 KNOWN_POLICY_POOL_KEYS = ALL_POOL_KEYS + STRONG_ONLY_POOL_KEYS
@@ -179,39 +188,37 @@ KNOWN_POLICY_POOL_KEYS = ALL_POOL_KEYS + STRONG_ONLY_POOL_KEYS
 STRONG_PRIORITY = {
     SONUS_POOL_KEY: 1,
     QMAX_INTL_POOL_KEY: 1,
-    QMAX_CN_POOL_KEY: 1,
-    QMAX_CN_CUSTOM_POOL_KEY: 1,
     CLAUDE_POOL_KEY: 2,
     ZCODE_POOL_KEY: 3,
 }
 MEDIUM_PRIORITY = {
-    QMAX_CN_CUSTOM_POOL_KEY: 1,
-    QMAX_CN_POOL_KEY: 1,
     QMAX_INTL_POOL_KEY: 1,
     CLAUDE_POOL_KEY: 2,
     ZCODE_POOL_KEY: 3,
 }
-# weak = BW-WEAK-RESTRUCTURE-20261116（用户明确指令）：全部 Qoder 池与
-# codebuddy:deepseek-v4.1-flash 从弱档去除；弱档 ZCode 只用 GLM-5.3-Flash（新独立池键）；
-# Claude Code 调到倒数第二；ZCode GLM-5.3-Flash 保持最后。层号重新连续编号。
-# dispatch_pool.POOL_PRIORITY 仍是本表的兼容别名（同一份数值），不另存一份漂移副本。
+# Qoder CN 两池固定为 weak 尾部；Qwen Max 白天由时段门跳过。
 WEAK_PRIORITY = {
-    OPENCODE_DEEPSEEK_POOL_KEY: 1,
-    CODEBUDDY_GLM_POOL_KEY: 2,
-    CLAUDE_POOL_KEY: 3,
-    ZCODE_FLASH_POOL_KEY: 4,
+    OPENCODE_GO_POOL_KEY: 1,
+    QMAX_INTL_POOL_KEY: 2,
+    OPENCODE_DEEPSEEK_POOL_KEY: 3,
+    CODEBUDDY_GLM_POOL_KEY: 4,
+    CLAUDE_POOL_KEY: 5,
+    ZCODE_FLASH_POOL_KEY: 6,
+    QMAX_CN_CUSTOM_POOL_KEY: 7,
+    CN_DEEPSEEK_POOL_KEY: 8,
 }
 PRIORITY_BY_MODE = {'strong': STRONG_PRIORITY, 'medium': MEDIUM_PRIORITY,
                     'weak': WEAK_PRIORITY}
 
-# ------------------------------------------------------------------ 时段门（北京时间）
-BEIJING_UTC_OFFSET = timedelta(hours=8)
+# ------------------------------------------------------------------ 时段门（上海时区）
+SHANGHAI_UTC_OFFSET = timedelta(hours=8)
+BEIJING_UTC_OFFSET = SHANGHAI_UTC_OFFSET
 NIGHT_WINDOW_START_HOUR = 22  # 22:00 含
 NIGHT_WINDOW_END_HOUR = 8     # 08:00 不含
 
 
 def beijing_hour(now) -> int:
-    """注入的 now 先归一到 UTC，再按固定 +08:00 折算北京时间小时（0..23）。
+    """注入的 now 先归一到 UTC，再按上海时区 UTC+8 折算小时（0..23）。
     naive 按 UTC 理解，绝不读取宿主本地时区。"""
     if now is None:
         now = datetime.now(timezone.utc)
@@ -219,11 +226,11 @@ def beijing_hour(now) -> int:
         base = now.replace(tzinfo=timezone.utc)
     else:
         base = now.astimezone(timezone.utc)
-    return (base + BEIJING_UTC_OFFSET).hour
+    return (base + SHANGHAI_UTC_OFFSET).hour
 
 
 def night_window_open(now) -> bool:
-    """北京时间 22:00（含）–次日 08:00（不含）→ True。"""
+    """上海时区 22:00（含）–次日 08:00（不含）→ True。"""
     h = beijing_hour(now)
     return h >= NIGHT_WINDOW_START_HOUR or h < NIGHT_WINDOW_END_HOUR
 
@@ -339,6 +346,41 @@ def current_mode(path=None) -> str:
     return load_mode(path)['mode']
 
 
+def policy_snapshot(path=None) -> dict:
+    """返回一次只读档位裁决，供桌面入口构造当前轮候选，绝不凭历史上下文猜池。"""
+    state = load_mode(path)
+    mode = state['mode']
+    return {
+        'schema_version': 1,
+        'dispatch_mode': mode,
+        'dispatch_mode_label': MODE_LABELS[mode],
+        'dispatch_mode_source': state['source'],
+        'dispatch_mode_error': state['error'],
+        'dispatch_mode_path': state['path'],
+        'dispatch_mode_default': state['default_mode'],
+        'allowed_pools': list(allowed_pools_for_mode(mode)),
+        'priorities': priority_map_for_mode(mode),
+        'window_gated_pools': list(window_gated_pools_for_mode(mode)),
+        'pure_priority_queue': mode == 'weak' and not window_gated_pools_for_mode(mode),
+    }
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(
+        description='Read the current shared brain-worker dispatch policy without side effects.')
+    parser.add_argument('--json', action='store_true',
+                        help='emit one machine-readable policy snapshot')
+    args = parser.parse_args(argv)
+    snapshot = policy_snapshot()
+    if args.json:
+        print(json.dumps(snapshot, ensure_ascii=False, sort_keys=True))
+        return 0
+    print(f"dispatch_mode={snapshot['dispatch_mode']} "
+          f"source={snapshot['dispatch_mode_source']}")
+    print('allowed_pools=' + ','.join(snapshot['allowed_pools']))
+    return 0
+
+
 # ------------------------------------------------------------------ 策略查询
 def allowed_pools_for_mode(mode=None) -> tuple:
     """允许新派的集合；用户禁用只过滤新派，不删除物理登记。"""
@@ -369,33 +411,24 @@ def pool_allowed(pk, mode=None) -> bool:
 
 
 def window_gated_pools_for_mode(mode=None) -> tuple:
-    """该档位受时段门约束的池（strong 为空；medium 为三个 Max + Claude；
-    BW-WEAK-TIER-ENFORCE-20261122 起 weak 为**纯优先级队列**——无任何时段门，
-    唯一判断是层序与空位，不参照 availability/限额短窗/时段门等其它判断）。"""
+    """该档位受时段门约束的池：strong 为空；medium 为国际 HungerG + Claude；
+    weak 仅 Qwen-3.8-Max 受上海夜间门。"""
     m = normalize_mode(mode) if mode is not None else current_mode()
     if m == 'strong':
         return ()
     if m == 'medium':
-        return tuple(MAX_POOL_KEYS) + (CLAUDE_POOL_KEY,)
-    return ()
+        return (QMAX_INTL_POOL_KEY, CLAUDE_POOL_KEY)
+    return (QMAX_CN_CUSTOM_POOL_KEY,)
 
 
 def window_blocks_for_mode(pk, now, mode=None) -> bool:
-    """该池在该档位、该时刻是否被时段门挡下（只影响**新派发**）。
-
-    - strong：可派池全部无门 → 恒 False（Sonus 无任何门，Claude 不套高峰门，
-      三个 Max 不套夜间门）；
-    - medium：三个 Max 受北京 22:00–08:00 夜间门；Claude 受既有工作日高峰门；
-    - weak（BW-WEAK-TIER-ENFORCE-20261122）：纯优先级队列，无任何时段门——唯一判断
-      是层序与空位；被移出弱档的池是 mode_excluded 排除，其它判断永不生效。"""
+    """该池在该档位、该时刻是否被时段门挡下（只影响新派发）。"""
     m = normalize_mode(mode) if mode is not None else current_mode()
-    # BW-WEAK-TIER-ENFORCE-20261122：weak = 纯优先级队列，无任何时段门（含 consume
-    # 释放语义）——唯一判断是层序与空位。
     if m == 'weak':
-        return False
+        return pk == QMAX_CN_CUSTOM_POOL_KEY and not night_window_open(now)
     if m == 'strong':
         return False
-    if pk in MAX_POOL_KEYS:
+    if pk == QMAX_INTL_POOL_KEY:
         return not night_window_open(now)
     if pk == CLAUDE_POOL_KEY:
         return not _claude_peak_open(now)
@@ -405,11 +438,17 @@ def window_blocks_for_mode(pk, now, mode=None) -> bool:
 def window_closed_reason(pk, now=None, mode=None) -> str:
     """人类可读的时段门原因（只用于回执/浮窗，不含任何秘密）。"""
     m = normalize_mode(mode) if mode is not None else current_mode()
-    if pk in MAX_POOL_KEYS:
-        return (f'{pk!r} is a Qwen4-Max-Preview main force that the {m} dispatch mode only allows '
-                'to be newly dispatched during the Beijing-time window 22:00 (inclusive) '
-                'to 08:00 (exclusive); it is outside that window now, so a new dispatch is '
-                'honestly refused and never silently swapped to another model')
+    if pk == QMAX_CN_CUSTOM_POOL_KEY:
+        return (f'{pk!r} is weak-mode only and is newly dispatched only during the '
+                'Shanghai-time window 22:00 (inclusive) to 08:00 (exclusive); it is '
+                'outside that window now, so a new dispatch is honestly refused and '
+                'never silently swapped to another model')
+    if pk == QMAX_INTL_POOL_KEY:
+        return (f'{pk!r} is the international Qoder HungerG main force that the {m} '
+                'dispatch mode only allows to be newly dispatched during the '
+                'Shanghai-time window 22:00 (inclusive) to 08:00 (exclusive); it is '
+                'outside that window now, so a new dispatch is honestly refused and '
+                'never silently swapped to another model')
     if pk == CLAUDE_POOL_KEY:
         return (f'{pk!r} keeps its existing weekday peak gate in the {m} dispatch mode '
                 '(Beijing time 09:00-12:00 and 14:00-18:00 on working days are closed; '
@@ -421,11 +460,10 @@ def window_closed_reason(pk, now=None, mode=None) -> str:
 def mode_excluded_reason(pk, mode=None) -> str:
     m = normalize_mode(mode) if mode is not None else current_mode()
     if pk in USER_DISABLED_POOL_KEYS:
-        return (f'{pk!r} 用户要求禁用：Qoder CN／token plan／Qwen-3.8-Max '
-                '在所有档位禁止新派发（mode_excluded，sent=false、零新占位、不改派）；'
-                '不是额度、认证、时段、容量问题或永久退役。容量登记和历史保留，'
-                '遗留在途不追杀、不假释放；禁用前合法取得且仍 reserved 的精确 claim '
-                '可沿既有校验和生命周期启动、结束。')
+        return (f'{pk!r} 用户要求禁用：在所有档位禁止新派发（mode_excluded，'
+                'sent=false、零新占位、不改派）；不是额度、认证、时段、容量问题'
+                '或永久退役。容量登记和历史保留，遗留在途不追杀、不假释放；'
+                '禁用前合法取得且仍 reserved 的精确 claim 可沿既有校验和生命周期启动、结束。')
     if pk == SONUS_POOL_KEY and SONUS_TEMP_DISABLED:
         # BW-QWEN4-SONUS-REMOVE-20261115：用户明确要求 Sonus 从所有档位去除新派——
         # 如实写明缘由，绝不伪装成额度、认证、时段问题；回执仍是 mode_excluded
@@ -443,3 +481,7 @@ def mode_excluded_reason(pk, mode=None) -> str:
             f'dispatch to {MODE_SCOPE_TEXT[m]}, so the request is '
             'refused as mode_excluded with sent=false and zero new placeholders. In-flight '
             'attempts of this pool are untouched and keep running to their natural end')
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

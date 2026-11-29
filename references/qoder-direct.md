@@ -1,44 +1,44 @@
 # Qoder CLI 本机直连
 
-**2026-11-15 当前权威：BW-QWEN4-SONUS-REMOVE-20261115**。`qoder:Sonus` 从 strong/medium/weak **所有档位**去除新派（`SONUS_TEMP_DISABLED = True` 持久事实；AUTO/显式 reserve/select/consume/claim-due/正式入口一律 `mode_excluded`；遗留 reserved 不再放行 consume，安全释放 start_failed；running/unknown 在途不追杀、不假释放，继续安全计数与结算；浮窗三档空闲整行隐藏）。两个 Qoder 内置 Max 官方显示名改为 **Qwen4-Max-Preview**（`qoder:Qwen4-Max-Preview` / `qodercn:Qwen4-Max-Preview`，SDK argv 与池键同字面串）；旧池键 `qoder:Qwen3.8-Max` / `qodercn:Qwen3.8-Max` 以 0 容量降为 legacy-retired（不接新派、绝不映射到新池，在途照常计数与自然终态结算）。带短横线的 `qodercn:Qwen-3.8-Max` 仍为独立已禁用自定义池，历史身份与禁用语义不变。本段覆盖本文及更早各段中一切 Sonus 新派资格与「Qwen3.8-Max（经 2026-11-15 批量改名同步显示为 Qwen4-Max-Preview）」的现行表述；历史段落仅作存档。
+**2026-11-28 当前权威（BW-QODER-DAEMON-20261128）**：国际入口已迁移到 Qoder CLI 1.1.81+ 官方 `--sdk` daemon NDJSON v2 传输，不再使用已移除的 SDK worker 或一次性 `-p --output-format json`。正式入口以 `daemon.initialize` 声明协议版本 2、`multi_session_v2` + `daemon_queries_v1` 能力和官方 `auth: {"type":"qodercli"}` 本地登录选择器；清理继承的 `QODER_SDK_AUTH_PAYLOAD_FILE` / `QODER_SDK_ACCESS_TOKEN`，不读写或输出凭据。`daemon.open_session` 兼容国际 1.1.87 顶层 `session_id` 与 CN/离线桩嵌套 `response.response.session_id`；会话 `initialize` 的 `appendSystemPrompt` 携带九节契约，收到 `system/init` 并核验模型身份后才发送 `user` 帧。请求模型与会话模型缺失或不一致即失败关闭，绝不把 `Auto` 冒充 `HungerG`。终态 `result` 优先于随后到达的初始化控制错误并保存为 `stdout.json`，认证终态按结构化 `authentication_failure` 分类。退出时只关闭本次拥有的会话并关闭 daemon。
 
-**2026-11-08 当前权威（BW-STRONG-QMAX-SONUS-20261108）**：strong 不再新派 `qoder:Sonus`，国际 `qoder:Qwen4-Max-Preview` 移至强档倒数第二；strong 层序为两区 QoDuck(1) > ZCode(2) > Claude(3) > 国际 Max(4) > CN 内置 Max(5)，共 6 池/9 槽。Sonus 在 medium/weak 的资格、精确模型字面量、独立容量和入口协议不变；strong 下显式新请求如实 `mode_excluded`，已有精确 claim/在途按既有生命周期保留。下方“三档均可派 Sonus”的旧段仅对 medium/weak 继续有效。
+**2026-11-28 历史 HungerG 登录与模型身份验收事故（非当前策略）**：国际 CLI `1.1.87` 的 daemon 传输与真实 Read 工具执行已验证，但 R3 请求 `--model HungerG` 时 `system/init.model` 实际为 `Auto`，因此不能声称 HungerG 后端派工成功。新增模型身份门后，R4 在发送用户帧前以 `requested model 'HungerG' but session initialized with 'Auto'` 拒绝。官方公开文案键 `modelSelector.item.hmodel` 对应 `HungerG`，国际入口现把请求别名显式映射为传输 ID `hmodel`，并分别记录请求名、传输 ID 与实际 `system/init.model`。R5 已实际下发 `hmodel`，但当时登录过期，在 `models.list` 阶段返回 `HTTP 403: Login expired`。重新登录成功后，R6 再次实际下发 `hmodel`，仍初始化 `Auto`，且当前账号模型目录未列出 `hmodel`；身份门在用户帧前拒绝。R6 零用户帧、零模型轮次、零工具事件、sentinel 未变，attempt row 62 为 `finished/finished/success=0`，容量已释放。证据目录 `/private/tmp/bw-qoder-accept-yLLNg4/out-qoder-r3`、`out-qoder-r4`、`/private/tmp/bw-qoder-intl-hmodel-r5.UoCWo2/out-r5` 与 `/private/tmp/bw-qoder-intl-r6.7KOVy6/out-r6`。国际当前阻塞是登录账号未提供 `hmodel`/HungerG，不是旧 SDK worker 协议，也尚未完成 HungerG 后端验收。
 
-**2026-11-07 当前权威：QoDuck**。国际入口接受精确 `--model QoDuck`，对应 `qoder:QoDuck`；该池只参与 strong，位于 Sonus 后，与 CN QoDuck 同层，独立 2 槽、无时段门。medium/weak 请求由共享档位门以 `mode_excluded` 拒绝，绝不静默换模型。
+**2026-11-29 用户指令（当前最高权威，覆盖本文件全部旧口径）**：国际入口缺省模型仍为 `HungerG`，传输映射为 `hmodel`；CN 入口不共享该默认值，必须显式指定受支持 `--model`，缺少 `--model` 或请求 `HungerG` 均在 Popen 前零派发拒绝，绝不静默替换。`qodercn:HungerG` 已彻底退出新派策略，仅保留 0 容量 retired 历史键用于历史在途识别和安全结算。当前 strong/medium 均为 3 池/4 槽（国际 Qoder HungerG > Claude > ZCode），weak 为 8 池/11 槽（OpenCode Go HungerG Free > Qoder 国际 HungerG > OpenCode DeepSeek > CodeBuddy GLM > Claude > ZCode GLM-5.3-Flash > Qoder CN Qwen-3.8-Max > Qoder CN DeepSeek-Flash）。物理总容量 18，`ALL_POOL_KEYS` 12 池/17 槽。strong 无时段门；medium 仅国际 HungerG 受上海夜间门、Claude 受工作日高峰门；weak 仅 CN Qwen-3.8-Max 受上海夜间门。CN 自定义 Max 可复用独立限额证据，但 CN HungerG 不再落标或进入 900 秒窗口。下文把 CN HungerG 称为默认模型、可派池或沿用旧池数/容量的段落均为历史档案。
 
-**2026-10-30 当前权威（BW-SONUS-WEAK-20261030 + BW-QODERCN-TOKEN-MAX-DISABLE-20261028）**：`qoder:Sonus` 在 **strong/medium/weak 三档**都是正常可派池（独立 1 槽、无时段门；层号 strong=2、medium=2、weak=5，weak 里紧跟国际 Max；开关 `SONUS_TEMP_DISABLED=False`，为 True 时三档都拒绝）。与此同时用户要求在所有档位继续禁用 `qodercn:Qwen-3.8-Max`（Qoder CN／token plan／Qwen-3.8-Max）的新派，且不影响 CN 内置 `qodercn:Qwen4-Max-Preview`。两池都不是 retired/legacy。正式入口通过 `consume_for_entry` 统一容量门：Sonus 有空即 claim、满即如实 `capacity_full`，绝不 fallback；CN 自定义 Max 无 claim 时拒绝新建占位，`mode_excluded` 明示用户禁用，sent=false、零 Popen/输出目录，不冒充额度、认证、时段、容量或永久退役。禁用前合法且仍 reserved 的精确 `--dispatch-claim` 可沿既有生命周期启动、结束，配置、模型映射、token、工作区、PID、权限、容量和时段门全部保留；running/unknown 不追杀、不假释放、不改派，例外不泛化。两池容量登记、历史、宿主递归排除不变，物理总容量 16；当前 strong/medium/weak 新派分别 5/5/11 池、6/6/14 槽。浮窗：三档空闲都显示 Sonus（strong 第二、medium/weak 紧跟国际 Max）。下文“CN 自定义 Max 恢复/三路 Max”及包含 CN 自定义 Max 新派资格、或「Sonus 仅 strong/medium」的内容均只作历史。
+**2026-11-15 历史：BW-QWEN4-SONUS-REMOVE-20261115（Sonus 全档不新派仍有效；命名与档位资格已被顶部 2026-11-29 覆盖）**。`qoder:Sonus` 从 strong/medium/weak **所有档位**去除新派（`SONUS_TEMP_DISABLED = True` 持久事实；AUTO/显式 reserve/select/consume/claim-due/正式入口一律 `mode_excluded`；遗留 reserved 不再放行 consume，安全释放 start_failed；running/unknown 在途不追杀、不假释放，继续安全计数与结算；浮窗三档空闲整行隐藏）。两个 Qoder 内置 Max 官方显示名改为 **Qwen4-Max-Preview**（`qoder:Qwen4-Max-Preview` / `qodercn:Qwen4-Max-Preview`，SDK argv 与池键同字面串）；旧池键 `qoder:Qwen3.8-Max` / `qodercn:Qwen3.8-Max` 以 0 容量降为 legacy-retired（不接新派、绝不映射到新池，在途照常计数与自然终态结算）。带短横线的 `qodercn:Qwen-3.8-Max` 仍为独立已禁用自定义池，历史身份与禁用语义不变。本段覆盖本文及更早各段中一切 Sonus 新派资格与「Qwen3.8-Max（经 2026-11-15 批量改名同步显示为 Qwen4-Max-Preview）」的现行表述；历史段落仅作存档。
 
-使用已有官方 `@qoder-ai/qodercli` 运行时与官方保存的登录态。复制 `scripts/local-entry.json.example` 为同目录的 `local-entry.json`，填写本机 node 和 `qodercli.js` 的绝对路径；也可通过 `--config` 指定配置。真实配置不会进入 Git。
+**2026-11-08 历史档案（BW-STRONG-QMAX-SONUS-20261108，已被顶部 2026-11-29 覆盖）**：strong 不再新派 `qoder:Sonus`，国际 `qoder:Qwen4-Max-Preview` 移至强档倒数第二；strong 层序为两区 QoDuck(1) > ZCode(2) > Claude(3) > 国际 Max(4) > CN 内置 Max(5)，共 6 池/9 槽。Sonus 在 medium/weak 的资格、精确模型字面量、独立容量和入口协议均属当时历史状态；strong 下显式新请求如实 `mode_excluded`，已有精确 claim/在途按既有生命周期保留。下方“三档均可派 Sonus”的旧段不构成当前授权。
+
+**2026-11-07 历史档案：QoDuck（已被顶部 2026-11-29 覆盖）**。国际入口接受精确 `--model QoDuck`，对应 `qoder:QoDuck`；该池只参与 strong，位于 Sonus 后，与 CN QoDuck 同层，独立 2 槽、无时段门。medium/weak 请求由共享档位门以 `mode_excluded` 拒绝，绝不静默换模型。
+
+**2026-10-30 历史档案（BW-SONUS-WEAK-20261030 + BW-QODERCN-TOKEN-MAX-DISABLE-20261028，已被顶部 2026-11-29 覆盖）**：`qoder:Sonus` 在 **strong/medium/weak 三档**都是正常可派池（独立 1 槽、无时段门；层号 strong=2、medium=2、weak=5，weak 里紧跟国际 Max；开关 `SONUS_TEMP_DISABLED=False`，为 True 时三档都拒绝）。与此同时用户要求在所有档位继续禁用 `qodercn:Qwen-3.8-Max`（Qoder CN／Qwen-3.8-Max）的新派，且不影响 CN 内置 `qodercn:Qwen4-Max-Preview`。两池都不是 retired/legacy。正式入口通过 `consume_for_entry` 统一容量门：Sonus 有空即 claim、满即如实 `capacity_full`，绝不 fallback；CN 自定义 Max 无 claim 时拒绝新建占位，`mode_excluded` 明示用户禁用，sent=false、零 Popen/输出目录，不冒充额度、认证、时段、容量或永久退役。禁用前合法且仍 reserved 的精确 `--dispatch-claim` 可沿既有生命周期启动、结束，配置、模型映射、token、工作区、PID、权限、容量和时段门全部保留；running/unknown 不追杀、不假释放、不改派，例外不泛化。两池容量登记、历史、宿主递归排除不变，当时物理总容量 16；当时 strong/medium/weak 新派分别 5/5/11 池、6/6/14 槽。浮窗：三档空闲都显示 Sonus（strong 第二、medium/weak 紧跟国际 Max）。下文“CN 自定义 Max 恢复/三路 Max”及包含 CN 自定义 Max 新派资格、或「Sonus 仅 strong/medium」的内容均只作历史。
+
+使用已有官方 `@qoder-ai/qodercli` 运行时与官方保存的登录态。复制 `scripts/local-entry.json.example` 为同目录的 `local-entry.json`，填写本机 node 和 `qodercli.js` 的绝对路径；国际 1.1.87 也可直接配置原生 `{"cli":"<qodercli 绝对路径>"}`，入口据此启动 `<cli> --sdk`。也可通过 `--config` 指定配置。真实配置不会进入 Git。启动进程固定设置 `QODER_AGENT_SDK_DAEMON=1`，daemon 初始化使用内联 `{"type":"qodercli"}` 选择器，不生成或保存认证载荷文件。
 
 ```text
-python <技能目录>/scripts/qoder_direct.py --workspace <项目绝对路径> --prompt-file <UTF-8提示词文件> --output-dir <不存在的新证据目录> --stage <非空阶段编号> --model Qwen4-Max-Preview --tools Read
+python <技能目录>/scripts/qoder_direct.py --workspace <项目绝对路径> --prompt-file <UTF-8提示词文件> --output-dir <不存在的新证据目录> --stage <非空阶段编号> --model HungerG --tools Read
 ```
 
-默认模型请求为 Qwen4-Max-Preview（本轮用户明确请求 Max，官方模型清单已确认 `Qwen4-Max-Preview` 为合法 `--model` 值；`Qwen3.8-Flash` 仍可显式选择，作为并发容量池的**溢出**组合）；默认不给工具权限。续接使用 `--resume-session-id`，内部传官方 `--resume`。不自动重装、登录或无限调度。需要显式 `--allowed-tools` 规则时必须同时传非空 `--tools`（`--tools` 空值=禁用全部工具可见性，模型只能把工具调用写成正文、零执行空转，入口现在会直接拒绝该矛盾组合，PROMO-VERIFY-A1 2026-11-09）；或直接用 `--task-scope` 免手拼三件套（见「精确文件任务」节）。
+默认模型请求为 `HungerG`；国际入口根据官方公开文案键 `modelSelector.item.hmodel` 显式映射为 argv `--model hmodel`，请求别名与传输 ID 分别留证，实际会话模型仍须通过身份门。旧 `Qwen3.8-Flash` 仅保留历史登记，不进入任何当前档位，也不作为溢出候选；默认不给工具权限。续接使用 `--resume-session-id`，内部传官方 `--resume`。不自动重装、登录或无限调度。需要显式 `--allowed-tools` 规则时必须同时传非空 `--tools`（`--tools` 空值=禁用全部工具可见性，模型只能把工具调用写成正文、零执行空转，入口现在会直接拒绝该矛盾组合，PROMO-VERIFY-A1 2026-11-09）；或直接用 `--task-scope` 免手拼三件套（见「精确文件任务」节）。
 
 入口在**建输出目录、Popen 之前**必须消费一个跨会话共享的**并发容量 claim**（`scripts/dispatch_pool.py`，见 [global-dispatch](global-dispatch.md)）：规划阶段（`stage_selection`／共享 AUTO 优先级）选定精确 `runtime/model` 并预留下发 `--dispatch-claim <token>`，入口在同一事务内精确校验（task/runtime/model/workspace/prompt_sha256/stage/chat_id 任一漂移即拒）后 `mark_running`。正式入口**只消费该精确 claim，绝不再次 AUTO 重选**；缺 claim → `dispatch_claim_required`/`sent=false`/退出 2、零占位、零证据目录、不计轮次。可选 `--task-id`、`--dispatch-store`（默认 `BRAIN_WORKER_DISPATCH_STORE` 或 `~/.brain-worker/dispatch-pool.sqlite3`）。子进程真实结束立即释放名额；存活未知不释放、不被抢占。**容量并发 ≠ 额度冷却**。
 
 BW-AVAILABILITY-20261009-B2：Qoder 入口以 `executor='qoder'` 消费/claim，并读**同一持久 ZCode availability**（可选 `--quota-store`，默认 `BRAIN_WORKER_QUOTA_STORE`；`--quota-routes`）——`dispatch_pool` 的资格过滤把被阻断的 ZCode 通道剔除，因此 **Qoder 绝不会被改道回不可用的 ZCode**；显式 Qoder 有空位时**不因历史 committed 计数被 1:1 改道**（见 [global-dispatch](global-dispatch.md) 的执行器约束与 availability 资格过滤）。
 
-BW-MAX-WINDOW-20261010-S1（用户可理解的分配规则）：Qoder 国际内置 `Qwen4-Max-Preview` **只在北京时间
-22:00（含）至次日 08:00（不含）作为主力**。这段时间以外：`AUTO` 新派工自动跳过国际 Max（改走
-仍合格的 ZCode 主力，ZCode 也不可用/满时落到同级 `Qwen3.8-Flash`）；主脑显式把新任务 `reserve`
-到国际 Max → `dispatch_pool` 如实拒绝 `main_force_window_closed`，**绝不偷偷换成别的模型**。
-若 Max 曾在时段内预留、到启动时已跨过 08:00，`consume_for_entry` 会把该 reserved 占位真实释放为
-`start_failed`（只释放本任务自己那份，不泄漏、不抢别人），已 `running`/`unknown` 的旧在途绝不误
-释放。北京时间按固定 UTC+8 折算、与运行机器本地时区无关；时段门套三个 Qoder Max——两内置 `Qwen4-Max-Preview` 与 CN 自定义主力 `qodercn:Qwen-3.8-Max`（BW-CUSTOM-MAX-NIGHT-20261010-S1 起纳入同一 22:00 含至 08:00 不含时段门，白天 AUTO 跳过、显式 `reserve`/`consume` 如实拒绝、跨点真实释放本 reserved）；国内合计已由 BW-MAX-WINDOW-20261010-S2 升为 10；Flash/ZCode/其它自定义模型不受该时段门影响。详见 [global-dispatch](global-dispatch.md) §“牛马主力时段门”。
+BW-MAX-WINDOW-20261010-S1（2026-11-29 当前口径）：**medium 档**仅 Qoder 国际内置 `HungerG` 在北京时间
+22:00（含）至次日 08:00（不含）作为主力，Claude 另受工作日高峰门；strong 无时段门，weak 仅 CN 自定义 `Qwen-3.8-Max` 受上海夜间门。medium 白天 `AUTO` 跳过国际 HungerG，改走仍合格的 Claude/ZCode；显式新 reserve 到国际 HungerG 返回 `main_force_window_closed`，绝不偷偷换模型。CN 入口缺模型或请求 HungerG 则在容量消费前直接零 Popen 拒绝。预留后跨出 08:00 时只把本任务 reserved 释放为 `start_failed`，旧 running/unknown 不误释放。时间固定 UTC+8，与宿主本地时区无关。详见 [global-dispatch](global-dispatch.md) §“牛马主力时段门”。
 
 BW-AVAILABILITY-20261009-B4：受信任主脑明确授权的 **`executor='qoder'` + `--model` 组合硬约束**贯穿
 `consume_for_entry`——含本阶段真实执行的 `Qwen3.8-Flash`——有空位即直接 claim 该精确组合，
 **绝不因别的候选有空位而拒绝已授权组合**；ZCode availability 状态仅用于保证不会被绕回不可用的 ZCode，
-不参与 Qoder 组合选择。默认 AUTO 主力优先/容量/1:1 与 Z2/Max2/Flash2 容量不变（并发 2/4 是 Skill
-政策、非已核实的 Qoder 进程上限）。（注：此处 “Z2/Max2/Flash2” 是 B4 当时口径；已由 BW-POOL-SPLIT-20261010-S2/S3 定型为五池 Z2/国际内置 Max1/CN 内置 Max1/两区 Flash 各 2、合计 8，并由 BW-MAX-WINDOW-20261010-S2 加 CN 自定义主力 `qodercn:Qwen-3.8-Max`=2 升为六池、合计 10，当前口径见 [global-dispatch](global-dispatch.md) §11。）
+不参与 Qoder 组合选择。默认 AUTO 按顶部 2026-11-29 当前档位层序、容量与总守卫执行；物理总容量 **18**，`ALL_POOL_KEYS` **12 池、容量和 17**。旧 Z2/Max2/Flash2、五池/六池与合计 8/10 的数字仅属 B4 当时历史口径；旧 Flash 不进入当前候选，并发 2/4 也不是已核实的 Qoder 进程上限。
 
-BW-SONUS-REENABLE-20261029-R3（用户明确指令，历史档案：**恢复启用本身仍有效**，其「Sonus 仅 strong、层=1」与「medium/weak 显式 Sonus 一律 mode_excluded」的档位口径已被 BW-SONUS-MEDIUM/WEAK-20261030 覆盖——三档现均正常可派）：`qoder:Sonus` 恢复常态新派资格，唯一权威开关 `scripts/dispatch_mode.py` 的 `SONUS_TEMP_DISABLED = False`，覆盖 BW-SONUS-TEMP-DISABLE-20261028-R2 的全档临时禁用（R2、BW-SONUS-REENABLE-20261028 与 BW-SONUS-TEMP-DISABLE-20261026 均保留为历史）。正式 Qoder 入口的 `--model Sonus` 恢复既有路径：有空即 claim、满即如实 `capacity_full`（sent=false），绝不 fallback 到 Flash/ZCode/任何其它模型。Sonus 唯一权威开关为 `SONUS_TEMP_DISABLED=False`；恢复只影响之后的新派发，既有 reserved/running/unknown 不追杀、不改派、不假释放；R2 的禁用专项例外实现保留，只在开关再次为 True 时生效。Sonus 无任何时段门、不属于 Qwen Max（`_qoder_max_pool_key` 对 `Sonus` 恒返回 `None`）。物理总容量仍 16，容量登记/宿主递归排除/历史 attempt 全部保留。
+BW-SONUS-REENABLE-20261029-R3（用户明确指令，历史档案；恢复资格已被 2026-11-15 全档禁用与顶部 2026-11-29 覆盖）：`qoder:Sonus` 恢复常态新派资格，唯一权威开关 `scripts/dispatch_mode.py` 的 `SONUS_TEMP_DISABLED = False`，覆盖 BW-SONUS-TEMP-DISABLE-20261028-R2 的全档临时禁用（R2、BW-SONUS-REENABLE-20261028 与 BW-SONUS-TEMP-DISABLE-20261026 均保留为历史）。正式 Qoder 入口的 `--model Sonus` 恢复既有路径：有空即 claim、满即如实 `capacity_full`（sent=false），绝不 fallback 到 Flash/ZCode/任何其它模型。Sonus 唯一权威开关为 `SONUS_TEMP_DISABLED=False`；恢复只影响之后的新派发，既有 reserved/running/unknown 不追杀、不改派、不假释放；R2 的禁用专项例外实现保留，只在开关再次为 True 时生效。Sonus 无任何时段门、不属于 Qwen Max（`_qoder_max_pool_key` 对 `Sonus` 恒返回 `None`）。物理总容量仍 16，容量登记/宿主递归排除/历史 attempt 全部保留。
 
 BW-SONUS-TEMP-DISABLE-20261028-R2（用户明确指令，历史档案，已被 BW-SONUS-REENABLE-20261029-R3 恢复使用覆盖）：用户要求再次**暂时禁用** `qoder:Sonus` 参与任何新派发。国际 Qoder 入口的显式 `--model Sonus` 新请求（以及任何 AUTO/claim-due 新派发）在 strong/medium/weak **全部档位**一律如实 `mode_excluded`（sent=false、零新占位、绝不静默换模型、绝不 fallback），拒绝文案明确写「暂时禁用（用户指令）」——不是额度、认证、时段、容量或永久退役。唯一权威开关 `scripts/dispatch_mode.py` 的 `SONUS_TEMP_DISABLED = True`，可逆：改回 False 即恢复三档常态口径。strong AUTO 首选因此变为 ZCode=2（strong 实际 4 池/5 槽），其余四池优先级/无时段门不变。Sonus 的池字面量、独立 1 槽容量登记、优先级历史层号、宿主递归排除、物理总容量 16 与历史 attempt 全部保留；禁用前遗留的 reserved/running/unknown Sonus 不追杀、不改派、不假释放，浮窗保留整行、标「暂时禁用（用户指令）」到真实终态。遗留生命周期：禁用只针对**新派发**——禁用前已合法取得 claim、仍为 reserved 的旧 Sonus token 可继续经 `consume_for_entry`（正式入口精确 `--model Sonus`）沿既有完整校验（token/task/workspace/PID/容量/权限）启动/mark running；新 reserve/select/claim-due 一律零占位拒绝，该例外绝不泛化到其它 mode_excluded 池。下方恢复启用与旧禁用段均为历史档案。
 
-BW-STRONG-SONUS-20261024（用户明确指令，历史档案：字面量/容量登记仍有效；「strong 档专属」与「medium/weak 一律 mode_excluded」的档位归属已被 BW-SONUS-MEDIUM/WEAK-20261030 覆盖，三档现均正常可派）：国际 Qoder 入口维持精确模型 `Sonus`（官方 CLI `--list-models` 只读核验的字面名，绝不改写/猜 ID）——正式派发用 `--model Sonus` 绑定/消费 `qoder:Sonus` 独立 1 槽 claim：strong 档有空即 claim、满即如实 `capacity_full`（sent=false），**绝不 fallback 到 Flash/ZCode/任何其它模型**；medium/weak 档显式 Sonus 一律 `mode_excluded`（sent=false、零新占位、绝不静默换模型）。Sonus 无任何时段门、**不属于** Qwen Max：不套 Max 北京夜间门，`_qoder_max_pool_key` 对 `Sonus` 恒返回 `None`（绝不吃 Max 限额标记/落标）。strong 档 AUTO 层序 Sonus=1 全档第一 > ZCode=2 > Claude=3 > 三路 Max=4。物理总容量升为 16（weak/medium 可新派容量仍 15）。详见 [global-dispatch](global-dispatch.md) 顶部三档覆盖段。
+BW-STRONG-SONUS-20261024（用户明确指令，历史档案：当前仅保留字面量与独立 1 槽物理登记，三档均不新派；旧 strong 专属及后续三档可派资格均已被覆盖）：国际 Qoder 入口维持精确模型 `Sonus`（官方 CLI `--list-models` 只读核验的字面名，绝不改写/猜 ID）——正式派发用 `--model Sonus` 绑定/消费 `qoder:Sonus` 独立 1 槽 claim：strong 档有空即 claim、满即如实 `capacity_full`（sent=false），**绝不 fallback 到 Flash/ZCode/任何其它模型**；medium/weak 档显式 Sonus 一律 `mode_excluded`（sent=false、零新占位、绝不静默换模型）。Sonus 无任何时段门、**不属于** Qwen Max：不套 Max 北京夜间门，`_qoder_max_pool_key` 对 `Sonus` 恒返回 `None`（绝不吃 Max 限额标记/落标）。strong 档 AUTO 层序 Sonus=1 全档第一 > ZCode=2 > Claude=3 > 三路 Max=4。物理总容量升为 16（weak/medium 可新派容量仍 15）。详见 [global-dispatch](global-dispatch.md) 顶部三档覆盖段。
 
 BW-SONUS-REENABLE-20261028（用户明确指令，历史档案，已被上方 BW-SONUS-TEMP-DISABLE-20261028-R2 再次禁用覆盖）：`qoder:Sonus` 恢复原有三档口径——strong 专属、层=1 全档第一、独立 1 槽、无时段限制；strong AUTO 在 Sonus 合格且有容量时首选 Sonus，显式 `--model Sonus` 有空即 claim、满即如实 `capacity_full`、绝不 fallback；medium/weak 显式 Sonus 一律如实 `mode_excluded`。唯一权威开关 `scripts/dispatch_mode.py` 的 `SONUS_TEMP_DISABLED = False`（True 时的禁用特殊分支只在 True 时生效）。物理总容量仍 16，容量登记/优先级表/宿主递归排除/历史 attempt 全部保留。下方 2026-10-26 禁用段为历史档案，不再覆盖当前策略。
 
@@ -46,7 +46,7 @@ BW-SONUS-TEMP-DISABLE-20261026（用户明确指令，历史档案，语义已�
 
 ## 统一契约与哈希口径
 
-- 当前直连入口（Qoder/ZCode）调用前使用 `scripts/prompt_contract.py` 的完整九节契约，含精确标题、阶段/路径同一行、首末独占标记和结语。任务经 stdin，完整契约经官方 `--append-system-prompt`，两个通道各自留证。契约不能保证模型服从；原始响应照存，不合格仍保留 `bound=false`，不裁剪、不代写。
+- 当前直连入口（Qoder/ZCode）调用前使用 `scripts/prompt_contract.py` 的完整九节契约，含精确标题、阶段/路径同一行、首末独占标记和结语。任务经 daemon 的 session `user` 帧发送，完整契约经 session `initialize.appendSystemPrompt` 发送；ZCode 仍沿用其既有通道。两个通道各自留证。契约不能保证模型服从；原始响应照存，不合格仍保留 `bound=false`，不裁剪、不代写。
 - 新调用的 `prompt_sha256` 与 dispatch-plan 均绑定原提示词文件的原始字节；另外保存实际任务文本、契约和完整发送通道的字节与哈希。换行转换口径显式记录，不把 JSON 文件哈希当 SDK prompt 哈希；Qoder 两通道不冒称一个后端合成载荷。留证边界只到本地 CLI/SDK 提交，不证明服务端处理后的文本。
 - 不改提示词原文件或在途计划；旧调用记录沿用原入口版本的含义，升级后的新调用使用新计划。完整字段和留证位置见 [并行执行控制面](parallel-execution.md)。协议、报告绑定和独立业务验收分别报告，不能由本次传输回归推断真实业务恢复。
 
@@ -68,10 +68,12 @@ Popen 前额外拒绝裸/整工具通配 Edit/Write/NotebookEdit/Bash **allow** 
 `projects/<workspace-key>/<精确sessionId>.jsonl`；只认事件顶层/块内的结构化
 `toolDenialKind=permission-rule`，或工具结果**起始处**直接构成的固定拒绝文案，允许可选 `Error:`
 前缀，输出中间引用同一句不误停），真实审批拒绝即停本 child（详见
-[Qoder CN 本机原生直连](qodercn-direct.md)）。国际路径的 argv 与通信一字不变；静态门只证明规则
-形状，不声称真实权限成功。
+[Qoder CN 本机原生直连](qodercn-direct.md)）。daemon 传输对两区交互式 `can_use_tool`
+统一返回 `PERMISSION_DENIED` 并终止本次 daemon；CN 另有会话 jsonl 监视器，拒绝首次观察到时
+按真实进程状态标记 `terminated_by_watch` 或 `observed_after_exit`。国际路径没有 CN 的
+`--session-id`/jsonl 监视器，但 daemon 权限请求门两区一致；静态门只证明规则形状，不声称真实权限成功。
 
-国际 `qoder` 入口：遇到 Qoder 拒绝某动作时，模型会收到拒绝结果，执行 Agent 报告具体未执行的动作、被拒规则和证据，停止同类无效尝试；不重复询问已有授权，也不宣称修复成功——是否放行由主脑按隔离验证判断，不由执行 Agent 自报。CN `qodercn` 入口不同（PROMO-VERIFY-A1 2026-11-09）：`dont_ask` 不弹审批，入口会话监视器观察到首个真实 permission-rule 拒绝即 terminate child，模型不会收到拒绝结果、没有自我修正机会；主脑凭 `permission-stop.json` 证据修正 scope 或换池重派，细节见 [Qoder CN 本机原生直连](qodercn-direct.md)。扩展纪律（含认证失败分型、拒绝处置与隔离输出审查）见 [执行中断分类与接续](execution-interruption.md)。
+国际 `qoder` 入口：daemon 收到交互式 `can_use_tool` 时直接返回 `PERMISSION_DENIED` 并停止本次调用，不启用 `bypass_permissions`，不等待用户弹窗。CN `qodercn` 入口除同一 daemon 门之外，还增量监视本会话 jsonl；监视器观察到首个真实 permission-rule 拒绝即停止本 child，并区分运行中被监视器终止与自然退出后才观察到拒绝。主脑凭真实进程终态和 `permission-stop.json` 修正 scope 或换池重派，不把模型自述当权限事实。扩展纪律（含认证失败分型、拒绝处置与隔离输出审查）见 [执行中断分类与接续](execution-interruption.md)。
 
 ### 精确文件任务：scope -> helper -> plan -> actual
 
@@ -113,7 +115,7 @@ helper 只做字符串校验与组合：不启动进程、不执行命令、不�
 不实现 shell 解析器。既有 legacy 裸规则行为保留，不声称所有版本都无效；现场真实拒绝仍停止
 受影响动作，不改 `dont_ask`、不绕过。
 
-认证失败的边界（BW-INTERRUPTION-20261015-S1）：真实终态文案如 "Custom model authentication failed. Please check if your API Key is correctly configured and valid."（exit 1）属**认证失败**，与上文“明确限额落标与识别”中 `401`/`invalid api key`/`unauthorized` 同类**绝不落限额标记**；只确认 auth failed、保留原文与 exit code，不断言密钥失效，本任务内不重复同 `runtime:model`/config 版本，处理与接续规则见 [执行中断分类与接续](execution-interruption.md)。
+认证失败的边界（BW-INTERRUPTION-20261015-S1）：真实终态文案如 "Custom model authentication failed. Please check if your API Key is correctly configured and valid."（exit 1）属**认证失败**，与上文“明确限额落标与识别”中 `401`/`invalid api key`/`unauthorized` 同类**绝不落限额标记**；daemon 初始化终态中的 "Authentication required. Log in with qodercli login or provide valid SDK credentials."、`AUTH_PAYLOAD_REQUIRED` 与 `models.list failed: HTTP 403: Login expired` 也按结构化认证失败分类；没有 stdout.json 的派生解析错误不覆盖已知认证原因。只确认 auth failed、保留原文与 exit code，不断言密钥失效，不扫描 prompt/response 正文；本任务内不重复同 `runtime:model`/config 版本，处理与接续规则见 [执行中断分类与接续](execution-interruption.md)。
 
 ```text
 python <技能目录>/scripts/qoder_direct.py --workspace <项目绝对路径> --prompt-file <...> --output-dir <...> --stage <...> --tools Read,Edit,Write,Bash --allowed-tools Read --allowed-tools 'Edit(/scripts/qoder_direct.py)' --allowed-tools 'Bash(python tests/test_qoder_direct_permissions_offline.py)' --disallowed-tools 'Edit(/protected.txt)' --add-dir 'C:/Users/me/notes'
@@ -121,13 +123,13 @@ python <技能目录>/scripts/qoder_direct.py --workspace <项目绝对路径> -
 
 `request.json` 会记录 `allowed_tools` / `disallowed_tools` / `add_dirs` 有效规则与目录列表以及 `argv` 实际参数数组，供主脑审计。
 
-输出包含 request.json、process.json、stdout.json、stderr.log、response.md、summary.json、report-state.json。保留原始信封与最终回复，核对协议终态、实际会话、阶段、路径、九节正文、续接与 SHA-256。先检查 protocol_success 与最终 bound，再独立验收业务。失败原件保留，不替执行者改写。
+输出包含 request.json、process.json、daemon-wire.jsonl、sent-daemon-frames.jsonl、stderr.log、stdout.json（真实终态 `result` 信封）、response.md、summary.json、report-state.json；发生交互权限请求时另有 permission-requests.jsonl。保留原始信封与最终回复，核对协议终态、实际会话、`system/init` 模型身份、阶段、路径、九节正文、续接与 SHA-256。先检查 protocol_success 与最终 bound，再独立验收业务。失败原件保留，不替执行者改写。
 
-本机真实隔离验收已验证：多条允许规则、逐文件 Edit 和 Write、外部目录 Read、指定 Bash 离线命令、显式拒绝优先于允许、随机校验码回读、原文报告绑定。81 项直连离线检查覆盖配置、参数、协议、正文、哈希、续接及系统提示携带阶段/路径；另有 94 项既有台账回归通过。真实验证使用 Qoder CLI 1.1.64；其他版本需按实际工具回读确认。CLI 路由标识无法独立证明底层模型版本，零 token/credits 不证明免费。验证未涉及生产或其他业务项目。
+本机真实隔离验收（2026-11-28，CLI 1.1.87）：R3 已独立核验 daemon v2 建会话、发送任务、真实 Read 指定 sentinel、工具结果回读、九节报告绑定与容量释放，但该轮实际模型为 Auto，只证明传输/Read/报告链。R4 在用户帧前拒绝 Auto 漂移；R5 实际下发 `hmodel`，因 `Login expired` 在用户帧前失败；重新登录后的 R6 仍将 `hmodel` 初始化为 Auto，模型目录不含 `hmodel`，在用户帧前失败并正确记 `success=0`。上述均未完成 HungerG 后端验收。较早的 1.1.64 隔离验收仅作历史工具规则参考；其他版本需按实际工具回读确认。CLI 路由标识无法独立证明底层模型版本，零 token/credits 不证明免费。验证未涉及生产或其他业务项目。
 
 ## 九节兼容报告模板
 
-本驱动机械校验此模板。阶段字段与路径字段必须填写提示词中的精确值，首尾标记各独占一行，只在边界处各出现一次，正文不得再次引用标记字符串；不加前后说明或围栏。主脑从本文件正确提取以下完整代码块，原样嵌入任务说明，不仅引用模板名。入口同时通过官方 `--append-system-prompt` 强调报告边界、字段同一行和阶段/路径约束；这不保证模型遵守，仍按原文拒绝不合格报告。执行者最终回复完整报告，由调用器原样落盘。
+本驱动机械校验此模板。阶段字段与路径字段必须填写提示词中的精确值，首尾标记各独占一行，只在边界处各出现一次，正文不得再次引用标记字符串；不加前后说明或围栏。主脑从本文件正确提取以下完整代码块，原样嵌入任务说明，不仅引用模板名。入口同时通过 daemon session `initialize.appendSystemPrompt` 强调报告边界、字段同一行和阶段/路径约束；这不保证模型遵守，仍按原文拒绝不合格报告。执行者最终回复完整报告，由调用器原样落盘。
 
 ```text
 WORKER_REPORT_START
@@ -191,23 +193,25 @@ WORKER_REPORT_END
 ## 离线验证
 
 ```text
+python tests/test_qoder_daemon.py
 python tests/test_qoder_direct_offline.py
 python tests/test_qoder_direct_binding_offline.py
 python tests/test_qoder_direct_permissions_offline.py
+python tests/test_qoder_authentication_offline.py
 ```
 
-测试使用本地假执行器，不需要 Qoder 登录或任何网络调用，不证明真实后端能力。真实派工与用量由独立主脑验收记录确认。
+测试使用本地假 daemon/执行器，不需要 Qoder 登录或任何网络调用，不证明真实后端能力。`test_qoder_daemon.py` 覆盖协议能力、双布局 session_id、模型身份匹配/漂移、初始化认证终态保存、权限拒绝与清理。真实派工与用量由独立主脑验收记录确认。
 
 ## 明确限额落标与识别（2026-10-10，BW-POOL-SPLIT-20261010-S5）
 
-**只有三个 Qoder 主力 Max 池可承载明确限额标记**：`qoder:Qwen4-Max-Preview`、`qodercn:Qwen4-Max-Preview`、CN 自定义主力 `qodercn:Qwen-3.8-Max`（BW-MAX-WINDOW-20261010-S2 并入；三池各自 pool_key 独立落标、互不连带，绝不因自定义落标误伤两内置 Max）。ZCode 走 `quota_control` 的 `zcode_availability` 独立口径；任一 Flash、退休 DeepSeek、Luna 永不落标，绝不误挡 Flash、绝不动 ZCode 既有 availability 规则。
+**仅国际 `qoder:HungerG` 与 CN 自定义 `qodercn:Qwen-3.8-Max` 可承载 Qoder 明确限额标记**（各自 pool_key 独立落标、互不连带）。`qodercn:HungerG` 已 retired，不落标。ZCode 走 `quota_control` 的 `zcode_availability` 独立口径；任一 Flash、Luna 永不落标。
 
-**BW-QWEN-MAX-LIMIT15-20261028（当前权威）**：两个 Qoder 内置 Max（`qoder:Qwen4-Max-Preview`、`qodercn:Qwen4-Max-Preview`）的明确限额标记改走 **900 秒（15 分钟）只读短窗**：从绑定 attempt 的真实 `ended_at_utc`（终态未落盘回退 `recorded_at_utc`）起 0<=age<900 秒内，AUTO、显式 reserve/select-and-claim、consume、claim-due 与浮窗同口径拒绝/显示“上轮限额”；恰满 900 秒自动消退并按现有优先级重新可选，不删 `main_force_limits` 证据、不宣称额度恢复、无需手动清标。原三池（ZCode/Claude/CodeBuddy deepseek）仍为 1800 秒；带短横线的 CN 自定义 `qodercn:Qwen-3.8-Max` 不进短窗（维持全档禁用现状），`qoder:Sonus` 不吃任何 Max 限额标记。离线回归见 `tests/test_qwen_max_limit15.py`。
+**BW-QWEN-MAX-LIMIT15-20261028（2026-11-29 当前权威）**：仅国际 `qoder:HungerG` 的明确限额标记走 **900 秒（15 分钟）只读短窗**。CN `qodercn:HungerG` 已 retired，不进窗口；CN 自定义 `qodercn:Qwen-3.8-Max` 仍不进短窗，当前仅 weak 且受上海夜间门。窗口不删证据、不宣称额度恢复；ZCode/Claude/CodeBuddy deepseek 仍为 1800 秒，Sonus 不吃 Max 限额标记。
 
 - **失败识别只扫结构化载体**：`_explicit_quota_limit_hit(summary)` 只读 `summary['result_errors']` / `summary['result_errors_info']`（真实 CLI 原始 envelope 的失败字段），绝不扫报告正文、`response.md` 或请求历史消息；`ec.explicit_429(errors, errors_info)` 命中或 `_hard_quota_limit_text` 命中任一 marker 才算真限额。识别大小写不敏感。
 - **硬限额 markers**（`_QUOTA_HARD_LIMIT_MARKERS`）：`credits exhausted / credits have been exhausted / out of credits / credit exhausted / credits depleted / insufficient credits / insufficient balance / no credits left / quota exhausted / credit usage limit / 积分用尽 / 积分不足 / 余额不足 / 额度用尽 / 额度不足`。用户真实失败文案 **"You've reached your credit usage limit."** 必识别；CN 内置 Max 实测终态文案 **"Your personal Credits have been exhausted. Please check your plan."** 必识别（“have been” 插在中间，不与旧的连续 `credits exhausted` 片段匹配，故单列 `credits have been exhausted`，大小写不敏感）。此识别**只针对该 runtime:model 的结构化终态错误**，绝不泛化成整个 `qodercn` executor，也绝不误标自定义 `qodercn:Qwen-3.8-Max`（自定义独立评估、互不连坐）。
 - **不当限额的情况**（绝不误伤）：正文里 429 / 单独 `quota` 标签 / `permission_denials` 与 `No permission client configured for Bash` / `401` `invalid api key` / `unauthorized` / 成功终态 / 取消退出码 `4294967295`（`-1`）—— 分类器均返 `hit=False`。
-- **`_qoder_max_pool_key(runtime, model)`**：内置 `model == 'Qwen4-Max-Preview'` 时按 runtime 返回 `qoder:Qwen4-Max-Preview`（`qoder`）或 `qodercn:Qwen4-Max-Preview`（`qodercn`）；BW-MAX-WINDOW-20261010-S2 新增——自定义 `model == 'Qwen-3.8-Max'` 且 `runtime == 'qodercn'` 返回 `qodercn:Qwen-3.8-Max`；国际 `qoder` 请求该自定义名、任一 Flash / GLM / DeepSeek / 其他自定义名一律 `None`，绝不偷偷落标。真实 `--model` 仍走既有私有 `model_ids` 映射解析，本入口从不读取或打印私有配置内容/真实 UUID。
+- **`_qoder_max_pool_key(runtime, model)`**：国际 `qoder` 的 `HungerG` 返回 `qoder:HungerG`；CN `qodercn` 的 `HungerG` 已 retired、入口直接拒绝，不返回可落标池；CN 自定义 `Qwen-3.8-Max` 返回 `qodercn:Qwen-3.8-Max`；其它 Flash / GLM / DeepSeek / 旧 Qwen4 名 / 自定义名一律 `None`。本入口不读取或打印私有配置内容/真实 UUID。
 - **落标时序**（真实失败终态）：`main()` 在 `try` 内解析 stdout → 若 `not protocol_success` 且命中硬限额且 `_qoder_max_pool_key` 非 None → `ev_sha = sha256(stdout_bytes).hexdigest()` → `dp.record_main_force_limit(dispatch_store, pk, task_id=…, attempt_token=claim_token, evidence_path=str(out/'stdout.json'), evidence_sha256=ev_sha)`；随后才在 `finally` 里 `_release_claim('finished', success=child.returncode==0)`。**先落标后释放**，杜绝槽释放后另一 chat 立刻重复提交；`record_main_force_limit` 抛错被 `except Exception` 兜住只落 `limit_rec={'recorded': False, 'error': str(exc)}`，**绝不阻断真实终态释放**（不泄漏锁）。
 - **绑定校验（`record_main_force_limit` 侧）**：`dispatch_pool` 事务内回核 attempt 行存在、`pool_key` 与 `task_id` 与传入一致；`evidence_path` 指向真实文件且 `_file_sha256` 匹配 `evidence_sha256`。任一漂移或缺字段 → `recorded=False / drift=True` 拒写；同池重复落标只刷新证据/时间戳并清空旧的 `released_at/release_note`。
 - **consume 前查限额**：`consume_for_entry` 在同一事务内若本 attempt 的 pool 已 limited → 只把**本 token** CAS `reserved→start_failed`（`capacity_released=True`），`sent=False / reason='main_force_limited'`；不动其他 task 的 reserved，不泄漏本次占位。

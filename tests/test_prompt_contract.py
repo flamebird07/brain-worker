@@ -5,8 +5,8 @@
   且本模块不反向导入任何入口（无循环导入）；
 - build_contract 返回的契约实际进入发送载荷：英文指令 + 阶段/路径具体值 + 九标题 +
   首末标记 + 结语，全部可在留证字节里核对；
-- 三入口发送的实际内容精确等于留证：Qoder 任务走 stdin、契约走 --append-system-prompt
-  argv，两通道都按字节回读；CodeBuddy 契约拼接任务从 stdin；ZCode request.prompt 原样
+- 三入口发送的实际内容精确等于留证：Qoder 任务走 daemon session user frame、契约走
+  session initialize appendSystemPrompt，两通道都按字节回读；CodeBuddy 契约拼接任务从 stdin；ZCode request.prompt 原样
   交给 SDK submitPrompt，离线 receipts 记录消费值；
 - CRLF 输入：原始 filehash 与发送 hash 可不同，plan 使用原始 filehash 通过并真实派发；
   使用错误 hash 的 plan 一律 rc 2 零派发、零目录；
@@ -46,20 +46,9 @@ ZCODE_ENTRY = SCRIPTS / 'zcode_direct.py'
 HARNESS = HERE / 'offline_codebuddy_harness.py'
 ZCODE_STUB = HERE / 'stub_zcode_runner.py'
 
-# 最小本地测试载体（嵌入本文件，不新增业务 stub）：记录收到的 stdin 原字节后回放信封。
-QODER_STUB = '''\
-import json, os, sys
-from pathlib import Path
-data = sys.stdin.buffer.read()
-sf = os.environ.get('PC_STDIN_FILE')
-if sf:
-    Path(sf).write_bytes(data)
-rep = Path(os.environ['PC_REPORT_FILE']).read_bytes().decode('utf-8')
-env = {"type": "result", "subtype": "success", "is_error": False,
-       "stop_reason": "end_turn", "session_id": "sess-pc-qoder", "modelUsage": "stub",
-       "total_credits": 0, "result": rep}
-sys.stdout.write(json.dumps(env, ensure_ascii=False))
-'''
+# 共享 daemon 替身从 session user frame 记录任务原字节，并回放真实终态信封。
+QODER_STUB = (f'import runpy\nfrom pathlib import Path\n'
+              f'runpy.run_path({str(HERE / "stub_qoder_daemon.py")!r}, run_name="__main__")\n')
 
 CODEBUDDY_STUB = '''\
 # OFFLINE-SYNTHETIC-CODEBUDDY-STUB v1
@@ -196,7 +185,8 @@ class _SubprocessBase(unittest.TestCase):
         self.ws = self.base / 'ws'
         self.ws.mkdir()
         self.stage = 'BW-PC-DISPATCH-01'
-        self.model_qoder = 'Qwen4-Max-Preview'
+        # BW-HUNGERG-SWAP-20261128：国际 Qoder 内置主力由 Qwen4-Max-Preview 换成 HungerG。
+        self.model_qoder = 'HungerG'
         self.model_cb = 'PC-CB-1'
         self.report_file = self.base / 'report.txt'
         self.report_file.write_text(bound_report(self.stage, str(self.ws)),
@@ -208,8 +198,8 @@ class _SubprocessBase(unittest.TestCase):
         # harness 回放前校验固定合成 CB stub 的内容哈希：声明值取自磁盘真实字节。
         self.cb_stub_sha = hashlib.sha256(
             (self.stub_dir / 'cb_stub.py').read_bytes()).hexdigest()
-        # BW-MAX-WINDOW-20261010-S2：qoder 载荷默认内置 Qwen4-Max-Preview，受主力时段门约束；真实
-        # 入口在子进程用墙钟判定 → 白天会如实拒绝、不建目录。本组只验 prompt 原字节/两通道
+        # BW-HUNGERG-SWAP-20261128：qoder 载荷默认内置 HungerG，受主力时段门约束；真实入口
+        # 在子进程用墙钟判定 → 白天会如实拒绝、不建目录。本组只验 prompt 原字节/两通道
         # 证据链路，故用测试创建的临时 wrapper 把 dispatch_pool.utcnow 固定到主力时段内
         # （北京 23:00）再原样运行 qoder_direct 入口。时钟控制仅在此离线夹具，生产入口不加
         # --now/环境开关，时段/容量/漂移/单写入断言完全不变。
@@ -297,8 +287,8 @@ class QoderSendEvidenceTests(_SubprocessBase):
                '--prompt-file', str(prompt_path), '--output-dir', str(out),
                '--stage', self.stage, '--model', self.model_qoder, '--tools', 'Read',
                '--config', str(cfg), '--dispatch-plan', str(plan)]
-        # BW-WEAK-RESTRUCTURE-20261116：Qwen4-Max-Preview 已移出弱档——契约链路测试
-        # 与档位无关，固定 strong 档执行（Qwen4 在 strong 无门）。
+        # BW-HUNGERG-SWAP-20261128：HungerG 已移出弱档——契约链路测试与档位无关，固定
+        # strong 档执行（HungerG 在 strong 无门）。
         with dispatch_mode('strong'):
             proc = subprocess.run(cmd, env=self._env(PC_STDIN_FILE=str(stdin_file)),
                               cwd=str(self.ws), capture_output=True, timeout=120)
@@ -316,23 +306,29 @@ class QoderSendEvidenceTests(_SubprocessBase):
         self.assertEqual(request['prompt_sha256'],
                          hashlib.sha256(prompt.read_bytes()).hexdigest())
         pp = request['prompt_payload']
-        # stdin 通道：保存字节、回读、子进程真实收到，三者一致。
+        # session user frame：保存字节、回读、子进程真实收到，三者一致。
         received = stdin_file.read_bytes()
         self.assertEqual(pp['task_text_utf8_sha256'], hashlib.sha256(received).hexdigest())
-        self.assertEqual(pp['channels']['task_stdin_sha256'], hashlib.sha256(received).hexdigest())
+        self.assertEqual(pp['channels']['task_user_frame_sha256'],
+                         hashlib.sha256(received).hexdigest())
         self.assertEqual((out / 'sent-payload-stdin.bin').read_bytes(), received)
         self.assertTrue(MARKER_ASCII.encode('utf-8') in received)
         self.assertTrue(MARKER_UNICODE.encode('utf-8') in received)
         self.assertFalse(pp['newline_conversion']['raw_file_has_crlf'])
-        # argv 通道：--append-system-prompt 后的 token 原样落盘，九节契约在其中。
-        argv = request['argv']
-        idx = argv.index('--append-system-prompt')
-        contract_tok = argv[idx + 1]
+        # session initialize：从真实发出的 daemon frame 回读 appendSystemPrompt。
+        sent = [json.loads(line) for line in
+                (out / 'sent-daemon-frames.jsonl').read_text(encoding='utf-8').splitlines()]
+        initialize = next(frame for frame in sent
+                          if frame.get('request', {}).get('type') == 'initialize')
+        contract_tok = initialize['request']['appendSystemPrompt']
         self.assertEqual(pp['contract_sha256'],
                          hashlib.sha256(contract_tok.encode('utf-8')).hexdigest())
         self.assertEqual((out / 'sent-contract-system-prompt.txt').read_bytes(),
                          contract_tok.encode('utf-8'))
-        self.assertTrue(pp['channels']['contract_present_in_argv'])
+        self.assertTrue(pp['channels']['contract_present_in_initialize'])
+        self.assertEqual(pp['channels']['system_prompt_initialize_sha256'],
+                         hashlib.sha256(contract_tok.encode('utf-8')).hexdigest())
+        self.assertEqual(request['argv'][-1], '--sdk')
         self.assertTrue(pp['readback_match'])
         self._assert_headers_in(contract_tok)
         self.assertIn(self.stage, contract_tok)

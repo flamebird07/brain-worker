@@ -392,53 +392,62 @@ class TestCodeBuddyIndependentOfWindow(_PoolBase):
     两模型槽各自独立、优先级不动。"""
 
     def test_glm_reserve_and_consume_without_any_evidence(self):
-        # BW-WEAK-RESTRUCTURE-20261116: GLM 用例保持弱档不变（弱档层2、无证据仍可
+        # BW-WEAK-RESTRUCTURE-20261116: GLM 用例保持弱档不变（无证据仍可
         # reserve/consume）；codebuddy:deepseek-v4.1-flash 已无任何档位可新派——弱档
         # 显式 DeepSeek 请求如实 mode_excluded（sent=false、零占位），GLM 槽位独立性
         # 不受影响。
-        # BW-WEAK-TIER-ENFORCE-20261122: 弱档纯优先级队列——先按队序占满层1 两 OpenCode，
-        # GLM（层2）才是队首可被真实 claim；GLM 占用后再占满层3/层4（claude×2、zcode
-        # flash），同模型第 2 个请求面对全满队列才如实 capacity_full（而非被队列改派）。
-        for i, (rt, m) in enumerate((('opencode', dp.OPENCODE_DEEPSEEK_MODEL),)):
+        # BW-CN-WEAK-TAIL: 弱档纯优先级队列共 11 槽。先按真实队序占满 GLM 之前的
+        # 三池（OpenCode Go HungerG Free、Qoder 国际 HungerG、OpenCode DeepSeek），
+        # GLM 才是队首；GLM 占用后再按队序填满 claude×2、zcode flash、CN Qwen×2、
+        # CN DeepSeek×2。CN Qwen 仅弱档可派且受上海夜间门约束，
+        # 因此夹具使用北京时间 06:00（22:00 含至次日 08:00 不含）注入时钟。
+        now = datetime(2026, 10, 18, 22, 0, 0, tzinfo=timezone.utc)
+        for i, (rt, m) in enumerate((('opencode-go', dp.OPENCODE_GO_MODEL),
+                                     ('qoder', 'HungerG'),
+                                     ('opencode', dp.OPENCODE_DEEPSEEK_MODEL))):
             occ = dp.reserve(self.store, task_id=f'pre-weak-{i}', runtime=rt,
                              model=m, workspace=self.ws(f'pre-weak-{i}'),
                              prompt_sha256=SHA64, stage='pre-weak', executor=rt,
-                             _preclaim=False)
+                             now=now, _preclaim=False)
             assert occ.get('allowed'), (rt, m, occ)
         r = dp.reserve(self.store, task_id='glm1', runtime='codebuddy',
                        model='glm-5.3-flash', workspace=self.ws('glm1'),
-                       prompt_sha256=SHA64, stage='s', now=T0,
+                       prompt_sha256=SHA64, stage='s', now=now,
                        executor='codebuddy', codebuddy_glm_allowed=False,
                        _preclaim=False)
         self.assertTrue(r.get('allowed'), r)
         c = dp.consume_for_entry(self.store, task_id='glm1', runtime='codebuddy',
                                  model='glm-5.3-flash', workspace=self.ws('glm1'),
                                  prompt_sha256=SHA64, stage='s', claim_token=r['token'],
-                                 now=T0, executor='codebuddy',
+                                 now=now, executor='codebuddy',
                                  codebuddy_glm_allowed=False)
         self.assertTrue(c.get('allowed'), c)
         # 弱档显式 DeepSeek 请求：mode_excluded 负例（零新占位）。
         d = dp.reserve(self.store, task_id='cb1', runtime='codebuddy',
                        model='deepseek-v4.1-flash', workspace=self.ws('cb1'),
-                       prompt_sha256=SHA64, stage='s', now=T0,
+                       prompt_sha256=SHA64, stage='s', now=now,
                        executor='codebuddy', _preclaim=False)
         self.assertFalse(d.get('allowed'), d)
         self.assertEqual(d['reason'], 'mode_excluded', d)
         self.assertFalse(d.get('sent'), d)
         self.assertIsNone(d.get('token'), d)
-        # BW-WEAK-TIER-ENFORCE-20261122: GLM 已占用（glm1 在途）——再按队序占满层3/层4，
-        # 队列全满后同模型第 2 个请求才如实 capacity_full（各 1 独立槽，不减容量）。
+        # GLM 已占用（glm1 在途）——按真实队序占满其余弱档槽，队列全满后同模型
+        # 第 2 个请求才如实 capacity_full（各 1 独立槽，不减容量）。
         for i, (rt, m) in enumerate((('claude', 'deepseek-flash'),
                                      ('claude', 'deepseek-flash'),
-                                     ('zcode', 'GLM-5.3-Flash'))):
+                                     ('zcode', 'GLM-5.3-Flash'),
+                                     ('qodercn', 'Qwen-3.8-Max'),
+                                     ('qodercn', 'Qwen-3.8-Max'),
+                                     ('qodercn', 'DeepSeek-Flash'),
+                                     ('qodercn', 'DeepSeek-Flash'))):
             occ = dp.reserve(self.store, task_id=f'pre-weak-tail-{i}', runtime=rt,
                              model=m, workspace=self.ws(f'pre-weak-tail-{i}'),
                              prompt_sha256=SHA64, stage='pre-weak', executor=rt,
-                             _preclaim=False)
+                             now=now, _preclaim=False)
             assert occ.get('allowed'), (rt, m, occ)
         again = dp.reserve(self.store, task_id='glm2', runtime='codebuddy',
                            model='glm-5.3-flash', workspace=self.ws('glm2'),
-                           prompt_sha256=SHA64, stage='s', now=T0,
+                           prompt_sha256=SHA64, stage='s', now=now,
                            executor='codebuddy', codebuddy_glm_allowed=True,
                            _preclaim=False)
         self.assertFalse(again.get('allowed'), again)
@@ -447,9 +456,13 @@ class TestCodeBuddyIndependentOfWindow(_PoolBase):
     def test_window_pools_include_codebuddy_deepseek_only(self):
         self.assertIn(CB, dp.QUOTA_LIMIT_WINDOW_POOLS)
         self.assertNotIn(GLM, dp.QUOTA_LIMIT_WINDOW_POOLS)
-        # BW-QWEN-MAX-LIMIT15-20261028：两个 Qoder 内置 Max 追加进窗口表（900 秒）。
+        # BW-QWEN-MAX-LIMIT15-20261028 / BW-HUNGERG-SWAP-20261128：两个 Qoder 内置
+        # HungerG 进窗口表（900 秒）；旧 Qwen4 池键已 legacy-retired、不再进窗口表。
         self.assertEqual(dp.QUOTA_LIMIT_WINDOW_POOLS,
-                         (ZC, CL, CB, 'qoder:Qwen4-Max-Preview', 'qodercn:Qwen4-Max-Preview'))
+                         (ZC, CL, CB, 'qoder:HungerG'))
+        self.assertIsNone(dp.quota_limit_window_seconds('qodercn:HungerG'))
+        self.assertNotIn('qoder:Qwen4-Max-Preview', dp.QUOTA_LIMIT_WINDOW_POOLS)
+        self.assertNotIn('qodercn:Qwen4-Max-Preview', dp.QUOTA_LIMIT_WINDOW_POOLS)
         self.assertEqual(dp.QUOTA_LIMIT_WINDOW_SECONDS, 1800)
 
 

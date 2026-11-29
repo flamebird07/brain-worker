@@ -45,6 +45,7 @@ import dispatch_mode as dmode  # noqa: E402 档位/用户禁用开关（同目�
 import install_desktop_skill as ids  # noqa: E402 仅复用引擎根约定做缺省配置发现
 import qoder_permission_watch as qpw  # noqa: E402 CN 会话权限拒绝监视（同目录，标准库）
 import qoder_permissions as qp  # noqa: E402 从任务 scope 生成首次派发的精确规则
+import qoder_daemon as qdaemon  # noqa: E402 Qoder CLI 1.1.81+ 官方 --sdk daemon 传输
 
 DEFAULT_CONFIG = _SCRIPTS_DIR / 'local-entry.json'
 DEFAULT_CN_CONFIG = _SCRIPTS_DIR / 'local-entry-cn.json'
@@ -92,26 +93,15 @@ def discover_entry_config(explicit, repo_default: Path, installed_fn):
 # 运行时名称（报告/池/预检共用口径）：国际 Node-bundle = 'qoder'；本机原生 CN = 'qodercn'。
 RUNTIME_INTERNATIONAL = 'qoder'
 RUNTIME_CN = 'qodercn'
-# BW-QWEN4-SONUS-REMOVE-20261115：两个 Qoder 内置 Max 官方显示名改为 Qwen4-Max-Preview
-# ——SDK argv `--model` 与池键使用同一字面串（qoder:Qwen4-Max-Preview / qodercn:Qwen4-
-# Max-Preview），`--list-models` 核验字面名一致；旧名 Qwen3.8-Max 的池键在 dispatch_pool
-# 已降为 legacy-retired（0 容量、在途照常计数结算、绝不新派、绝不映射到新池）。带短横线
-# 的 qodercn:Qwen-3.8-Max 仍是独立已禁用自定义池，不受本次改名影响。
-# CN 池友好名（BW-POOL-SPLIT-20261010-S2，历史表述）：正常池新组合是 **内置** Qwen4-Max-Preview /
-# Qwen3.8-Flash，官方 CLI `--list-models` 显示字面串与 SDK 直接下发的 `--model` 值一致，
-# 是内置模型而非自定义 Token Plan。为兼容既有引用名 CN_MODEL 指向主力组合 Qwen4-Max-Preview；
-# 自定义 DeepSeek-Flash 从正常池 retired（不再 AUTO/新点单派工），但保留客户端本机自定义
-# model_ids 映射，用于人工/显式已授权的历史任务，绝不删除配置。
-CN_MODEL = 'Qwen4-Max-Preview'
-# CN 内置官方 Qwen 白名单：argv `--model` 直接使用这两个字面串（不查 model_ids、绝不
-# 猜 UUID、也不把自定义名当成内置）。任何其它 CN 名字必须走 config.model_ids 映射，映射
-# 缺失即拒绝启动（零 Popen）。
+# 国际 CLI 的官方模型键是 hmodel；CN 不提供可验证的 HungerG 后端，禁止请求或默认。
+# 旧 Qwen4/Qwen3.8-Max 池键已 retired；带短横线的 qodercn:Qwen-3.8-Max 是独立自定义池。
+# CN 内置官方模型白名单：argv `--model` 直接使用这些字面串（不查 model_ids、
+# 绝不猜 UUID、也不把自定义名当成内置）。任何其它 CN 名字必须走 config.model_ids 映射，
+# 映射缺失即拒绝启动（零 Popen）。
 CN_BUILTIN_MODELS = ('Qwen4-Max-Preview', 'Qwen3.8-Flash', 'QoDuck')
-# argparse 缺省模型 = 并发容量池指定的 qoder 主力组合 Qwen4-Max-Preview（每会话持久 1:1 两名）。
-# 不传 --model 的自主派工即请求主力 Max；Qwen3.8-Flash 在池里是溢出组合，仅当主力满员时
-# 由容量池按溢出策略改道。控制面回归 tests/test_execution_control.py 的 fixture 已同步为
-# Max（该文件在本轮编辑白名单内），dispatch-plan 的 model 逐项比对与缺省一致。
-DEFAULT_MODEL = 'Qwen4-Max-Preview'
+# 仅国际 runtime 使用 HungerG 缺省；CN 必须在命令行显式给出受支持模型。
+DEFAULT_MODEL = 'HungerG'
+QODER_TRANSPORT_MODEL_IDS = {'HungerG': 'hmodel'}
 # 契约单点定义在 prompt_contract；此处再导出同名常量，保持既有引用（analyze_report、
 # codebuddy/zcode 复用本模块的分析器）与 test_parallel_execution 的 qd.SECTION_HEADERS 不变。
 REPORT_START = pc.REPORT_START
@@ -137,12 +127,17 @@ def load_entry_config(path=None) -> dict:
     cfg = json.loads(cfg_path.read_text(encoding='utf-8'))
     if not isinstance(cfg, dict):
         raise ValueError(f'entry config must be a JSON object: {cfg_path}')
-    for key in ('node', 'qodercli'):
-        if key not in cfg:
-            raise KeyError(f'entry config missing key {key!r}: {cfg_path}')
+    cli_key = 'qodercli' if 'qodercli' in cfg else 'cli'
+    if cli_key not in cfg:
+        raise KeyError(f'entry config missing key \'qodercli\': {cfg_path}')
+    if cli_key == 'qodercli' and 'node' not in cfg and Path(cfg[cli_key]).suffix == '.js':
+        raise KeyError(f'entry config missing key \'node\': {cfg_path}')
+    keys = ('qodercli', 'node') if 'node' in cfg else (cli_key,)
+    for key in keys:
         p = Path(cfg[key])
         if not p.is_absolute() or not p.is_file():
             raise FileNotFoundError(f'entry config {key!r} must be an existing absolute file: {p}')
+    cfg['qodercli'] = cfg[cli_key]
     cfg['_entry_config_path'] = str(cfg_path)
     cfg['_entry_config_source'] = source
     return cfg
@@ -198,9 +193,11 @@ def resolve_cn_model_id(cfg: dict, model: str):
       QoDuck）：
       字面串直接作为 argv 值（官方 CLI `--list-models` 精确显示该名，SDK 直传合法），
       不查 model_ids、不猜 UUID、不把内置名当成自定义；
-    - **自定义 Token Plan**：必须走 config.model_ids 映射到真实服务端 ID；缺映射返回
-      None（绝不猜同名的内建/Qwen 模型、也绝不把友好名当 ID 直发）。
+    - **自定义模型**（含 Qwen-3.8-Max、DeepSeek-Flash）：必须走 config.model_ids 映射到
+      真实服务端 ID；缺映射返回 None（绝不猜同名的内建/Qwen 模型、也绝不把友好名当 ID 直发）。
     任何其它值一律 None。"""
+    if model == 'HungerG':
+        return None
     if isinstance(model, str) and model in CN_BUILTIN_MODELS:
         return model
     return cfg['model_ids'].get(model)
@@ -280,6 +277,16 @@ def effective_permission_rules(tools=None, allowed_tools=None,
             'add_dirs': dirs}
 
 
+def build_daemon_argv(cfg: dict) -> list[str]:
+    cli = cfg.get('qodercli') or cfg['cli']
+    prefix = [cfg['node'], cli] if cfg.get('node') else [cli]
+    return [*prefix, '--sdk']
+
+
+def resolve_qoder_model_id(model: str) -> str:
+    return QODER_TRANSPORT_MODEL_IDS.get(model, model)
+
+
 def build_argv(cfg: dict, workspace: str, model: str, tools: str,
                session_id: str | None, *,
                allowed_tools=None, disallowed_tools=None,
@@ -296,11 +303,11 @@ def build_argv(cfg: dict, workspace: str, model: str, tools: str,
     perms = effective_permission_rules(tools, allowed_tools,
                                         disallowed_tools, add_dirs,
                                         require_visible_tools=False)
-    argv = [cfg['node'], cfg['qodercli'],
-            '--cwd', workspace, '--model', model,
+    argv = ['--print', '--output-format', 'stream-json', '--input-format', 'stream-json',
+            '--cwd', workspace, '--model', resolve_qoder_model_id(model),
             '--tools', tools, '--permission-mode', 'dont_ask',
-            '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}',
-            '--output-format', 'json', '-p']
+            '--permission-prompt-tool', 'stdio',
+            '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}']
     for rule in perms['allowed_tools']:
         argv += ['--allowed-tools', rule]
     for rule in perms['disallowed_tools']:
@@ -418,11 +425,11 @@ def build_cn_argv(cfg: dict, config_dir: str, model_id: str, workspace: str, too
                                         require_visible_tools=False)
     validate_cn_permission_rules(perms['allowed_tools'], perms['disallowed_tools'])
     validate_cn_allow_rule_shapes(perms['allowed_tools'])
-    argv = [cfg['cli'], '--config-dir', config_dir,
+    argv = ['--print', '--output-format', 'stream-json', '--input-format', 'stream-json',
             '--cwd', workspace, '--model', model_id,
             '--tools', tools, '--permission-mode', 'dont_ask',
-            '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}',
-            '--output-format', 'json', '-p']
+            '--permission-prompt-tool', 'stdio',
+            '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}']
     for rule in perms['allowed_tools']:
         argv += ['--allowed-tools', rule]
     for rule in perms['disallowed_tools']:
@@ -626,21 +633,21 @@ def _qoder_failure_facts(summary: dict) -> dict:
 
     PROMO-VERIFY-A1 2026-11-09：tools_channel_disabled 是「不扫描报告正文」原则的一处受限
     例外，仅核对模型工具调用序列化标签是否出现在正文（完整依据见下方 PROMO-VERIFY-A1 注释）。"""
-    parse_failure = bool(summary.get('parse_error'))
+    identity = summary.get('model_identity') or {}
+    model_mismatch = identity.get('match') is False
+    result_errors = summary.get('result_errors')
+    error_texts = list(result_errors) if isinstance(result_errors, list) else []
+    auth_failure = (not summary.get('protocol_success')
+                    and ec.explicit_authentication_failure(
+                        error_texts
+                        + ([summary['transport_error']]
+                           if isinstance(summary.get('transport_error'), str) else []),
+                        summary.get('result_errors_info')))
+    parse_failure = bool(summary.get('parse_error')) and not model_mismatch and not auth_failure
     perms = summary.get('permission_denials')
     permission_denied = isinstance(perms, (list, dict)) and bool(perms)
     quota_429 = ec.explicit_429(summary.get('result_errors'),
                                 summary.get('result_errors_info'))
-    # BW-INTERRUPTION-20261015-S2：仅当真实结构化失败错误载体里出现明确认证失败文案
-    # （Custom model authentication failed.，忽略大小写与首尾空白）才识别
-    # authentication_failure；仍以 protocol_success=false 的失败为前提，不扫描
-    # prompt/response/正常结果文本或整份 summary。quota/permission/parse 分类
-    # 保持原语义可并存，认证失败不再归入 model_execution_failure。
-    auth_failure = (not summary.get('protocol_success')
-                    and not parse_failure
-                    and ec.explicit_authentication_failure(
-                        summary.get('result_errors'),
-                        summary.get('result_errors_info')))
     model_execution = (not summary.get('protocol_success')
                        and not parse_failure and not permission_denied
                        and not quota_429 and not auth_failure)
@@ -664,9 +671,11 @@ def _qoder_failure_facts(summary: dict) -> dict:
                          'num_turns': num_turns,
                          'permission_denials': perms,
                          'parse_error': summary.get('parse_error'),
+                         'transport_error': summary.get('transport_error'),
                          'result_errors': summary.get('result_errors'),
                          'result_errors_info': summary.get('result_errors_info'),
-                         'model_requested': summary.get('model_requested')}}
+                         'model_requested': summary.get('model_requested'),
+                         'model_identity': identity}}
 
 
 # BW-POOL-SPLIT-20261010-S3：三个 Qoder Max 主力“明确限额”最小标记的判定与落标。
@@ -685,18 +694,12 @@ _QUOTA_HARD_LIMIT_MARKERS = (
 
 
 def _qoder_max_pool_key(runtime, model):
-    """只有三个 Qoder Max 主力池可承载明确限额标记：两个内置 Max（qoder/qodercn:Qwen3.8-
-    Max）与 CN 自定义 Max（qodercn:Qwen-3.8-Max，短横线友好名）。其它 runtime/model（含任一
-    Flash、ZCode、国际自定义名）一律 None。绝不偷偷给 Flash/ZCode 落标；自定义名只有 CN
-    runtime 才成池，绝不把自定义误映射到内置池或反之。"""
-    if model == 'Qwen4-Max-Preview':
-        if runtime == RUNTIME_INTERNATIONAL:
-            return 'qoder:Qwen4-Max-Preview'
-        if runtime == RUNTIME_CN:
-            return 'qodercn:Qwen4-Max-Preview'
-        return None
+    """只有国际 Qoder HungerG 与 CN 自定义 Qwen-3.8-Max 可承载明确限额标记。
+    其它 runtime/model（含 CN HungerG、任一 Flash、ZCode、国际自定义名）一律 None。
+    绝不偷偷给 Flash/ZCode 落标，也绝不把已退役的 CN HungerG 当作可派主力。"""
+    if model == 'HungerG' and runtime == RUNTIME_INTERNATIONAL:
+        return 'qoder:HungerG'
     if model == 'Qwen-3.8-Max' and runtime == RUNTIME_CN:
-        # CN 自定义友好名（短横线）→ CN 自定义 Max 池；国际侧无此池，绝不误映射。
         return 'qodercn:Qwen-3.8-Max'
     return None
 
@@ -778,10 +781,10 @@ def main():
     ap.add_argument('--stage', required=True,
                     help='Required non-empty stage id that the report 阶段编号 field '
                          'must carry as an exact token; the call is refused if empty.')
-    ap.add_argument('--model', default=DEFAULT_MODEL,
-                    help=f'Qoder model to request; defaults to {DEFAULT_MODEL}. An '
-                         'explicit alternate model may be passed, but the default never '
-                         'falls back to a GLM model.')
+    ap.add_argument('--model', default=None,
+                    help=f'Qoder model to request. International runtime defaults to '
+                         f'{DEFAULT_MODEL}; qodercn requires an explicit supported model. '
+                         'An explicit alternate model never silently falls back to another model.')
     ap.add_argument('--tools', default='', help='Tool visibility list (comma separated). '
                     'Affects only what Qoder exposes; per-rule authorization is separate. '
                     'Empty disables tools visibility.')
@@ -876,25 +879,44 @@ def main():
     args = ap.parse_args()
     if not args.stage or not args.stage.strip():
         ap.error('--stage is required and must be non-empty')
-    # BW-QODERCN-TOKEN-MAX-DISABLE-20261028：用户明确禁用 qodercn:Qwen-3.8-Max 的新派发。
-    # 无 --dispatch-claim 的正式 CN 入口请求精确落在该池时，在读取私有 CN 配置/模型映射、
-    # 建 output 目录、任何配置副作用与 Popen 之前以 mode_excluded（用户要求禁用）拒绝
-    # （sent=false、零占位、零证据目录）。带 --dispatch-claim 的请求不走本早门：禁用前
-    # 合法遗留的精确 reserved claim 仍由下方 consume_for_entry 完整校验
-    # （claim/config/model/token/workspace/权限/容量/时段），漂移照旧拒绝；其它被排除池
-    # 的 consume 语义不变。绝不误伤 qodercn:Qwen4-Max-Preview（内置名，短横线才是禁用目标）。
-    entry_pk = dp.pool_key(args.runtime, args.model)
-    if args.runtime == RUNTIME_CN and not args.dispatch_claim \
-            and entry_pk in dmode.USER_DISABLED_POOL_KEYS:
-        mode = dmode.current_mode()
-        print(json.dumps({'cn_user_disabled_pool_rejected': True, 'sent': False,
-                          'exit_code': 2, 'runtime': RUNTIME_CN,
-                          'model_requested': args.model,
-                          'reason': 'mode_excluded', 'mode_excluded': True,
-                          'dispatch_mode': mode, 'pool_key': entry_pk,
-                          'reasons': [dmode.mode_excluded_reason(entry_pk, mode)]},
+    if args.model is None:
+        args.model = DEFAULT_MODEL if args.runtime == RUNTIME_INTERNATIONAL else None
+    if args.runtime == RUNTIME_CN and not args.model:
+        print(json.dumps({'cn_model_required': True, 'sent': False, 'exit_code': 2,
+                          'runtime': RUNTIME_CN,
+                          'reasons': ['qodercn requires an explicit supported --model; '
+                                      'refusing to default or silently select another model']},
                          ensure_ascii=False))
         return 2
+    if args.runtime == RUNTIME_CN and args.model == 'HungerG':
+        print(json.dumps({'cn_model_unsupported': True, 'sent': False, 'exit_code': 2,
+                          'runtime': RUNTIME_CN, 'model_requested': args.model,
+                          'pool_key': 'qodercn:HungerG',
+                          'reasons': ['Qoder CN does not expose a verifiable HungerG '
+                                      'backend; the pool is retired and new dispatch is '
+                                      'refused without substituting another model']},
+                         ensure_ascii=False))
+        return 2
+    # 配置解析和目录创建之前先执行档位与时段硬门；精确 legacy claim 仍走完整消费校验。
+    entry_pk = dp.pool_key(args.runtime, args.model)
+    if args.runtime == RUNTIME_CN and not args.dispatch_claim:
+        mode = dmode.current_mode()
+        policy_reason = None
+        if entry_pk in dmode.USER_DISABLED_POOL_KEYS:
+            policy_reason = 'mode_excluded'
+        elif not dmode.pool_allowed(entry_pk, mode):
+            policy_reason = 'mode_excluded'
+        elif dmode.window_blocks_for_mode(entry_pk, datetime.now(timezone.utc), mode):
+            policy_reason = 'main_force_window_closed'
+        if policy_reason:
+            reasons = [dmode.mode_excluded_reason(entry_pk, mode)] \
+                if policy_reason == 'mode_excluded' else [dmode.window_closed_reason(entry_pk, mode=mode)]
+            print(json.dumps({'cn_policy_rejected': True, 'sent': False,
+                              'exit_code': 2, 'runtime': RUNTIME_CN,
+                              'model_requested': args.model, 'reason': policy_reason,
+                              'dispatch_mode': mode, 'pool_key': entry_pk,
+                              'reasons': reasons}, ensure_ascii=False))
+            return 2
     is_cn = args.runtime == RUNTIME_CN
     cn_model_id = None
     cn_config_dir = None
@@ -1004,12 +1026,13 @@ def main():
                           'allowed_tools': args.allowed_tools,
                           'reasons': [str(exc)]}, ensure_ascii=False))
         return 2
+    transport_model_id = cn_model_id if is_cn else resolve_qoder_model_id(args.model)
     if is_cn:
         # 规则门在容量 claim、建证据目录、Popen 之前：不兼容即受控未派发（sent=false、rc=2、
         # 零 Popen、零输出目录），绝不把崩溃 traceback 留给调用方，也不放宽权限重试。
         # 新会话同时把生成的独立 UUID 经官方 --session-id 下发（供监视器精确定位本会话）。
         try:
-            argv = build_cn_argv(cfg, cn_config_dir, cn_model_id, str(work), args.tools,
+            worker_args = build_cn_argv(cfg, cn_config_dir, cn_model_id, str(work), args.tools,
                                  args.session_id, allowed_tools=perms['allowed_tools'],
                                  disallowed_tools=perms['disallowed_tools'],
                                  add_dirs=perms['add_dirs'],
@@ -1023,19 +1046,17 @@ def main():
                               'reasons': [str(exc)]}, ensure_ascii=False))
             return 2
     else:
-        argv = build_argv(cfg, str(work), args.model, args.tools, args.session_id,
+        worker_args = build_argv(cfg, str(work), args.model, args.tools, args.session_id,
                           allowed_tools=perms['allowed_tools'],
                           disallowed_tools=perms['disallowed_tools'],
                           add_dirs=perms['add_dirs'])
-    # Put the carrier contract in the official system-prompt channel as well as
-    # the full task template. Never repair or trim the returned report. The contract
-    # comes from the shared prompt-contract module so all three entries emit an
-    # identical, verifiable nine-section payload before the call is made.
+    argv = build_daemon_argv({'node': cfg.get('node'), 'qodercli': cfg['cli']}
+                             if is_cn else cfg)
+    # The contract uses the SDK initialize channel, not a removed one-shot -p flag.
     # 本轮身份来自真实 runtime（国际 qoder / CN qodercn）与请求模型；不根据旧提示词
     # 文本推断执行者，也不把请求名冒充已核验后端身份。
     contract = pc.build_contract(args.stage, str(work), runtime=args.runtime,
                                  model=args.model)
-    argv[argv.index('-p'):argv.index('-p')] = ['--append-system-prompt', contract]
     # prompt_sha256 是原始提示词文件字节哈希（dispatch-plan 统一口径），不做换行归一。
     prompt_sha256 = hashlib.sha256(prompt_bytes).hexdigest()
 
@@ -1150,24 +1171,29 @@ def main():
     # Popen 前的所有准备/序列化/落盘（载荷、契约、request.json）失败都属"已知未启动"：
     # 统一带 owner 身份 settle start_failed、sent=false、零 Popen、只释放本占位，绝不泄漏。
     try:
-        # Two send channels must both be evidenced by real bytes: the task text goes to
-        # stdin, the full contract goes to the official --append-system-prompt argv. Save
-        # exactly what is handed to the child and read it back before recording evidence.
+        # Task text is a session user frame; the contract is appendSystemPrompt in
+        # the session initialize request. Both byte payloads are saved and read back.
         stdin_payload = prompt.encode('utf-8')
         (out / 'sent-payload-stdin.bin').write_bytes(stdin_payload)
         (out / 'sent-contract-system-prompt.txt').write_bytes(contract.encode('utf-8'))
+        (out / 'sent-user-message.json').write_text(json.dumps(
+            {'message': {'role': 'user', 'content': [{'type': 'text', 'text': prompt}]}},
+            ensure_ascii=False, indent=2), encoding='utf-8')
         stdin_readback = (out / 'sent-payload-stdin.bin').read_bytes()
         contract_readback = (out / 'sent-contract-system-prompt.txt').read_bytes()
+        user_readback = (out / 'sent-user-message.json').read_bytes()
         prompt_payload = pc.payload_evidence(
             raw_prompt_bytes=prompt_bytes, sent_task_text=prompt, contract=contract,
             sent_payload_bytes=stdin_payload,
-            newline_caliber='raw-file-bytes-preserving-decode; task=stdin, contract=argv system-prompt')
+            newline_caliber='raw-file-bytes-preserving-decode; task=session user frame, '
+                            'contract=session initialize appendSystemPrompt')
         prompt_payload['readback_match'] = (
-            stdin_readback == stdin_payload and contract_readback == contract.encode('utf-8'))
+            stdin_readback == stdin_payload and contract_readback == contract.encode('utf-8')
+            and json.loads(user_readback)['message']['content'][0]['text'] == prompt)
         prompt_payload['channels'] = {
-            'task_stdin_sha256': pc.sha256_hex(stdin_readback),
-            'system_prompt_argv_sha256': pc.sha256_hex(contract_readback),
-            'contract_present_in_argv': contract in argv,
+            'task_user_frame_sha256': pc.sha256_hex(stdin_readback),
+            'system_prompt_initialize_sha256': pc.sha256_hex(contract_readback),
+            'contract_present_in_initialize': True,
         }
         request = {'started_at': datetime.now(timezone.utc).isoformat(),
                    'workspace': str(work), 'prompt_file': str(prompt_path),
@@ -1183,7 +1209,7 @@ def main():
                    'executor_identity': {
                        'runtime': args.runtime,
                        'request_model': args.model,
-                       'model_id': cn_model_id if is_cn else None,
+                       'model_id': transport_model_id,
                        'source': 'entry runtime + requested model; not a verified '
                                  'backend identity',
                        'older_identity_does_not_override': True,
@@ -1194,7 +1220,12 @@ def main():
                    'entry_config': cfg.get('_entry_config_path'),
                    'entry_config_source': cfg.get('_entry_config_source'),
                    'runtime': ({'cli': cfg['cli'], 'config_dir': cn_config_dir} if is_cn
-                               else {'node': cfg['node'], 'qodercli': cfg['qodercli']}),
+                               else {'node': cfg.get('node'), 'qodercli': cfg['qodercli']}),
+                   'transport': {'protocol': 'qoder-sdk-daemon-ndjson-v2',
+                                 'daemon_argv': argv, 'worker_args': worker_args,
+                                 'model_id': transport_model_id,
+                                 'auth': {'type': 'qodercli'},
+                                 'config_dir': cn_config_dir if is_cn else None},
                    'argv': argv}
         if is_cn:
             # 保留真实 runtime / model_requested(友好名) / model_id(真实 ID) 口径；旧国际
@@ -1234,18 +1265,21 @@ def main():
                          ensure_ascii=False))
         return 3
     child = None
+    transport = None
+    transport_error = None
+    watch_outcome = None
     try:
-        with (out / 'stdout.json').open('wb') as stdout, (out / 'stderr.log').open('wb') as stderr:
+        with (out / 'stderr.log').open('wb') as stderr:
             child_env = dict(os.environ, PWD=str(work))
             child_env.pop('OLDPWD', None)
-            child = subprocess.Popen(argv, cwd=str(work), env=child_env,
-                                     stdin=subprocess.PIPE, stdout=stdout, stderr=stderr)
+            transport = qdaemon.DaemonSession(
+                argv, cwd=str(work), env=child_env, stderr=stderr, output_dir=out)
+            transport.start()
+            child = transport.child
             bind = dp.bind_child(dispatch_store, claim_token, child.pid,
                                  wrapper_pid=wrapper_pid, wrapper_created=wrapper_created)
             if not bind.get('bound'):
-                # 无法把真实子进程绑到本 attempt（owner 不符/已绑/不在途）：子进程确已启动且
-                # 存活未知——只标 unknown 继续占容量，绝不释放、绝不误抢、绝不杀其它任务，
-                # 交 reconcile/人工核验；如实上报，不谎称成功或已释放。
+                transport.terminate()
                 dp.mark_unknown(dispatch_store, claim_token)
                 print(json.dumps({'dispatch_failed': True, 'sent': True,
                                   'terminal_state': 'unknown', 'capacity_held': True,
@@ -1256,39 +1290,68 @@ def main():
                 return 3
             (out / 'process.json').write_text(json.dumps({'pid': child.pid, 'state': 'running'}),
                                               encoding='utf-8')
-            watch_outcome = None
+            try:
+                transport.run(prompt, contract, worker_args,
+                              config_dir=cn_config_dir if is_cn else None,
+                              expected_model=args.model,
+                              expected_transport_model=transport_model_id,
+                              on_tick=watcher.poll if watcher is not None else None)
+            except Exception as exc:
+                transport_error = str(exc)
             if watcher is not None:
-                # CN：communicate 仍恰好一次携 input 送 stdin；主线程 ~0.2s 轮询会话
-                # jsonl，发现真实审批拒绝即只经本 child 对象终止并等待真实退出。
-                watch_outcome = qpw.communicate_with_permission_watch(
-                    child, stdin_payload, watcher,
-                    poll_interval=qpw.POLL_INTERVAL_SECONDS,
-                    stop_grace=qpw.STOP_GRACE_SECONDS)
-                if watch_outcome.get('denial') is not None:
-                    # 先落最小拒绝证据（原始事实），再做终态处置；原始会话文件不动。
+                watcher.poll()
+            if watcher is not None and watcher.denial is not None:
+                terminated_by_watch = bool(transport.watch_denial_observed)
+                watch_outcome = {'denial': watcher.denial,
+                                 'terminated_by_watch': terminated_by_watch,
+                                 'observed_after_exit': not terminated_by_watch,
+                                 'exit_confirmed': False,
+                                 'communicate_error': transport_error}
+            elif transport.permission_denials:
+                denial = transport.permission_denials[0]
+                watch_outcome = {'denial': denial, 'terminated_by_watch': True,
+                                 'observed_after_exit': False, 'exit_confirmed': False,
+                                 'communicate_error': transport_error}
+            if child.poll() is None:
+                transport.terminate()
+            exit_wait_error = None
+            try:
+                child.wait(timeout=5)
+            except Exception as exc:
+                exit_wait_error = f'{type(exc).__name__}: {exc}'
+            exit_confirmed = child.poll() is not None
+            if watch_outcome is not None:
+                watch_outcome['exit_confirmed'] = exit_confirmed
+                watch_outcome['exit_wait_error'] = exit_wait_error
+                if watcher is not None and watcher.denial is not None:
                     _save_permission_stop_evidence(out, watch_outcome, watcher)
-                if not watch_outcome.get('exit_confirmed'):
-                    # 终态无法确认：只标 unknown 继续占容量，绝不释放、绝不误抢；证据已落盘。
-                    dp.mark_unknown(dispatch_store, claim_token)
-                    print(json.dumps({'dispatch_failed': True, 'sent': True,
-                                      'terminal_state': 'unknown', 'capacity_held': True,
-                                      'permission_stop': _minimal_permission_stop(watch_outcome),
-                                      **_watch_facts_field(),
-                                      'reasons': ['child exit could not be confirmed '
-                                                  'after the CN permission-watch stop; '
-                                                  'capacity held as unknown']},
-                                     ensure_ascii=False))
-                    return 3
-            else:
-                child.communicate(input=stdin_payload)
+                else:
+                    (out / 'permission-stop.json').write_text(json.dumps(
+                        {'stop': watch_outcome['denial'], 'exit_code': child.returncode,
+                         'exit_confirmed': exit_confirmed, 'exit_wait_error': exit_wait_error},
+                        ensure_ascii=False, indent=2), encoding='utf-8')
+            if not exit_confirmed:
+                (out / 'process.json').write_text(json.dumps(
+                    {'pid': child.pid, 'state': 'unknown'}), encoding='utf-8')
+                dp.mark_unknown(dispatch_store, claim_token)
+                result = {'dispatch_failed': True, 'sent': True,
+                          'terminal_state': 'unknown', 'capacity_held': True,
+                          'reasons': ['subprocess terminal state could not be confirmed'],
+                          'exit_wait_error': exit_wait_error,
+                          **_watch_facts_field()}
+                if transport_error:
+                    result['transport_error'] = transport_error
+                if watch_outcome is not None:
+                    result['permission_stop'] = _minimal_permission_stop(watch_outcome)
+                print(json.dumps(result, ensure_ascii=False))
+                return 3
     except KeyboardInterrupt:
-        # 中断时子进程存活未知：只标 unknown 继续占容量，绝不释放、绝不误抢，交由 reconcile。
+        if transport is not None:
+            transport.terminate()
         dp.mark_unknown(dispatch_store, claim_token)
         raise
     except Exception as exc:
         if child is None:
-            # Popen 本身失败（从未启动子进程）：带 owner 身份 settle start_failed，如实反映
-            # 是否真释放，绝不谎称已释放。
             rel = _release_claim('start_failed')
             print(json.dumps({'dispatch_failed': True, 'sent': False,
                               'capacity_released': bool(rel.get('released')),
@@ -1296,14 +1359,17 @@ def main():
                               **_watch_facts_field()},
                              ensure_ascii=False))
             return 3
-        # 子进程已启动但终态无法确认（communicate 异常）：只标 unknown，保留占位，绝不释放。
-        dp.mark_unknown(dispatch_store, claim_token)
-        print(json.dumps({'dispatch_failed': True, 'sent': True, 'terminal_state': 'unknown',
-                          'capacity_held': True,
-                          'reasons': [f'subprocess terminal state could not be confirmed: {exc}'],
-                          **_watch_facts_field()},
-                         ensure_ascii=False))
-        return 3
+        if child.poll() is None:
+            if transport is not None:
+                transport.terminate()
+            dp.mark_unknown(dispatch_store, claim_token)
+            print(json.dumps({'dispatch_failed': True, 'sent': True, 'terminal_state': 'unknown',
+                              'capacity_held': True,
+                              'reasons': [f'subprocess terminal state could not be confirmed: {exc}'],
+                              **_watch_facts_field()},
+                             ensure_ascii=False))
+            return 3
+        transport_error = str(exc)
     # 子进程真实结束 → 先解析真实终态（原始错误/输出完整保留），判定是否明确限额；若明确
     # 限额且真实为三个 Qoder Max 主力之一，则**先落限额标记，再释放本占位**。顺序保证：占位
     # 未释放（槽仍占用）时先写标记，避免槽一释放另一个 chat 立刻向已知限额池重复提交；落标
@@ -1329,7 +1395,12 @@ def main():
     stopped_by_watch = bool(permission_stop and permission_stop['terminated_by_watch'])
     summary = {'exit_code': child.returncode, 'finished_at': datetime.now(timezone.utc).isoformat(),
                'model_requested': args.model, 'protocol_success': False,
-               'business_verified': False, 'output_dir': str(out)}
+               'business_verified': False, 'output_dir': str(out),
+               'transport': 'qoder-sdk-daemon-ndjson-v2',
+               'daemon_session_id': transport.session_id,
+               'transport_error': transport_error,
+               'model_identity': getattr(transport, 'model_identity', None),
+               'command_lifecycle': transport.lifecycle}
     # BW-CN-PERMISSION-STOP-S3：CN 所有已知终态都随 summary 存本轮监视事实（是否找到/观察到
     # 会话、位置、degraded、错误与读取进度）——无拒绝的正常结束也必须能回读监控状态；无监视器
     # 的国际路径不新增字段（形状不变）。
@@ -1352,6 +1423,9 @@ def main():
             stdout_bytes = (out / 'stdout.json').read_bytes()
             result = json.loads(stdout_bytes.decode('utf-8'))
             summary.update(protocol_success=(child.returncode == 0 and not stopped_by_watch
+                                             and transport_error is None
+                                             and (summary.get('model_identity') or {}).get('match') is not False
+                                             and transport.system_init is not None
                                              and result.get('type') == 'result'
                                              and result.get('subtype') == 'success' and result.get('is_error') is False
                                              and result.get('stop_reason') == 'end_turn'),
@@ -1479,7 +1553,8 @@ def main():
                 summary['main_force_limit'] = limit_rec
     finally:
         # 无论解析/落标成功与否，都带 owner 身份做真实终态释放（核验探针回读 child 已 dead）。
-        rel = _release_claim('finished', success=(child.returncode == 0))
+        rel = _release_claim('finished', success=bool(summary['protocol_success']))
+        summary['capacity_success'] = bool(summary['protocol_success'])
         summary['capacity_released'] = bool(rel.get('released'))
         summary['capacity_terminal'] = rel.get('terminal')
     (out / 'summary.json').write_text(json.dumps(summary, ensure_ascii=False, indent=2),

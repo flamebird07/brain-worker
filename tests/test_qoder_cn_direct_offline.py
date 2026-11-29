@@ -29,6 +29,7 @@ _sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parent))
 from dispatch_mode_support import dispatch_mode  # noqa: E402
 
 import unittest
+import unittest.mock
 from contextlib import closing, redirect_stdout
 from datetime import datetime, timezone
 from pathlib import Path
@@ -55,9 +56,10 @@ qd = _load_qd()
 # 已验证的国际官方参数形状（与 test_qoder_direct_offline 的 round-01 一致）。
 _INTL_NODE = '/abs/node'
 _INTL_CLI = '/abs/qodercli.js'
-INTL_ARGV = [_INTL_NODE, _INTL_CLI, '--cwd', '/abs/ws', '--model', 'Qwen3.8-Flash',
-             '--tools', 'Read', '--permission-mode', 'dont_ask', '--strict-mcp-config',
-             '--mcp-config', '{"mcpServers":{}}', '--output-format', 'json', '-p',
+INTL_ARGV = ['--print', '--output-format', 'stream-json', '--input-format', 'stream-json',
+             '--cwd', '/abs/ws', '--model', 'Qwen3.8-Flash', '--tools', 'Read',
+             '--permission-mode', 'dont_ask', '--permission-prompt-tool', 'stdio',
+             '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}',
              '--allowed-tools', 'Read']
 
 
@@ -116,9 +118,9 @@ class InternationalArgvTests(unittest.TestCase):
                'model_ids': {'DeepSeek-Flash': 'deepseek-flash-v3-real-id'}}
         argv = qd.build_cn_argv(cfg, '/abs/cfg', 'deepseek-flash-v3-real-id',
                                 '/abs/ws', 'Read', None)
-        self.assertEqual(argv[0], '/abs/qodercn.exe')
-        self.assertIn('--config-dir', argv)
-        self.assertEqual(argv[argv.index('--config-dir') + 1], '/abs/cfg')
+        self.assertEqual(qd.build_daemon_argv(cfg), ['/abs/qodercn.exe', '--sdk'])
+        self.assertNotIn('--config-dir', argv)
+        self.assertEqual(cfg['config_dir'], '/abs/cfg')  # daemon.open_session 的参数来源
         # --model 下发真实 ID，不是友好名 'DeepSeek-Flash'。
         self.assertEqual(argv[argv.index('--model') + 1], 'deepseek-flash-v3-real-id')
         self.assertNotIn('DeepSeek-Flash', argv)
@@ -130,18 +132,21 @@ class ResolveModelIdTests(_NoPopen):
         cfg = {'cli': 'x', 'config_dir': 'y',
                'model_ids': {'DeepSeek-Flash': 'real-id-123',
                              'Qwen-3.8-Max': 'synthetic-cn-max-real-id'}}
-        # 自定义 Token Plan：必须走 model_ids 映射到真实服务端 ID（保留客户端自定义）。
+        # 自定义模型：必须走 model_ids 映射到真实服务端 ID（保留客户端自定义）。
         self.assertEqual(qd.resolve_cn_model_id(cfg, 'DeepSeek-Flash'), 'real-id-123')
         # CN 内置官方 Qwen 白名单：字面串直传即合法成功路径（不查 model_ids、不猜 UUID、
         # 不把内置名当自定义）。这是 S2/S3 的 CN 主力/兜底组合。
         self.assertEqual(qd.resolve_cn_model_id(cfg, 'Qwen4-Max-Preview'), 'Qwen4-Max-Preview')
         self.assertEqual(qd.resolve_cn_model_id(cfg, 'Qwen3.8-Flash'), 'Qwen3.8-Flash')
+        self.assertIsNone(qd.resolve_cn_model_id(cfg, 'HungerG'))
+        self.assertIsNone(qd.resolve_cn_model_id(
+            {**cfg, 'model_ids': {'HungerG': 'forbidden-id'}}, 'HungerG'))
         # BW-MAX-WINDOW-20261010-S2：自定义友好名 Qwen-3.8-Max（短横线）**不是**内置白名单，
         # 必须经私有 model_ids 映射到合成真实 ID；绝不因名字像 Qwen 就当内置直传。
         self.assertNotIn('Qwen-3.8-Max', qd.CN_BUILTIN_MODELS)
         self.assertEqual(qd.resolve_cn_model_id(cfg, 'Qwen-3.8-Max'),
                          'synthetic-cn-max-real-id')
-        # 缺映射时该自定义名一律 None（零 Popen），绝不回落到内置同名 Qwen4-Max-Preview 或猜 UUID。
+        # 缺映射时该自定义名一律 None（零 Popen），绝不回落到内置同名模型或猜 UUID。
         self.assertIsNone(qd.resolve_cn_model_id(
             {'cli': 'x', 'config_dir': 'y', 'model_ids': {}}, 'Qwen-3.8-Max'))
         # 未映射的非内置名仍拒绝（None → 调用方零 Popen），绝不猜同名内建/Qwen。
@@ -151,7 +156,7 @@ class ResolveModelIdTests(_NoPopen):
 
 class CnMainRefusalTests(_NoPopen):
     def _run_main(self, argv):
-        # BW-WEAK-RESTRUCTURE-20261116：CN Qwen4-Max-Preview 已移出弱档——机制测试
+        # BW-HUNGERG-SWAP-20261128：CN 内置主力 HungerG 在 strong 档无时段门——机制测试
         # 固定 strong 档。
         with dispatch_mode('strong'):
             return self._run_main_inner(argv)
@@ -177,62 +182,46 @@ class CnMainRefusalTests(_NoPopen):
         self.assertEqual(self.calls, [])  # 0 Popen
         self.assertFalse(out_dir.exists())  # 零证据目录
 
-    def test_builtin_default_model_not_refused_at_mapping(self):
-        # CN 内置白名单：缺省 --model 是 Qwen4-Max-Preview，属 CN 内置官方组合，映射门**不得**再
-        # 以“无 model_ids 映射”拒绝（旧口径已改）。用记录型假 Popen 证明它通过映射门、消费了
-        # CN claim、真正到达 Popen，且 --model 下发的是内置字面串（非友好名映射、非猜 UUID）。
-        # 绝不真跑 CLI：假 Popen 立即抛哨兵，main 捕获后安全释放本占位（start_failed）。
-        # BW-MAX-WINDOW-20261010-S2：内置 Max 只在主力时段放行；本例只验映射门，故把时钟
-        # 固定在时段内（离线测试夹具唯一允许的时间控制），使容量门照常 claim 到到达 Popen。
-        from datetime import datetime, timezone
-        real_utcnow = qd.dp.utcnow
-        qd.dp.utcnow = lambda: datetime(2026, 10, 8, 15, 0, 0, tzinfo=timezone.utc)
-        try:
-            cfg = self.write_cn_config({'DeepSeek-Flash': 'real-id-123'})
-            ws, pf = self.make_prompt()
-            out_dir = self.tmp / 'out-builtin-default'
-            captured = {}
-
-            def recording_popen(argv, *a, **k):
-                captured['argv'] = argv
-                raise RuntimeError('sentinel: reached Popen (mapping gate passed)')
-
-            qd.subprocess.Popen = recording_popen
+    def test_missing_cn_model_rejected_before_config_and_launch(self):
+        cfg = self.write_cn_config({'DeepSeek-Flash': 'real-id-123'})
+        ws, pf = self.make_prompt()
+        out_dir = self.tmp / 'out-missing-model'
+        printed = io.StringIO()
+        with unittest.mock.patch.object(qd, 'load_cn_config') as load_config, \
+                redirect_stdout(printed):
             rc = self._run_main([
                 '--runtime', 'qodercn', '--cn-config', str(cfg),
                 '--workspace', str(ws), '--prompt-file', str(pf),
                 '--output-dir', str(out_dir), '--stage', 'BW-CN-TEST'])
-        finally:
-            qd.dp.utcnow = real_utcnow
-        # 不是映射门拒绝（rc != 2）；确实到达 Popen；--model 为内置 Qwen4-Max-Preview 字面串。
-        self.assertNotEqual(rc, 2, rc)
-        self.assertIn('argv', captured)
-        argv = captured['argv']
-        self.assertEqual(qd.DEFAULT_MODEL, 'Qwen4-Max-Preview')
-        self.assertEqual(argv[argv.index('--model') + 1], qd.DEFAULT_MODEL)
+        receipt = json.loads(printed.getvalue())
+        self.assertEqual(rc, 2, receipt)
+        self.assertTrue(receipt['cn_model_required'])
+        self.assertFalse(receipt['sent'])
+        load_config.assert_not_called()
+        self.assertEqual(self.calls, [])
+        self.assertFalse(out_dir.exists())
 
-    def test_builtin_default_model_daytime_capacity_gate_refuses_zero_popen(self):
-        # BW-MAX-WINDOW-20261010-S2：时段外（北京白天）原生 CN 入口缺省内置 Max 必须被容量门
-        # 如实拒绝（rc=2、main_force_window_closed、0 Popen），绝不静默换成 Flash 或自定义。
-        from datetime import datetime, timezone
-        real_utcnow = qd.dp.utcnow
-        qd.dp.utcnow = lambda: datetime(2026, 10, 8, 4, 0, 0, tzinfo=timezone.utc)  # 北京 12:00
-        try:
-            cfg = self.write_cn_config({'DeepSeek-Flash': 'real-id-123'})
-            ws, pf = self.make_prompt()
-            out_dir = self.tmp / 'out-builtin-daytime'
-            # BW-WEAK-RESTRUCTURE-20261116：白天容量门语义属 medium（Max 夜间门）——
-            # class _run_main 固定 strong 无门，此用例改走 _run_main_inner + medium。
-            with dispatch_mode('medium'):
-                rc = self._run_main_inner([
-                    '--runtime', 'qodercn', '--cn-config', str(cfg),
-                    '--workspace', str(ws), '--prompt-file', str(pf),
-                    '--output-dir', str(out_dir), '--stage', 'BW-CN-TEST'])
-        finally:
-            qd.dp.utcnow = real_utcnow
-        self.assertEqual(rc, 2, rc)
-        self.assertEqual(self.calls, [])  # 0 Popen
-        self.assertFalse(out_dir.exists())  # 零证据目录
+    def test_retired_hungerg_rejected_before_config_and_launch(self):
+        cfg = self.write_cn_config({'HungerG': 'forbidden-id',
+                                   'DeepSeek-Flash': 'real-id-123'})
+        ws, pf = self.make_prompt()
+        out_dir = self.tmp / 'out-retired-hungerg'
+        printed = io.StringIO()
+        with unittest.mock.patch.object(qd, 'load_cn_config') as load_config, \
+                redirect_stdout(printed):
+            rc = self._run_main([
+                '--runtime', 'qodercn', '--cn-config', str(cfg),
+                '--workspace', str(ws), '--prompt-file', str(pf),
+                '--output-dir', str(out_dir), '--stage', 'BW-CN-TEST',
+                '--model', 'HungerG'])
+        receipt = json.loads(printed.getvalue())
+        self.assertEqual(rc, 2, receipt)
+        self.assertTrue(receipt['cn_model_unsupported'])
+        self.assertEqual(receipt['model_requested'], 'HungerG')
+        self.assertFalse(receipt['sent'])
+        load_config.assert_not_called()
+        self.assertEqual(self.calls, [])
+        self.assertFalse(out_dir.exists())
 
     def test_cn_resume_without_verifiable_source_rejected(self):
         cfg = self.write_cn_config({'DeepSeek-Flash': 'real-id-123'})
@@ -363,7 +352,7 @@ class CnArgvRuleGateTests(unittest.TestCase):
         argv = self._build(tools='Read,Write',
                            allowed_tools=['Edit(/scripts/qoder_direct.py)'],
                            disallowed_tools=['Write'])
-        self.assertEqual(argv[:1], ['/abs/qodercn.exe'])
+        self.assertEqual(argv[:1], ['--print'])
         self.assertEqual(self._rules(argv), ['Edit(/scripts/qoder_direct.py)'])
         # deny 是收紧不是授权：裸 Write deny 原样保留，不受 mutation 门影响。
         self.assertEqual(self._denies(argv), ['Write'])
@@ -413,9 +402,8 @@ class CnMainWriteRuleRefusalTests(_NoPopen):
         sys.argv = ['qoder_direct.py', *argv]
         printed = io.StringIO()
         try:
-            # BW-WEAK-RESTRUCTURE-20261116：CN Qwen4-Max-Preview 已移出弱档——机制测试
-            # 固定 strong 档（CN 池在 strong 无门）。
-            with dispatch_mode('strong'), redirect_stdout(printed):
+            # CN DeepSeek-Flash is weak-only; keep this permission fixture inside policy.
+            with dispatch_mode('weak'), redirect_stdout(printed):
                 rc = qd.main()
         finally:
             sys.argv = old
@@ -430,7 +418,7 @@ class CnMainWriteRuleRefusalTests(_NoPopen):
         argv = ['--runtime', 'qodercn', '--cn-config', str(cfg),
                 '--workspace', str(ws), '--prompt-file', str(pf),
                 '--output-dir', str(out_dir), '--stage', 'BW-CN-WRITE-RULE-' + tag,
-                '--model', 'Qwen3.8-Flash', '--dispatch-store',
+                '--model', 'DeepSeek-Flash', '--dispatch-store',
                 str(self.tmp / 'pool.sqlite3'), '--tools', 'Read', *extra]
         return argv, out_dir
 
@@ -456,6 +444,37 @@ class CnMainWriteRuleRefusalTests(_NoPopen):
                                                   ).fetchone()['c'], 0,
                                      'refusal must not consume a capacity claim')
 
+    def test_formal_cn_offhours_policy_gate_precedes_config_and_launch(self):
+        """CN Qwen Max is weak-only and closed by day: policy refuses before config I/O."""
+        cfg = self.write_cn_config({'Qwen-3.8-Max': 'synthetic-id'})
+        ws, pf = self.make_prompt()
+        out_dir = self.tmp / 'out-policy-closed'
+        argv = ['--runtime', 'qodercn', '--cn-config', str(cfg),
+                '--workspace', str(ws), '--prompt-file', str(pf),
+                '--output-dir', str(out_dir), '--stage', 'BW-CN-POLICY',
+                '--model', 'Qwen-3.8-Max']
+        old = sys.argv
+        sys.argv = ['qoder_direct.py', *argv]
+        printed = io.StringIO()
+        try:
+            with unittest.mock.patch.object(qd, 'datetime') as clock, \
+                    unittest.mock.patch.object(qd, 'load_cn_config') as load_config, \
+                    dispatch_mode('weak'), redirect_stdout(printed):
+                clock.now.return_value = datetime(2026, 10, 8, 4, 0, tzinfo=timezone.utc)
+                rc = qd.main()
+        finally:
+            sys.argv = old
+        receipt = json.loads(printed.getvalue())
+        self.assertEqual(rc, 2, receipt)
+        self.assertTrue(receipt['cn_policy_rejected'], receipt)
+        self.assertEqual(receipt['reason'], 'main_force_window_closed', receipt)
+        self.assertEqual(receipt['dispatch_mode'], 'weak', receipt)
+        self.assertFalse(receipt['sent'], receipt)
+        self.assertEqual(receipt['exit_code'], 2, receipt)
+        load_config.assert_not_called()
+        self.assertEqual(self.calls, [])
+        self.assertFalse(out_dir.exists())
+
     def test_main_accepts_edit_rule_with_write_visibility(self):
         """正向对照：同一 CN 入口在 Edit(...) 逐文件规则 + Write 仅作 --tools 可见性下照常
         走到 Popen 前逻辑，绝不被新门误伤（假 Popen 抛哨兵，证明 argv 已带该规则原样到达
@@ -475,26 +494,39 @@ class CnMainWriteRuleRefusalTests(_NoPopen):
         sys.argv = ['qoder_direct.py', '--runtime', 'qodercn', '--cn-config', str(cfg),
                     '--workspace', str(ws), '--prompt-file', str(pf),
                     '--output-dir', str(out_dir), '--stage', 'BW-CN-WRITE-RULE-OK',
-                    # BW-WEAK-RESTRUCTURE-20261116：CN Qwen3.8-Flash 已 legacy-retired——
-                # 机制测试改用可派的 CN 内置 Qwen4-Max-Preview。
-                '--model', 'Qwen4-Max-Preview', '--tools', 'Read,Write',
+                    # BW-CN-PERMISSION-STOP-S1 起 --tools 回退含裸 Write 会先触发 mutation 门；
+                    # 机制测试改用可派的 CN 自定义 DeepSeek-Flash。
+                    '--model', 'DeepSeek-Flash', '--tools', 'Read,Write',
                     '--allowed-tools', 'Edit(/scripts/qoder_direct.py)',
                     '--dispatch-store', str(self.tmp / 'pool.sqlite3')]
         try:
-            # BW-WEAK-RESTRUCTURE-20261116：CN Qwen4-Max-Preview 已移出弱档——固定 strong。
-            with dispatch_mode('strong'), redirect_stdout(io.StringIO()):
-                rc = qd.main()
+            with user_disabled_pools(frozenset()):
+                ordered = sorted(qd.dmode.WEAK_PRIORITY, key=qd.dmode.WEAK_PRIORITY.get)
+                for pk in ordered[:ordered.index('qodercn:DeepSeek-Flash')]:
+                    runtime, model = pk.split(':', 1)
+                    for index in range(qd.dp.capacity_for(pk)):
+                        result = qd.dp.reserve(
+                            str(self.tmp / 'pool.sqlite3'), task_id=f'fill-{pk}-{index}',
+                            runtime=runtime, model=model,
+                            workspace=str(ws / f'fill-{pk}-{index}'),
+                            prompt_sha256='p', executor='auto',
+                            now=datetime.now(timezone.utc), _preclaim=False)
+                        self.assertTrue(result.get('reserved') or result.get('allowed') or
+                                        result.get('reason') == 'capacity_full', result)
+                with dispatch_mode('weak'), redirect_stdout(io.StringIO()):
+                    rc = qd.main()
         finally:
             sys.argv = old
         self.assertIn('argv', captured, f'rule gate must not block valid Edit rules (rc={rc})')
-        argv = captured['argv']
+        self.assertEqual(captured['argv'][-1], '--sdk')
+        request = json.loads((out_dir / 'request.json').read_text(encoding='utf-8'))
+        argv = request['transport']['worker_args']
         rules = [argv[i + 1] for i, a in enumerate(argv) if a == '--allowed-tools']
         self.assertEqual(rules, ['Edit(/scripts/qoder_direct.py)'])
         self.assertEqual(argv[argv.index('--tools') + 1], 'Read,Write')
         # 新会话：官方 --session-id 携带入口生成的 UUID（供会话权限拒绝监视精确定位）。
         self.assertIn('--session-id', argv)
         sid = argv[argv.index('--session-id') + 1]
-        request = json.loads((out_dir / 'request.json').read_text(encoding='utf-8'))
         self.assertEqual(request['cn_session_watch']['session_id'], sid)
         self.assertEqual(request['cn_session_watch']['source'], 'generated')
 
@@ -609,13 +641,12 @@ class ExplicitQuotaLimitHitTests(unittest.TestCase):
         self.assertIn('credit usage limit', qd._QUOTA_HARD_LIMIT_MARKERS)
 
     def test_qoder_max_pool_key_for_max_pools_only(self):
-        """只有三个 Qoder Max 主力池（两内置 + CN 自定义）可承载限额标记；非 Max 模型 /
-        未知 runtime / 国际自定义名一律 None，绝不偷偷给 Flash/ZCode 落标、也不把自定义
-        误映射到内置池。"""
-        self.assertEqual(qd._qoder_max_pool_key(qd.RUNTIME_INTERNATIONAL, 'Qwen4-Max-Preview'),
-                         'qoder:Qwen4-Max-Preview')
-        self.assertEqual(qd._qoder_max_pool_key(qd.RUNTIME_CN, 'Qwen4-Max-Preview'),
-                         'qodercn:Qwen4-Max-Preview')
+        """只有三个 Qoder Max 主力池（两内置 HungerG + CN 自定义）可承载限额标记；非 Max
+        模型 / 未知 runtime / 国际自定义名一律 None，绝不偷偷给 Flash/ZCode 落标、也不把
+        自定义误映射到内置池。"""
+        self.assertEqual(qd._qoder_max_pool_key(qd.RUNTIME_INTERNATIONAL, 'HungerG'),
+                         'qoder:HungerG')
+        self.assertIsNone(qd._qoder_max_pool_key(qd.RUNTIME_CN, 'HungerG'))
         # CN 自定义友好名（短横线）→ CN 自定义 Max 池，独立于内置池。
         self.assertEqual(qd._qoder_max_pool_key(qd.RUNTIME_CN, 'Qwen-3.8-Max'),
                          'qodercn:Qwen-3.8-Max')
@@ -720,11 +751,13 @@ class MainForceLimitRealEntryTests(_NoPopen):
 
     def _fake_popen(self, argv, *args, **kwargs):
         self.calls.append(argv)
-        payload, exit_code = self._pending
-        child = _SyntheticChild(self.CHILD_PID, kwargs.get('stdout'), payload,
-                                exit_code, self._child_died)
+        envelope_file = self.tmp / ('envelope-' + str(len(self.calls)) + '.json')
+        envelope_file.write_bytes(self._pending[0])
+        env = dict(kwargs.pop('env', os.environ))
+        env.update(STUB_MODE='ok', STUB_ENVELOPE_FILE=str(envelope_file))
+        child = self._real_popen([sys.executable, str(HERE / 'stub_qodercli.py')],
+                                 *args, env=env, **kwargs)
         self.children.append(child)
-        self._child_alive = True  # 子进程已诞生：真实 bind_child 会绑到这个 PID
         return child
 
     def _child_died(self):
@@ -770,7 +803,30 @@ class MainForceLimitRealEntryTests(_NoPopen):
                  '--quota-store', self.quota_store]
         return argv, out
 
-    def _run_main(self, argv, envelope, exit_code, require_popen=True):
+    def _fill_higher_weak_pools(self, target):
+        """Occupy higher-priority weak pools so formal routing reaches the tail target."""
+        ordered = sorted(qd.dmode.WEAK_PRIORITY, key=qd.dmode.WEAK_PRIORITY.get)
+        higher = ordered[:ordered.index(target)]
+        self._fill_sequence = getattr(self, '_fill_sequence', 0) + 1
+        with user_disabled_pools(frozenset()):
+            for pk in higher:
+                runtime, model = pk.split(':', 1)
+                for index in range(qd.dp.capacity_for(pk)):
+                    task_id = f'fill-{self._fill_sequence}-{pk}-{index}'
+                    result = qd.dp.reserve(
+                        self.store, task_id=task_id, runtime=runtime,
+                        model=model, workspace=self._ws(task_id),
+                        prompt_sha256='p', executor='auto', now=self.night,
+                        _preclaim=False)
+                    self.assertTrue(result.get('reserved') or result.get('allowed') or
+                                    result.get('reason') == 'capacity_full', result)
+
+    def _ws(self, name):
+        workspace = self.tmp / 'ws' / name
+        workspace.mkdir(parents=True, exist_ok=True)
+        return str(workspace)
+
+    def _run_main(self, argv, envelope, exit_code, require_popen=True, mode='strong'):
         """唯一入口：正式 qd.main()。测试只提供外部事实（argv + 子进程终态字节）。
         BW-WEAK-RESTRUCTURE-20261116：legacy-retired 的 CN Flash 用例必然 0 Popen，
         由调用方显式 require_popen=False 跳过该断言。"""
@@ -781,19 +837,22 @@ class MainForceLimitRealEntryTests(_NoPopen):
         sys.argv = ['qoder_direct.py', *argv]
         printed = io.StringIO()
         try:
-            # BW-WEAK-RESTRUCTURE-20261116：CN Qwen4-Max-Preview 已移出弱档——机制测试
-            # 固定 strong 档（CN 池在 strong 无门）。
-            with dispatch_mode('strong'), redirect_stdout(printed):
+            # Pin both policy and capacity clocks to the same Shanghai 23:00 fixture.
+            # CN Qwen-3.8-Max is weak-only, so launch fixtures select policy explicitly.
+            with unittest.mock.patch.object(qd, 'datetime') as clock, \
+                    dispatch_mode(mode), redirect_stdout(printed):
+                clock.now.return_value = self.night
                 rc = qd.main()
         finally:
             sys.argv = old
         # 真实到达过一次外部子进程入口——不是复刻分支，也不是 0 Popen 的早退路径。
         if require_popen:
             self.assertEqual(len(self.calls) - before, 1,
-                             f'main must reach Popen exactly once; calls={self.calls}')
+                             f'main must reach Popen exactly once; calls={self.calls}; '
+                             f'rc={rc}; receipt={printed.getvalue()}')
             self.assertEqual(len(self.children), len(self.calls))
-            self.assertTrue(self.children[-1].terminated,
-                            'synthetic child must truly exit')
+            self.assertIsNotNone(self.children[-1].poll(),
+                            'daemon child must truly exit')
         return rc, json.loads(printed.getvalue())
 
     @staticmethod
@@ -827,15 +886,17 @@ class MainForceLimitRealEntryTests(_NoPopen):
         return sorted(pk for pk, row in qd.dp.main_force_limits(self.store).items()
                       if int(row['limited']) == 1)
 
-    # ---------- 1. CN 内置 Max 失败终态：只落它自己，且经真实 claim/bind/record/release ----------
-    def test_main_records_builtin_cn_max_only_through_real_chain(self):
-        argv, out = self._cn_case('builtin-max', 'Qwen4-Max-Preview',
-                                  {'DeepSeek-Flash': 'real-id-123'})
-        rc, printed = self._run_main(
-            argv, self._failure_envelope([_CN_LIMIT_TEXT],
-                                         permission_denials=[{'tool': 'Edit',
-                                                              'reason': 'user denied tool Edit'}]),
-            exit_code=1)
+    # ---------- 1. CN 自定义 Max 失败终态：只落它自己，且经真实 claim/bind/record/release ----------
+    def test_main_records_cn_max_only_through_real_chain(self):
+        argv, out = self._cn_case('cn-max', 'Qwen-3.8-Max',
+                                  {'Qwen-3.8-Max': 'synthetic-cn-max-real-id'})
+        with user_disabled_pools(frozenset()):
+            self._fill_higher_weak_pools('qodercn:Qwen-3.8-Max')
+            rc, printed = self._run_main(
+                argv, self._failure_envelope([_CN_LIMIT_TEXT],
+                                             permission_denials=[{'tool': 'Edit',
+                                                                  'reason': 'user denied tool Edit'}]),
+                exit_code=1, mode='weak')
         self.assertEqual(rc, 3, rc)
         summary = self._summary(out)
         self.assertEqual(summary, printed)
@@ -851,20 +912,20 @@ class MainForceLimitRealEntryTests(_NoPopen):
 
         rec = summary['main_force_limit']
         self.assertTrue(rec['recorded'], rec)
-        self.assertEqual(rec['pool_key'], 'qodercn:Qwen4-Max-Preview')
+        self.assertEqual(rec['pool_key'], 'qodercn:Qwen-3.8-Max')
         self.assertEqual(rec['evidence'], _CN_LIMIT_TEXT)
 
         limits = qd.dp.main_force_limits(self.store)
-        self.assertEqual(self._limited_pools(), ['qodercn:Qwen4-Max-Preview'])
-        row = limits['qodercn:Qwen4-Max-Preview']
+        self.assertEqual(self._limited_pools(), ['qodercn:Qwen-3.8-Max'])
+        row = limits['qodercn:Qwen-3.8-Max']
         # 绑定必须指向真实存在的 attempt / task / 证据文件与哈希，绝不凭空造标记。
-        self.assertEqual(row['task_id'], 'T-builtin-max')
-        attempt = self._attempt_by_task('T-builtin-max')
+        self.assertEqual(row['task_id'], 'T-cn-max')
+        attempt = self._attempt_by_task('T-cn-max')
         self.assertIsNotNone(attempt)
         self.assertEqual(row['attempt_token'], attempt['token'])
-        self.assertEqual(attempt['pool_key'], 'qodercn:Qwen4-Max-Preview')
+        self.assertEqual(attempt['pool_key'], 'qodercn:Qwen-3.8-Max')
         self.assertEqual(attempt['runtime'], qd.RUNTIME_CN)
-        self.assertEqual(attempt['model'], 'Qwen4-Max-Preview')
+        self.assertEqual(attempt['model'], 'Qwen-3.8-Max')
         # 生产侧保存的是 .resolve() 后的长路径，而 tempfile 在 Windows 上可能给出
         # 8.3 短名别名（ADMINI~1），二者是同一真实文件；故两边同 resolve 后仍严格相等，
         # 并用 samefile 复核同一 inode/句柄，不放宽为结尾匹配。
@@ -879,33 +940,29 @@ class MainForceLimitRealEntryTests(_NoPopen):
         # 真实终态释放：入口自己结算自己那份占位，绝不泄漏、绝不误抢别人。
         self.assertEqual(attempt['state'], 'finished')
         self.assertEqual(attempt['terminal'], 'finished')
-        self.assertEqual(attempt['child_pid'], self.CHILD_PID)
+        self.assertEqual(attempt['child_pid'], self.children[-1].pid)
         self.assertEqual(attempt['wrapper_pid'], os.getpid())
         self.assertTrue(summary['capacity_released'], summary)
         self.assertEqual(summary['capacity_terminal'], 'finished')
         self.assertEqual(
-            qd.dp.status(self.store, now=self.night)['pools']['qodercn:Qwen4-Max-Preview']
+            qd.dp.status(self.store, now=self.night)['pools']['qodercn:Qwen-3.8-Max']
             ['active'], 0)
 
-        # 不连坐：CN 自定义 Max / 国际内置 Max 一律未被波及。
-        self.assertFalse(qd.dp.main_force_limited(self.store, 'qodercn:Qwen-3.8-Max'))
-        self.assertFalse(qd.dp.main_force_limited(self.store, 'qoder:Qwen4-Max-Preview'))
+        # 不连坐：CN DeepSeek / 国际 Max 一律未被波及。
+        self.assertFalse(qd.dp.main_force_limited(self.store, 'qodercn:DeepSeek-Flash'))
+        self.assertFalse(qd.dp.main_force_limited(self.store, 'qoder:HungerG'))
         self.assertNotIn('qodercn:Qwen3.8-Flash', self._limited_pools())
         self.assertNotIn('qoder:Qwen3.8-Flash', self._limited_pools())
 
-    # ---------- 2. CN 自定义 Max 失败：只落自己；内置 Max 随后仍能真实 claim 到 Popen ----------
-    def test_main_records_custom_cn_max_without_touching_builtin(self):
-        # 自定义友好名 Qwen-3.8-Max 与内置 Qwen4-Max-Preview 的真实 config 映射口径不同：
-        # 前者必须经 model_ids 映射成服务端 ID 才能下发，本例据此走独立池落标。
-        # BW-QODERCN-TOKEN-MAX-DISABLE-20261028：目标池现行被用户禁用，无 claim 的正式
-        # CN 入口在读 CN 配置/模型映射之前即 mode_excluded 拒绝；「自定义 Max 失败只落
-        # 自己标」的落标机理属禁用前历史口径，这里临时用空禁用集复现该历史场景
-        # （真实禁用期间该池不可能再产生这类新失败）。
+    # ---------- 2. CN 自定义 Max 失败：只落自己；国际 Max 随后仍能真实 claim 到 Popen ----------
+    def test_main_records_cn_max_without_marking_other_pools(self):
         with user_disabled_pools(frozenset()):
             argv, out = self._cn_case('custom-max', 'Qwen-3.8-Max',
                                       {'Qwen-3.8-Max': 'synthetic-cn-custom-max-real-id'})
+            self._fill_higher_weak_pools('qodercn:Qwen-3.8-Max')
             rc, printed = self._run_main(
-                argv, self._failure_envelope([_CN_LIMIT_TEXT]), exit_code=1)
+                argv, self._failure_envelope([_CN_LIMIT_TEXT]), exit_code=1,
+                mode='weak')
             self.assertEqual(rc, 3, rc)
             self.assertEqual(self._limited_pools(), ['qodercn:Qwen-3.8-Max'])
             summary = self._summary(out)
@@ -914,36 +971,23 @@ class MainForceLimitRealEntryTests(_NoPopen):
             attempt = self._attempt_by_task('T-custom-max')
             self.assertEqual(attempt['pool_key'], 'qodercn:Qwen-3.8-Max')
             self.assertEqual(attempt['state'], 'finished')
-            self.assertFalse(qd.dp.main_force_limited(self.store, 'qodercn:Qwen4-Max-Preview'))
+            self.assertFalse(qd.dp.main_force_limited(self.store, 'qodercn:HungerG'))
 
-        # 反证"不波及内置"：同一库、同一时段下，内置 Max 随后仍被真实容量门放行到 Popen，
-        # 且它这次的非限额终态绝不新增任何标记（自定义标记也不得扩大到内置）。
-        before_limited = list(self._limited_pools())
-        argv2, out2 = self._cn_case('builtin-after-custom', 'Qwen4-Max-Preview',
-                                    {'DeepSeek-Flash': 'real-id-123'})
-        rc2, _printed2 = self._run_main(
-            argv2, self._failure_envelope(['No permission client configured for Bash'],
-                                          permission_denials=[{'tool': 'Bash',
-                                                                'reason': 'denied'}]),
-            exit_code=1)
-        self.assertEqual(rc2, 3, rc2)
-        self.assertTrue((out2 / 'stdout.json').exists(),
-                        '内置 Max 必须真的跑到子进程并留下终态证据')
-        self.assertEqual(len(self.calls), 2, self.calls)
-        self.assertEqual(self._limited_pools(), before_limited)
-        self.assertNotIn('main_force_limit', self._summary(out2))
+        self.assertEqual(self._limited_pools(), ['qodercn:Qwen-3.8-Max'])
+        self.assertFalse(qd.dp.main_force_limited(self.store, 'qodercn:HungerG'))
+        self.assertFalse(qd.dp.main_force_limited(self.store, 'qoder:HungerG'))
 
     # ---------- 3. 国际内置 Max 失败：只落国际自己那一个池 ----------
     def test_main_records_international_max_only(self):
-        argv, out = self._intl_case('intl-max', 'Qwen4-Max-Preview')
+        argv, out = self._intl_case('intl-max', 'HungerG')
         rc, _printed = self._run_main(argv, self._failure_envelope([_CN_LIMIT_TEXT]),
                                       exit_code=1)
         self.assertEqual(rc, 3, rc)
-        self.assertEqual(self._limited_pools(), ['qoder:Qwen4-Max-Preview'])
-        self.assertFalse(qd.dp.main_force_limited(self.store, 'qodercn:Qwen4-Max-Preview'))
+        self.assertEqual(self._limited_pools(), ['qoder:HungerG'])
+        self.assertFalse(qd.dp.main_force_limited(self.store, 'qodercn:HungerG'))
         self.assertFalse(qd.dp.main_force_limited(self.store, 'qodercn:Qwen-3.8-Max'))
         attempt = self._attempt_by_task('T-intl-max')
-        self.assertEqual(attempt['pool_key'], 'qoder:Qwen4-Max-Preview')
+        self.assertEqual(attempt['pool_key'], 'qoder:HungerG')
         self.assertEqual(attempt['runtime'], qd.RUNTIME_INTERNATIONAL)
         self.assertEqual(attempt['state'], 'finished')
         self.assertTrue(self._summary(out)['capacity_released'])
@@ -952,8 +996,7 @@ class MainForceLimitRealEntryTests(_NoPopen):
     def test_main_success_body_mentioning_limit_text_is_never_recorded(self):
         body = ('9. 建议下一步：继续。\n\n' + _CN_LIMIT_TEXT +
                 '\n（以上为正文里出现的一句话，不是错误载体）')
-        argv, out = self._cn_case('success-text', 'Qwen4-Max-Preview',
-                                  {'DeepSeek-Flash': 'real-id-123'})
+        argv, out = self._intl_case('success-text', 'HungerG')
         rc, summary = self._run_main(argv, self._success_envelope(body), exit_code=0)
         self.assertEqual(rc, 0, rc)
         self.assertTrue(summary['protocol_success'])
@@ -976,8 +1019,7 @@ class MainForceLimitRealEntryTests(_NoPopen):
              None, 4294967295))
         for tag, errors, denials, errors_info, exit_code in cases:
             with self.subTest(tag=tag):
-                argv, out = self._cn_case('terminal-' + tag, 'Qwen4-Max-Preview',
-                                          {'DeepSeek-Flash': 'real-id-123'})
+                argv, out = self._intl_case('terminal-' + tag, 'HungerG')
                 rc, _printed = self._run_main(
                     argv, self._failure_envelope(errors, permission_denials=denials,
                                                  errors_info=errors_info),
@@ -989,23 +1031,26 @@ class MainForceLimitRealEntryTests(_NoPopen):
                 self.assertEqual(self._limited_pools(), [])
                 self.assertTrue(summary['capacity_released'], summary)
 
-    # ---------- 6. Flash 终态即使带真实限额文本也永不落标（池 key 恒 None） ----------
+    # ---------- 6. Weak-only CN DeepSeek terminal never records a Max limit ----------
     def test_main_flash_quota_text_is_never_recorded(self):
-        # BW-WEAK-RESTRUCTURE-20261116：CN Qwen3.8-Flash 已 legacy-retired（无任何档位
-        # 可派）——e2e 路径变为 unknown_pool 拒绝（rc 2、零 Popen、零落标）；「Flash
-        # 池 key 恒 None、限额文本永不落标」的机制由 _qoder_max_pool_key 直接断言保留。
-        argv, out = self._cn_case('flash', 'Qwen3.8-Flash',
+        # DeepSeek-Flash is weak-only: exercise the real launch/terminal chain in weak
+        # mode, while keeping the Max-pool-key and no-collateral-limit assertions.
+        argv, out = self._cn_case('flash', 'DeepSeek-Flash',
                                   {'DeepSeek-Flash': 'real-id-123'})
+        with user_disabled_pools(frozenset()):
+            self._fill_higher_weak_pools('qodercn:DeepSeek-Flash')
         rc, _printed = self._run_main(
             argv, self._failure_envelope([_CN_LIMIT_TEXT]), exit_code=1,
-            require_popen=False)
-        self.assertEqual(rc, 2, rc)
+            mode='weak')
+        self.assertEqual(rc, 3, rc)
         self.assertIsNone(qd._qoder_max_pool_key(qd.RUNTIME_CN, 'Qwen3.8-Flash'))
+        self.assertIsNone(qd._qoder_max_pool_key(qd.RUNTIME_CN, 'DeepSeek-Flash'))
         self.assertEqual(self._limited_pools(), [])
-        self.assertTrue(qd.dp.main_force_limited(self.store, 'qodercn:Qwen4-Max-Preview')
+        self.assertTrue(qd.dp.main_force_limited(self.store, 'qodercn:HungerG')
                         is False)
-        # legacy-retired 拒绝发生在 Popen/建目录之前 → 零 attempt 落库（诚实零占位）。
-        self.assertIsNone(self._attempt_by_task('T-flash'))
+        attempt = self._attempt_by_task('T-flash')
+        self.assertIsNotNone(attempt)
+        self.assertEqual(attempt['state'], 'finished')
 
 
 if __name__ == '__main__':

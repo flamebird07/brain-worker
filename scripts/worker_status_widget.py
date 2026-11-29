@@ -32,11 +32,12 @@ BW-WORKER-WIDGET-20261018-S2 边界（必须遵守）：
   真实运行中的行（含未知+运行混池）不展示历史限额，`prev_limited` 原始证据与 30 分钟
   计时保持不变。
 - 遗留牛马可见性（BW-WIDGET-LEGACY-VISIBILITY-20261023）：strong/medium 的展示快照
-  只列本档参与的五个池；被本档排除且 attempts 无任何在途（reserved/running/unknown）
+  只列本档参与的四个池；被本档排除且 attempts 无任何在途（reserved/running/unknown）
   的池整行隐藏。切档前已在途的遗留牛马即使新档不参与也整行保留——真实状态/占用/
   attempt 与「本档不参与」标记照常显示，直到真实终态；在途判定只复用 attempts
-  ACTIVE_STATES 权威读取，绝不按历史失败/最后结果/时间推断。weak 仍显示全部行。
-  过滤只影响 rows 展示，不改汇总/容量/activity 签名与在途释放语义。
+  ACTIVE_STATES 权威读取，绝不按历史失败/最后结果/时间推断。weak 只显示当档可新派池，
+  排除池有真实在途时才保留；行序始终按当前档优先级排列。过滤只影响 rows 展示，
+  不改汇总/容量/activity 签名与在途释放语义。
 - 收回高度恢复（BW-HOVER-REPAIR-20261019-S6）：`apply_layout` 统一决定各区块 pack；
   紧凑且无可见行时绝不 pack `rows_frame`（空/残留 rows_frame 会保留展开时的请求高度，
   导致收起后外框收不回），改由 empty_card 顶上，使窗口高度恢复到紧凑内容需要的高度；
@@ -65,22 +66,30 @@ import dispatch_mode as dmode  # noqa: E402  手动三档（strong/medium/weak�
 
 # ------------------------------------------------------------------ 展示常量
 # 当前档行序读取 dispatch_mode.priority_map_for_mode；本表只定名称、注释和同层基准序。
-# 弱档空闲行：OpenCode DeepSeek、CodeBuddy GLM、Claude、ZCode GLM-5.3-Flash。
+# BW-CN-WEAK-TAIL-20261129：弱档行序为 OpenCode Go HungerG Free、Qoder 国际 HungerG、
+# OpenCode DeepSeek、CodeBuddy GLM、Claude、ZCode GLM-5.3-Flash、Qoder CN Qwen-3.8-Max、
+# Qoder CN DeepSeek-Flash；CN 两池置尾，Qwen Max 另受上海夜间门。
+# CN DeepSeek-Flash 已从退役恢复为 weak-only（2 槽、最低优先级），不再归入退休池。
+# qodercn:HungerG 已 0 容量 retired，不显示为可派行；历史在途只进入 retired_active。
 # BW-QWEN4-SONUS-REMOVE-20261115（当前权威）：Sonus 从所有档位去除新派——三档空闲一律
 # 整行隐藏（绝不显示可派行）；真实在途（reserved/running/unknown 遗留）整行保留并标
 # 「不接新派（用户指令）」直到真实终态；遗留 reserved 不放行启动（安全释放 start_failed）。
 # 历史：BW-STRONG-SONUS-20261024 曾为 strong 专属行 → 20261026 首次禁用 → 20261028
 # 早上恢复启用 → 20261028 R2 再禁用 → 20261029 R3 恢复 → 20261115 从所有档位去除。
 # BW-LUNA-DISABLED-20261019：Luna 已从牛马删除，绝不显示可派行；旧记录只按退休历史审计。
-# 退休池（qodercn:DeepSeek-Flash、WorkBuddy 等）不显示成可派，但其真实在途仍计入总占用
-# （见 retired_active）；zcode:GLM-5.3 已按 BW-ZCODE-RESTORE-1-20261022 恢复为可派行。
+# WorkBuddy 等退休池不显示成可派，但其真实在途仍计入总占用（见 retired_active）；
+# qodercn:DeepSeek-Flash 自 BW-CN-WEAK-TAIL-20261129 起恢复为 weak-only 可派行。
+# zcode:GLM-5.3 已按 BW-ZCODE-RESTORE-1-20261022 恢复为可派行。
 ROW_DEFS = (
     (dp.SONUS_POOL_KEY, 'Qoder 国际／Sonus', '强档独占 · 独立 1 槽 · 无时段门'),
-    (dp.CN_CUSTOM_MAX_POOL_KEY, 'Qoder CN／token plan／Qwen-3.8-Max', '主力 Max · 夜间窗'),
-    (dp.CN_MAX_POOL_KEY, 'Qoder CN／Qwen4-Max-Preview', '主力 Max · 夜间窗'),
+    (dp.CN_CUSTOM_MAX_POOL_KEY, 'Qoder CN／Qwen-3.8-Max', '弱档尾部 · 夜间窗 · 独立 2 槽'),
+    ('qodercn:DeepSeek-Flash', 'Qoder CN／DeepSeek-Flash',
+     '弱档最低优先 · 独立 2 槽 · 无时段门'),
     (dp.CLAUDE_POOL_KEY, 'Claude Code／deepseek-flash', '主力 · 全天 · 无时段门'),
-    (dp.QMAX_POOL_KEY, 'Qoder 国际／Qwen4-Max-Preview', '主力 Max · 国际内置 · 全天'),
+    (dp.QMAX_POOL_KEY, 'Qoder 国际／HungerG', '主力 HungerG · 国际内置 · 全天'),
     (dp.CODEBUDDY_POOL_KEY, 'CodeBuddy 国际／Deepseek-V4.1-Flash', '主力 · 无时段门'),
+    (dp.OPENCODE_GO_POOL_KEY, 'OpenCode Go／HungerG Free',
+     '弱档最高优先 · 独立 1 槽 · 无时段门'),
     (dp.OPENCODE_DEEPSEEK_POOL_KEY, 'OpenCode／deepseek-v4.1-flash-free',
      '主力 · 独立 1 槽 · 无时段门'),
     (dp.CODEBUDDY_GLM_POOL_KEY, 'CodeBuddy 国际／GLM-5.3-Flash',
@@ -126,11 +135,9 @@ def mode_note_text(mode, source_label=None, error=None):
     return ' · '.join(parts)
 
 # 时段外展示（仅显示层，不改时段门/容量/派工/关机行为）：
-# - 两个 CN Max（CN 内置 / CN 自定义）：固定夜间窗口 22:00（含）–次日 08:00（不含），
-#   不写"北京时间"。
-# - BW-CLAUDE-ALLDAY-QMAX-AFTER-20261023：国际内置 Max 与 claude:deepseek-flash 均全天
-#   可派，不再进入本标签分支（`window_blocked` 恒 false、空闲即显示"空闲"）；浮窗也不再
-#   复用 deepseek_offpeak 决定 claude 是否可派。
+# - BW-CN-WEAK-TAIL-20261129：weak 仅 CN 自定义 Qwen-3.8-Max 受上海夜间门；medium 的
+#   国际 Qoder HungerG 受同一夜间门，Claude 受工作日高峰门；strong 与其余 weak 池无时段门。
+# - 夜间窗口固定为 22:00（含）–次日 08:00（不含），标签不写"北京时间"。
 MAX_WINDOW_CLOSED_LABEL = '时段外（22:00–次日08:00）'
 CLAUDE_PEAK_CLOSED_LABEL = '时段外（工作日高峰 09–12／14–18）'
 _MAX_WINDOW_POOLS = tuple(getattr(dp, 'WINDOW_GATED_MAIN_FORCES', ()))
@@ -138,8 +145,9 @@ _MAX_WINDOW_POOLS = tuple(getattr(dp, 'WINDOW_GATED_MAIN_FORCES', ()))
 
 def window_closed_display_label(pk, now, mode=None):
     """时段外行的展示标签（仅显示）。按**当前档**判定：
-    - strong：五个可派池全部无时段门，永不走本分支；
-    - medium/weak：三个 Max 显示固定夜间窗口标签，claude 显示工作日高峰标签；
+    - strong：三个可派池全部无时段门，永不走本分支；
+    - medium：国际 HungerG 显示固定夜间窗口标签，Claude 显示工作日高峰标签；
+    - weak：仅 CN Qwen-3.8-Max 显示夜间窗口标签，其它 weak 池空闲即显示“空闲”；
     - 其它池保持通用标签。"""
     if pk not in dmode.window_gated_pools_for_mode(mode):
         return STATE_LABELS['window_closed']
@@ -172,15 +180,16 @@ PREV_LIMIT_LABEL = '上轮限额'
 QUOTA_LIMIT_WINDOW_SECONDS = 1800
 # BW-LIMIT30-20261019-S3：浮窗 30 分钟窗口覆盖 CodeBuddy/deepseek、ZCode/GLM-5.3 与
 # Claude/deepseek-flash 三个精确池；其它池（Qoder Max 等）保持原有 token 规则。
-# BW-QWEN-MAX-LIMIT15-20261028：两个 Qoder 内置 Max（qoder:Qwen4-Max-Preview / qodercn:Qwen4-Max-Preview）
-# 加入同一权威映射并改走 **900 秒（15 分钟）展示短窗**；原三池仍 1800 秒。窗口秒数一律取
-# dispatch_pool.QUOTA_LIMIT_WINDOW_BY_POOL（派发门与浮窗同口径），不在本文件另设数字。
+# BW-HUNGERG-SWAP-20261128：国际 Qoder 内置 Max 键为 HungerG；旧 Qwen4 池键进 legacy。
+# BW-CN-WEAK-TAIL-20261129：仅国际 Qoder HungerG 采用 900 秒（15 分钟）展示短窗；
+# CN HungerG 已 retired，不再进入窗口映射。原三池仍为 1800 秒。
+# （派发门与浮窗同口径），不在本文件另设数字。
 WINDOW_LIMIT_POOLS = tuple(dp.QUOTA_LIMIT_WINDOW_BY_POOL)
 WINDOW_LIMIT_SECONDS_BY_POOL = dp.QUOTA_LIMIT_WINDOW_BY_POOL
 
 
 def _within_recent_window(ref_text, now, window_seconds):
-    """半小时展示窗口判定：ref 必须为带时区、非未来的过去时间，且 0<=age<window。
+    """按传入 window 判定展示窗口：ref 必须为带时区、非未来的过去时间，且 0<=age<window。
     缺失/无法解析/无时区/未来时间一律返回 False（不伪造有效窗口）；恰好 window 及更久 False。
     只读时间戳，绝不用 import 时刻或 now 顶替原始失败时间。"""
     ref = _parse_iso(ref_text)
@@ -362,7 +371,7 @@ def read_snapshot(store_path=None, *, now=None, pid_probe=None):
                 limits[r['pool_key']] = dict(r)
         except sqlite3.Error:
             limits = {}
-        # BW-WIDGET-QUOTA30-20261019-S3 / BW-LIMIT30-20261019-S3：三个半小时窗口池的展示
+        # BW-WIDGET-QUOTA30-20261019-S3 / BW-LIMIT30-20261019-S3：各限额窗口池（900/1800 秒）的展示
         # 需要其绑定 attempt 的真实 ended_at_utc（只读，绝不改写限额写入端或 attempt）。
         bound_ended = {}
         for pk_l, lim_l in limits.items():
@@ -456,8 +465,8 @@ def read_snapshot(store_path=None, *, now=None, pid_probe=None):
         prev_limited = _prev_limited_for(pk, lim, latest_any,
                                           bound_ended.get(pk), now)
         has_true_running = any(a['display_state'] == 'running' for a in attempts)
-        # 时段外行的展示标签（仅显示层）：按当前档，三个 Max 显示夜间窗口、claude 显示
-        # 工作日高峰；strong 档无时段门。
+        # 时段外行的展示标签（仅显示层）：weak 仅 CN Qwen Max、medium 国际 HungerG 显示
+        # 夜间窗口，medium Claude 显示工作日高峰；strong 及其余 weak 池无时段门。
         state_label = (window_closed_display_label(pk, now, mode)
                        if state == 'window_closed' else STATE_LABELS[state])
         rows.append({
@@ -483,8 +492,9 @@ def read_snapshot(store_path=None, *, now=None, pid_probe=None):
             'prev_limited': prev_limited,
             'attempts': attempts,
         })
-    # 行序按**当前档**动态排列：可派行按该档层号（weak 与既有 ROW_DEFS 顺序一致），
-    # 本档排除的行统一排到最后（展开时以「本档不参与」显示，绝不冒充空闲可派）。
+    # 行序按**当前档**动态排列：可派行按该档层号，本档排除的行统一排到最后
+    # （展开时以「本档不参与」显示，绝不冒充空闲可派）。weak 的 CN 两池按 Qwen Max、
+    # DeepSeek-Flash 顺序置尾，不受 ROW_DEFS 的固定登记顺序影响。
     rows.sort(key=lambda r: (1 if r['mode_excluded'] else 0,
                              r['priority'] if r['priority'] is not None else 99,
                              r['row_index']))
@@ -758,7 +768,7 @@ def detail_text(row):
             lines.append('上轮限额：近 30 分钟内的真实限额/429 错误记录（按绑定 attempt 的真实终止时间计时），'
                          '仅代表历史期限展示窗口、不代表实时余额、不猜恢复时间、不阻止下一轮按优先级重试；'
                          '超过 30 分钟仅撤下本提示，绝不声称额度已恢复')
-        elif row['pool_key'] in (dp.QMAX_POOL_KEY, dp.CN_MAX_POOL_KEY):
+        elif row['pool_key'] == dp.QMAX_POOL_KEY:
             lines.append('上轮限额：近 15 分钟内的真实限额/429 错误记录（按绑定 attempt 的真实终止时间计时），'
                          '仅代表 15 分钟历史限额短窗、不代表实时余额、不猜恢复时间；15 分钟内新派发跳过该池，'
                          '满 15 分钟后按原优先级恢复可选（原错误证据保留，无需手动重置）；'

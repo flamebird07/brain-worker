@@ -28,11 +28,12 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import closing, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
+HERE = REPO / 'tests'
 SCRIPTS = REPO / 'scripts'
 sys.path.insert(0, str(SCRIPTS))
 if str(REPO / 'tests') not in sys.path:
@@ -41,14 +42,14 @@ import execution_control as ec  # noqa: E402
 import qoder_direct as qd  # noqa: E402  复用九节头做绑定报告，不改其文件
 import zcode_direct as zd
 import dispatch_pool as dp  # noqa: E402  真实容量池：并发入口 Popen 前必须消费 claim
-# BW-WEAK-RESTRUCTURE-20261116: qoder:Qwen3.8-Flash 与 zcode:GLM-5.3/两内置 Max 的旧弱档
+# BW-WEAK-RESTRUCTURE-20261116: qoder:Qwen3.8-Flash 与 zcode:GLM-5.3/两 HungerG 的旧弱档
 # 并行场景改在 strong 档演练；不可新派的 Flash 腿改用 CN 内置 Max / zcode 接管腿。
 from dispatch_mode_support import dispatch_mode  # noqa: E402
 
 QODER_ENTRY = SCRIPTS / 'qoder_direct.py'
 CODEBUDDY_ENTRY = SCRIPTS / 'codebuddy_direct.py'
 ZCODE_ENTRY = SCRIPTS / 'zcode_direct.py'
-# BW-MAX-WINDOW-20261010-S2：内置 Qwen4-Max-Preview 只在主力时段（北京 22:00含–08:00不含）放行，
+# BW-HUNGERG-SWAP-20261128：内置 HungerG 只在主力时段（北京 22:00含–08:00不含）放行，
 # 时段外 reserve/consume 一律如实拒绝（见 dispatch_pool._domestic_policy）。并行演练要占
 # 用国际内置 Max 名额，必须让“预留（父进程）”与“消费（子进程入口）”同处时段内。真实入口
 # 在子进程读墙钟，白天会拒绝；故时钟控制只在离线夹具里做：预留传 now=WINDOW_T0，子进程用
@@ -80,37 +81,10 @@ def _emit_output():
     (_P(_w) / 'output.py').write_text('# task ' + _os.environ['TASK_ID'] + chr(10))
 '''
 
-QODER_STUB = BARRIER_SNIPPET + '''
-import json, sys
-from pathlib import Path
-sys.stdin.read()
-_emit_output()
-_barrier()
-rep = Path(_os.environ['STUB_REPORT_FILE']).read_text(encoding='utf-8')
-env = {'type': 'result', 'subtype': 'success', 'is_error': False,
-       'stop_reason': 'end_turn', 'session_id': 'sess-parallel-qoder',
-       'modelUsage': 'stub', 'total_credits': 0, 'result': rep}
-sys.stdout.write(json.dumps(env, ensure_ascii=False))
-sys.stdout.flush()
-'''
-
-# BW-WEAK-RESTRUCTURE-20261116: CN 原生替身（可执行文件正文）。与 QODER_STUB 唯一差别：
-# 官方 CN CLI 以 `--session-id <UUID>` 接收入口生成的会话身份并原样回填信封 session_id；
-# 入口据此做 cn_session_identity 精确比对后才绑定报告。
-CN_CLI_STUB_BODY = BARRIER_SNIPPET + '''
-import json, sys
-from pathlib import Path
-sys.stdin.read()
-_emit_output()
-_barrier()
-sid = sys.argv[sys.argv.index('--session-id') + 1]
-rep = Path(_os.environ['STUB_REPORT_FILE']).read_text(encoding='utf-8')
-env = {'type': 'result', 'subtype': 'success', 'is_error': False,
-       'stop_reason': 'end_turn', 'session_id': sid,
-       'modelUsage': 'stub', 'total_credits': 0, 'result': rep}
-sys.stdout.write(json.dumps(env, ensure_ascii=False))
-sys.stdout.flush()
-'''
+DAEMON_STUB = REPO / 'tests' / 'stub_qoder_daemon.py'
+QODER_STUB = (f'import runpy\nfrom pathlib import Path\n'
+              f'runpy.run_path({str(DAEMON_STUB)!r}, run_name="__main__")\n')
+CN_CLI_STUB_BODY = QODER_STUB
 
 CODEBUDDY_STUB = '# OFFLINE-SYNTHETIC-CODEBUDDY-STUB v1\n' + BARRIER_SNIPPET + '''
 import json, sys
@@ -248,7 +222,7 @@ class ParallelRehearsalTests(unittest.TestCase):
         return ws
 
     def _qoder_runner(self) -> str:
-        # BW-MAX-WINDOW-20261010-S2：并行演练占用国际内置 Qwen4-Max-Preview 主力名额，而入口
+        # BW-MAX-WINDOW-20261010-S2：并行演练占用国际内置 HungerG 主力名额，而入口
         # 在子进程读墙钟判时段——白天会如实拒绝。真实 fake-CLI/barrier/drift 断言不变，
         # 只把“运行原 qoder_direct 入口”换成经测试创建的离线 wrapper：先导入 dispatch_pool
         # 并把 utcnow 固定到时段内（同 WINDOW_T0/北京 23:00），再原样 sys.exit(main())。
@@ -257,9 +231,11 @@ class ParallelRehearsalTests(unittest.TestCase):
         runner.write_text(
             'import sys\n'
             f'sys.path.insert(0, {str(SCRIPTS)!r})\n'
+            f'sys.path.insert(0, {str(HERE)!r})\n'
             'from datetime import datetime, timezone\n'
             'import dispatch_pool as dp\n'
             f'dp.utcnow = lambda: datetime(2026, 10, 8, 15, 0, 0, tzinfo=timezone.utc)\n'
+            'from dispatch_mode_support import dispatch_mode\n'
             'import qoder_direct, os, subprocess\n'
             'original_popen = subprocess.Popen\n'
             'def fixture_popen(argv, *args, **kwargs):\n'
@@ -267,7 +243,8 @@ class ParallelRehearsalTests(unittest.TestCase):
             '        argv = [sys.executable, *argv]\n'
             '    return original_popen(argv, *args, **kwargs)\n'
             'qoder_direct.subprocess.Popen = fixture_popen\n'
-            'sys.exit(qoder_direct.main())\n',
+            'with dispatch_mode("weak"):\n'
+            '    sys.exit(qoder_direct.main())\n',
             encoding='utf-8', newline='\n')
         return str(runner)
 
@@ -343,8 +320,8 @@ class ParallelRehearsalTests(unittest.TestCase):
         # BW-WEAK-RESTRUCTURE-20261116: CN 原生 `cli` 被入口直接 exec（argv[0]），离线
         # 替身必须是带 shebang 的可执行文件；正文复用同一 Qoder stub（读 stdin、写
         # output.py、进 barrier、回成功信封），与国际腿行为完全一致。CN 入口经官方
-        # `--session-id <UUID>` 下发本会话身份并要求信封 session_id 与之精确一致才绑定
-        # 报告——替身从 argv 回读该 UUID 原样回填信封（真实 CN CLI 的官方行为）。
+        # worker_args 的 `--session-id <UUID>` 下发会话身份；daemon 替身从 open_session
+        # 的 worker_args 回读该 UUID，并原样回填终态信封。
         cli = self.stub_dir / f'qodercn_cli_stub_{tag}.py'
         cli.write_text('#!' + sys.executable + '\n' + CN_CLI_STUB_BODY, encoding='utf-8')
         cli.chmod(0o755)
@@ -352,15 +329,15 @@ class ParallelRehearsalTests(unittest.TestCase):
 
     def _qodercn_cmd(self, ws, prompt, out, stage, plan, model, claim):
         # BW-WEAK-RESTRUCTURE-20261116: 旧弱档国际 Qwen3.8-Flash 兜底腿已全档不可新派，
-        # 第二条 Qoder 家族并行腿改走 CN 原生运行时（qodercn:Qwen4-Max-Preview，strong
-        # 常态池、容量 1，与国际 Max 各自独立槽、互不占位）。
+        # 第二条 Qoder 家族并行腿改走 CN 原生 Qwen Max（weak-only、2 槽）；_reserve 会先
+        # 按 weak 队列填满更高优先池，再由正式入口精确消费其 claim。
         cfg_dir = self.base / f'qodercn-cfgdir-{ws.name}'
         cfg_dir.mkdir(parents=True, exist_ok=True)
         cfg = self.base / f'qodercn-cfg-{ws.name}.json'
         cfg.write_text(json.dumps({'cli': str(self._cn_cli_stub(ws.name)),
                                    'config_dir': str(cfg_dir),
-                                   'model_ids': {'Qwen4-Max-Preview':
-                                                 'qwen4-max-preview-real-id'}}),
+                                   'model_ids': {'Qwen-3.8-Max':
+                                                 'qwen-max-real-id'}}),
                        encoding='utf-8')
         # --runtime qodercn + --cn-config：经同一离线 wrapper 运行原入口（时钟冻结照旧）。
         return [sys.executable, self._qoder_runner(), '--workspace', str(ws),
@@ -371,15 +348,32 @@ class ParallelRehearsalTests(unittest.TestCase):
                 '--dispatch-claim', claim]
 
     def _reserve(self, task_id, runtime, model, ws, prompt_path, stage):
-        # 并发演练：为确切 (runtime, model) 预留 claim，入口再用 --dispatch-claim 精确
-        # 消费。BW-POOL-SPLIT-20261010-S3 真实五池（ZCode=2、两地区 Max 各 1、两地区 Flash
-        # 各 2）下国际 Max 只有 1 槽，测试按确切组合用显式 executor 逐一确定性预留，
-        # 绝不依赖 AUTO 轮转猜池（轮转可能把第二个 Max 改派到别的池，破坏同入口并行）。
-        # prompt_sha256 用原始字节哈希，与入口口径一致。
-        res = dp.reserve(self.dispatch_store, task_id=task_id, runtime=runtime,
-                         model=model, workspace=str(ws),
-                         prompt_sha256=hashlib.sha256(prompt_path.read_bytes()).hexdigest(),
-                         stage=stage, executor=runtime, now=WINDOW_T0)
+        # 并发演练为确切组合预留 claim。CN Qwen Max 是 weak-only 队列第 7 层，
+        # 必须先把所有更高优先池真实填满；国际 HungerG 已预留时自动跳过其槽。
+        target = dp.pool_key(runtime, model)
+        mode_ctx = dispatch_mode('weak') if target == dp.CN_CUSTOM_MAX_POOL_KEY \
+            else nullcontext()
+        with mode_ctx:
+            if target == dp.CN_CUSTOM_MAX_POOL_KEY:
+                for pk in dp.WEAK_POOL_KEYS:
+                    if pk == target:
+                        break
+                    while dp.status(self.dispatch_store, now=WINDOW_T0)['pools'][pk]['active'] \
+                            < dp.capacity_for(pk):
+                        rt, md = pk.split(':', 1)
+                        active = dp.status(self.dispatch_store, now=WINDOW_T0)['pools'][pk]['active']
+                        safe_pk = pk.replace(':', '-')
+                        filler = f'{task_id}-above-{safe_pk}-{active}'
+                        fws = self._mk_workspace(filler)
+                        filled = dp.reserve(
+                            self.dispatch_store, task_id=filler, runtime=rt, model=md,
+                            workspace=str(fws), prompt_sha256='p' * 64, stage=filler,
+                            executor=rt, now=WINDOW_T0)
+                        self.assertTrue(filled['allowed'], filled)
+            res = dp.reserve(self.dispatch_store, task_id=task_id, runtime=runtime,
+                             model=model, workspace=str(ws),
+                             prompt_sha256=hashlib.sha256(prompt_path.read_bytes()).hexdigest(),
+                             stage=stage, executor=runtime, now=WINDOW_T0)
         self.assertTrue(res['allowed'], res)
         return res['token']
 
@@ -417,12 +411,10 @@ class ParallelRehearsalTests(unittest.TestCase):
         return cmd
 
     def test_four_task_parallel_rehearsal(self):
-        # BW-WEAK-RESTRUCTURE-20261116: zcode:GLM-5.3 / 两内置 Max 均已移出弱档，国际
-        # Qwen3.8-Flash 更是全档不可新派——本演练的容量预留与子进程消费整体改在 strong 档
-        # （全部腿的池在 strong 均为常态、无时段门；strong 档文件在本方法全程存活，子进程
-        # 按继承 env 现读同一档位）。第二个 Qoder 家族并行腿从国际 Flash 兜底改为 CN 原生
-        # 运行时（qodercn:Qwen4-Max-Preview，与国际 Max 各自独立 1 槽）。
-        with dispatch_mode('strong'):
+        # zcode:GLM-5.3 在 strong/medium，国际 HungerG 与 CN 自定义 Max 在 medium，
+        # 故本演练父进程用 medium，子进程 wrapper 固定 weak 后消费已预留 claim（不重新派发）。
+        # 第二个 Qoder 家族并行腿使用 CN 自定义 Max，与国际 HungerG 各自独立容量。
+        with dispatch_mode('medium'):
             specs = []
             # 1) CodeBuddy 结构化 429/6004
             ws = self._mk_workspace('cb429')
@@ -447,12 +439,12 @@ class ParallelRehearsalTests(unittest.TestCase):
                           self._base_env('zcok', ws, report, barrier_total=4), ws,
                           'BW-PARR-ZCOK'))
             # 3 & 4) 两个 Qoder 家族成功完整绑定报告（独立 workspace，同名 output.py）。
-            #    BW-WEAK-RESTRUCTURE-20261116：国际 Qwen4-Max-Preview 只有 1 槽且两地区
-            #    Flash 已移出所有档位的新派集合，第二个 qoder 家族并行任务改走 CN 内置
-            #    Max（qodercn:Qwen4-Max-Preview，独立 1 槽，同区不跨执行器），二者共存。
+            #    BW-HUNGERG-SWAP-20261128：国际 HungerG 只有 1 槽，第二个 qoder 家族并行
+            #    任务走 CN 内置 HungerG（qodercn:Qwen-3.8-Max，独立 1 槽，同区不跨执行器），
+            #    二者共存。
             for tag, stage, runtime, qmodel, cmd_builder in (
-                    ('qa', 'BW-PARR-QA', 'qoder', 'Qwen4-Max-Preview', self._qoder_cmd),
-                    ('qb', 'BW-PARR-QB', 'qodercn', 'Qwen4-Max-Preview',
+                    ('qa', 'BW-PARR-QA', 'qoder', 'HungerG', self._qoder_cmd),
+                    ('qb', 'BW-PARR-QB', 'qodercn', 'Qwen-3.8-Max',
                      self._qodercn_cmd)):
                 ws = self._mk_workspace(tag)
                 prompt = self._write(f'prompt-{tag}.txt', f'Qoder {tag} 并行演练任务。\n')
@@ -582,11 +574,9 @@ class ParallelRehearsalTests(unittest.TestCase):
         return sha
 
     def test_fallback_after_429_keeps_other_tasks_unchanged(self):
-        # BW-WEAK-RESTRUCTURE-20261116: 两内置 Max 已移出弱档、国际 Qwen3.8-Flash 全档
-        # 不可新派——本用例的容量预留与子进程消费整体改在 strong 档（档位文件全程存活）；
-        # 在途两腿改为国际 Max（ia）+ CN 内置 Max（ib，独立 1 槽），接管腿改走另一入口
-        # zcode:GLM-5.3（strong 常态池）——「另一入口接管失败任务」的本意不变。
-        with dispatch_mode('strong'):
+        # 在途两腿为国际 HungerG（ia）+ CN 自定义 Max（ib），父进程在 medium 预留；
+        # 子进程消费已预留 claim。接管腿为 zcode:GLM-5.3——「另一入口接管」本意不变。
+        with dispatch_mode('medium'):
             # 1) 先跑一个 CodeBuddy 429 任务并保存失败 summary + hash（fallback 前留证）。
             ws = self._mk_workspace('fb429')
             prompt = self._write('prompt-fb429.txt', 'CodeBuddy 失败演练任务。\n')
@@ -606,13 +596,13 @@ class ParallelRehearsalTests(unittest.TestCase):
             self.barrier.mkdir()
 
             # 2) 起两个 Qoder 家族成功任务（barrier_total=3），此刻它们仍卡在 barrier 内。
-            #    BW-WEAK-RESTRUCTURE-20261116：国际 Max 与 CN 内置 Max 各自独立 1 槽
+            #    BW-HUNGERG-SWAP-20261128：国际 HungerG 与 CN 内置 HungerG 各自独立 1 槽
             #    （strong 常态、无时段门），ia 走国际、ib 走 CN。各腿本就显式 claim，
             #    绝不突破任一池上限。
             inflight = {}
             for tag, stage, runtime, qmodel, cmd_builder in (
-                    ('ia', 'BW-FB-IA', 'qoder', 'Qwen4-Max-Preview', self._qoder_cmd),
-                    ('ib', 'BW-FB-IB', 'qodercn', 'Qwen4-Max-Preview',
+                    ('ia', 'BW-FB-IA', 'qoder', 'HungerG', self._qoder_cmd),
+                    ('ib', 'BW-FB-IB', 'qodercn', 'Qwen-3.8-Max',
                      self._qodercn_cmd)):
                 wsi = self._mk_workspace(tag)
                 pi = self._write(f'prompt-{tag}.txt', f'Qoder {tag} 在途任务。\n')
@@ -817,20 +807,20 @@ class ParallelRehearsalTests(unittest.TestCase):
         # Popen 前被容量门拒绝（claim_invalid），零输出目录、零子进程，原预留仍 reserved
         # （漂移拒绝绝不消费/释放名额，也绝不改派绕过）。这同时证明 --chat-id 确实被
         # 透传进 consume_for_entry 并参与精确绑定校验。
-        # BW-WEAK-RESTRUCTURE-20261116: qoder:Qwen4-Max-Preview 已移出弱档，本用例改在
-        # strong 档验证（子进程消费窗口内档位文件持续存在）。
-        with dispatch_mode('strong'):
+        # BW-HUNGERG-SWAP-20261128: qoder:HungerG 已移出弱档，本用例改在 strong 档验证
+        # （子进程消费窗口内档位文件持续存在）。
+        with dispatch_mode('medium'):
             ws = self._mk_workspace('chatdrift')
             prompt = self._write('prompt-chatdrift.txt', 'Qoder chat 漂移演练任务。\n')
             stage = 'BW-FB-CHATDRIFT'
-            plan = self._plan('T-CHAT', stage, 'qoder', 'Qwen4-Max-Preview', ws, prompt, ['Read'])
+            plan = self._plan('T-CHAT', stage, 'qoder', 'HungerG', ws, prompt, ['Read'])
             res = dp.reserve(self.dispatch_store, task_id='T-CHAT', runtime='qoder',
-                             model='Qwen4-Max-Preview', workspace=str(ws),
+                             model='HungerG', workspace=str(ws),
                              prompt_sha256=hashlib.sha256(prompt.read_bytes()).hexdigest(),
                              stage=stage, chat_id='C-ORIG', executor='qoder', now=WINDOW_T0)
             self.assertTrue(res['allowed'], res)
             out = ws / 'out'
-            cmd = self._qoder_cmd(ws, prompt, out, stage, plan, 'Qwen4-Max-Preview', res['token'])
+            cmd = self._qoder_cmd(ws, prompt, out, stage, plan, 'HungerG', res['token'])
             cmd += ['--chat-id', 'C-WRONG']
             proc = subprocess.run(cmd, env=self._base_env('chatdrift', ws), cwd=str(ws),
                                   capture_output=True, timeout=120)
@@ -845,7 +835,7 @@ class ParallelRehearsalTests(unittest.TestCase):
                                    (res['token'],)).fetchone()
             self.assertEqual(row['state'], 'reserved')
             self.assertEqual(
-                dp.status(self.dispatch_store)['pools']['qoder:Qwen4-Max-Preview']['active'], 1)
+                dp.status(self.dispatch_store)['pools']['qoder:HungerG']['active'], 1)
 
 
 if __name__ == '__main__':

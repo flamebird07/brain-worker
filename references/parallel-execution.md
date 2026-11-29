@@ -1,18 +1,6 @@
 # 并行执行控制面（BW-PARALLEL-UPGRADE）
 
-> **当前运行时口径（2026-10-18 更新，BW-CODEBUDDY-GLM-FALLBACK-20261018）：直连派发保留国际
-> Qoder、Qoder CN、ZCode、Claude 与 CodeBuddy 的两个精确模型——主模型
-> `deepseek-v4.1-flash`、条件低层兜底 `glm-5.3-flash`。两个逻辑键共享 CodeBuddy 原有的 1 个
-> 物理槽，不新增并发，国内物理总容量仍为 13。GLM 只有在当前轮已有真实 DeepSeek 限额失败
-> （结构化 429/额度证据）且上层显式判定 `codebuddy_glm_allowed` 时才是候选；授权候选集里
-> 出现 GLM 但缺少当前轮额度条件时仍被排除。WorkBuddy 与 CodeBuddy 其它旧模型（含旧 GLM
-> 历史条目）仍 human-relay only。** `execution_control.preflight` 对
-> runtime 为 `workbuddy` 的计划及未命中上述两个精确模型的 `codebuddy` 计划明确拒绝（返回
-> `sent=false`、`manual_relay_only`，不派发）；生产 `codebuddy_direct.main` 亦在读配置/建输出/
-> Popen 前固定拒绝其它模型。下文能力表中的 `codebuddy` 行仅对这两个精确模型有效；旧“三入口”
-> 派发示例与旧枚举保留为**历史/离线说明**。选择 WorkBuddy/旧 CodeBuddy 模型时只生成完整可
-> 复制提示词、由人工交外部 Agent，生成提示词不记成已派发。各直连入口的实际并行、重叠、
-> grants 精确比对与额度结算继续有效。
+> **当前运行时口径（2026-11-29）**：按共享手动档位从已就绪、已授权且有容量的执行器选择；strong/medium 均为 3 池/4 槽（国际 Qoder HungerG、Claude、ZCode），weak 为 8 池/11 槽（OpenCode Go HungerG Free、Qoder 国际 HungerG、OpenCode DeepSeek、CodeBuddy GLM、Claude、ZCode GLM-5.3-Flash、Qoder CN Qwen-3.8-Max、Qoder CN DeepSeek-Flash）。物理总容量 18，`ALL_POOL_KEYS` 12 池/17 槽。CN HungerG 仅 0 容量 retired 历史键；CN 入口必须显式受支持模型，缺 `--model` 或 HungerG 零 Popen 拒绝。CodeBuddy 两精确模型各自独立 1 槽，GLM 不再要求当轮 DeepSeek 限额证据；DeepSeek 不参与新派。WorkBuddy 与其它 CodeBuddy 模型仍 human-relay only。下文 2026-10-18 的共享槽、总 13、条件 GLM 与旧枚举均为历史/离线说明。
 
 本文件描述 brain-worker 新增的任务级控制面：`scripts/execution_control.py`（纯标准库，
 **无常驻调度服务**）与各直连执行入口（国际 Qoder、Qoder CN、ZCode、Claude、
@@ -108,7 +96,7 @@ catalog**。被派发前拒绝（`sent=false`/退出 2）不计模型轮次；�
 
 新调用的 `request.prompt_sha256` 与 dispatch-plan 的 `prompt_sha256` 统一绑定提示词文件原始字节，不对文件改换行。实际任务文本、报告契约和发送载荷另外取证，不能混用：
 
-- Qoder：任务 stdin 与官方 append-system-prompt 契约各自保存实际 UTF-8 字节和哈希，不冒称已知服务端如何合并两通道。
+- Qoder：任务经 daemon session `user` 帧发送，完整九节契约经 session `initialize.appendSystemPrompt` 发送；实际 UTF-8 字节与哈希分别留证，不冒称已知服务端如何合并两通道。
 - CodeBuddy：契约与任务拼接后的 stdin 字节留证。
 - Claude：stdin 任务原文与官方 `--append-system-prompt` 契约分别保存实际 UTF-8 字节和哈希（`sent-task.md`、`sent-contract.md`）。
 - ZCode：JSON 的 `request.prompt` 解码文本所对应的 UTF-8 字节留证，SDK 消费该文本；JSON 文件本身的哈希不是 prompt 的哈希。
@@ -119,7 +107,7 @@ catalog**。被派发前拒绝（`sent=false`/退出 2）不计模型轮次；�
 
 本地 CLI/SDK 载荷证据不证明服务端最终文本，也不证明业务产出或模型恢复。实际留证文件与字段由各入口的请求元数据指明。
 
-请求中的 `prompt_payload` 保存 `task_text_utf8_sha256`、`contract_sha256`、`sent_payload_sha256`、`readback_match`、`newline_conversion` 与 `channels`。Qoder 保存 `sent-payload-stdin.bin` 和 `sent-contract-system-prompt.txt`，CodeBuddy 保存 `sent-payload-stdin.bin`，Claude 保存 `sent-task.md` 和 `sent-contract.md`，ZCode 保存 `sent-task-payload.bin`。Qoder/CodeBuddy 任务保留原字节；ZCode CRLF/CR 归一 LF，不回写原文件。ZCode 纯预检的文件是计划载荷，`submit_channel=none`、`payload_role=planned_request_prompt`，不算实际提交。
+请求中的 `prompt_payload` 保存 `task_text_utf8_sha256`、`contract_sha256`、`sent_payload_sha256`、`readback_match`、`newline_conversion` 与 `channels`。Qoder 保留兼容文件名 `sent-payload-stdin.bin`、`sent-contract-system-prompt.txt`，并新增 `sent-user-message.json`；其真实通道分别是 session `user` 帧、session `initialize.appendSystemPrompt` 和用户消息结构，不再表示一次性 stdin/`--append-system-prompt` 调用。CodeBuddy 保存 `sent-payload-stdin.bin`，Claude 保存 `sent-task.md` 和 `sent-contract.md`，ZCode 保存 `sent-task-payload.bin`。Qoder/CodeBuddy 任务保留原字节；ZCode CRLF/CR 归一 LF，不回写原文件。ZCode 纯预检的文件是计划载荷，`submit_channel=none`、`payload_role=planned_request_prompt`，不算实际提交。
 
 
 ## 各运行时真实能力（不要臆造官方参数）
@@ -233,7 +221,7 @@ python scripts/execution_control.py preflight --plan <plan.json> --actual <actua
 `awaiting_acceptance` 表示子进程已退出、只等业务验收，仍保护原任务/原工作区，**但不占用真实进程
 并发槽**，从而允许为另一工作区分配新执行器。把 `awaiting_acceptance` 写成占真实进程槽是错误的。
 真实直连入口（国际 Qoder、Qoder CN、ZCode、Claude 与 CodeBuddy 两个精确模型
-`deepseek-v4.1-flash`/条件 `glm-5.3-flash`，两者共享 1 个物理槽；WorkBuddy 与 CodeBuddy
+`deepseek-v4.1-flash`/`glm-5.3-flash`，两者各自独立 1 个物理槽；WorkBuddy 与 CodeBuddy
 其它旧模型为 human-relay，仅提示词人工中继，不进池）接受可选 `--active-tasks <json>`（数组 `{task_id,state,...}`）或在
 plan 里带 `active_tasks`，都传给 `ec.preflight`；并行 plan 缺 `active_tasks` 会被
 `validate_plan` 拒绝，**缺失不当作“没有在途工作”**。
@@ -244,9 +232,7 @@ CodeBuddy（含精确模型，容量由独立原子池强制）、WorkBuddy、cl
 同样排除——旧的全局快照 max 绝不把 Luna/CodeBuddy/其它池当成统一容量闸（否则会出现 domestic=0、
 6 个 Luna executing 却误报“concurrency limit 6 exceeded”）。**旧“国内六名额”说明与该示例中的
 `6` 属历史/旧快照边界（早期 `max_concurrency` 演练值），不改变本快照算法**；真实共享国内容量上限
-另由 `dispatch_pool` 原子池权威强制（当前国内物理总容量 13；CN 自定义 Max 等原有授权与时间窗
-不变，不存在“2 槽暂停/只能新派 11”的当前口径；CodeBuddy 的 GLM 逻辑别名与 deepseek 共享原有
-1 个物理槽，不是第 14 个槽，见 [global-dispatch](global-dispatch.md)），本快照闸只是业务二级保护。同 task/同 workspace/共享写/
+另由 `dispatch_pool` 原子池权威强制（当前国内物理总容量 18，`ALL_POOL_KEYS` 12 池/17 槽）；CN HungerG 已 retired，CN 自定义 Max 与 DeepSeek-Flash 均为 weak-only，CodeBuddy 两个精确模型各自独立 1 槽、互不共享，见 [global-dispatch](global-dispatch.md)），本快照闸只是业务二级保护。同 task/同 workspace/共享写/
 依赖的快照保护仍由 `HELD_STATES` 独立维持，不因容量分离而放宽。
 
 - 允许有价值的并行，不凑并发数量：并发上限服务于独立成果的真实节省；没有独立可验收

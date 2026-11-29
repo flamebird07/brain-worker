@@ -33,6 +33,7 @@ import codebuddy_direct as cbd  # noqa: E402
 # BW-WEAK-TIER-ENFORCE-20261122: 弱档纯优先级队列占位（_occupy_higher_weak_slots）需要
 # 直接构造真实 reserve 占位行。
 import dispatch_pool as dp  # noqa: E402
+import dispatch_mode as dm  # noqa: E402
 # 退休的 CodeBuddy 传输链已完整搬出生产模块，只存在于测试专用 harness；PrepLeak 的
 # 入口生命周期回归直接调 harness.replay_dispatch（进程内、合成 noop stub，绝不 Popen）。
 import offline_codebuddy_harness as cbh  # noqa: E402
@@ -47,14 +48,23 @@ EXPECTED_RESET_UTC = datetime(2026, 10, 8, 10, 14, 13, tzinfo=timezone.utc)
 
 
 def _occupy_higher_weak_slots(store, base_dir):
-    # BW-WEAK-TIER-ENFORCE-20261122: 弱档纯优先级队列——zcode:GLM-5.3-Flash 是层4，
-    # 只有层1-3（两 OpenCode／CodeBuddy GLM／claude×2）全满它才是队首、zcode 入口才能
-    # 真实派发；与 test_zcode_appserver_direct 的 _occupy_higher_weak_slots 同一模式
-    # （真实 reserve 占位、独立任务/工作区，绝不伪造在途形态）。
-    combos = [('opencode', dp.OPENCODE_DEEPSEEK_MODEL),
-              ('codebuddy', dp.CODEBUDDY_GLM_MODEL),
-              ('claude', 'deepseek-flash'),
-              ('claude', 'deepseek-flash')]
+    # BW-WEAK-TIER-ENFORCE-20261122: 弱档纯优先级队列——zcode:GLM-5.3-Flash 是层6，
+    # 只有更高层全满它才是队首、zcode 入口才能真实派发；与 test_zcode_appserver_direct
+    # 的 _occupy_higher_weak_slots 同一模式（真实 reserve 占位、独立任务/工作区，绝不
+    # 伪造在途形态）。
+    # BW-CN-WEAK-TAIL: zcode:GLM-5.3-Flash 是层6；按权威层序只占满它之前的槽位：
+    # OpenCode Go HungerG Free(1)／Qoder 国际 HungerG(2)／OpenCode DeepSeek(3)／
+    # CodeBuddy GLM(4)／claude×2(5)。CN Qwen／HungerG／DeepSeek 都是层6 之后的尾部，
+    # 不参与队首裁决，更不能在 qoder:HungerG 之前预占 qodercn:Qwen-3.8-Max。
+    target_priority = dm.WEAK_PRIORITY[dp.ZCODE_FLASH_POOL_KEY]
+    higher = sorted(
+        (pk for pk in dm.WEAK_PRIORITY
+         if dm.WEAK_PRIORITY[pk] < target_priority),
+        key=lambda pk: (dm.WEAK_PRIORITY[pk], pk))
+    combos = []
+    for pk in higher:
+        runtime, model = pk.split(':', 1)
+        combos.extend([(runtime, model)] * dp.capacity_for(pk))
     for i, (rt, m) in enumerate(combos):
         r = dp.reserve(str(store), task_id=f'pre-weak-{i}', runtime=rt, model=m,
                        workspace=str(Path(base_dir) / f'pre-weak-{i}'),

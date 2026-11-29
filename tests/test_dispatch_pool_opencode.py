@@ -1,16 +1,18 @@
 """BW-OPENCODE-20261019-S3 离线验收：dispatch_pool 的两个 OpenCode 免费模型主力槽。
 
 只用临时 sqlite（每用例独立 store），绝不触碰真实 ~/.brain-worker 池。覆盖用户任务
-验收口径（BW-WEAK-RESTRUCTURE-20261116 起弱档收窄为 5 池：两 OpenCode(1) > CodeBuddy
-GLM(2) > Claude(3) > ZCode GLM-5.3-Flash(4)；全部 Qoder 池与 codebuddy deepseek 移出弱档）：
+验收口径（当前弱档 8 池/11 槽：opencode-go:hungerg-free(1) >
+qoder:HungerG(1) > OpenCode DeepSeek(1) > CodeBuddy GLM(1) > Claude(2) >
+ZCode GLM-5.3-Flash(1) > qodercn:Qwen-3.8-Max(2，仅上海夜间) >
+qodercn:DeepSeek-Flash(2)；退役 qodercn:HungerG 不参与新派）：
 - 各独立 1 槽、互不占位：填满一个不影响另一个；释放只释放自己；
 - unknown 保容量：标 unknown 后新 claim 仍拒，绝不抢占；
 - 同 workspace 单写入守卫跨池生效；
 - AUTO 层序：弱档两 OpenCode 同级(tier1)、按真实在途平衡（同级公平），先于 CBGLM(2)；
 - 精确点名：executor 冲突/未知 model 一律拒绝，绝不跨执行器改派；
 - 无时段门（北京白天照常）且无 CodeBuddy 额度前提（BW-LIMIT30-20261019-S3 起 GLM 也无需证据）；
-- 物理总容量 17（BW-WEAK-RESTRUCTURE-20261116 起含弱档专用 zcode:GLM-5.3-Flash 独立 1 槽）：
-  两 OpenCode 计入国内总在途，全满 17 绝不派第 18 个。
+- 物理总容量 18（ALL_POOL_KEYS 合计 17，另有禁用的历史 Sonus 1 槽）：
+  两 OpenCode 计入国内总在途，全满 18 绝不派第 19 个。
 """
 import sys
 import tempfile
@@ -22,13 +24,31 @@ REPO = Path(__file__).resolve().parent.parent
 SCRIPTS = REPO / 'scripts'
 sys.path.insert(0, str(SCRIPTS))
 import dispatch_pool as dp  # noqa: E402
-from dispatch_mode_support import (dispatch_mode, insert_sonus_leftover,  # noqa: E402
-                                               user_disabled_pools)
+from dispatch_mode_support import dispatch_mode, insert_sonus_leftover  # noqa: E402
 
 DEEPSEEK = dp.OPENCODE_DEEPSEEK_MODEL
+GO = dp.OPENCODE_GO_MODEL
 GLM = dp.OPENCODE_GLM_MODEL
 DPOOL = dp.OPENCODE_DEEPSEEK_POOL_KEY
 GPOOL = dp.OPENCODE_GLM_POOL_KEY
+GOPOOL = dp.OPENCODE_GO_POOL_KEY
+HUNGERG = dp.QMAX_MODEL
+
+# 当前弱档纯优先级队列序（8 池/11 槽）。
+# 非队首请求在更高层有空位时一律 routing_required，故真实 claim 前必须按序填满前面层。
+WEAK_QUEUE = (
+    (dp.OPENCODE_GO_RUNTIME, GO, dp.OPENCODE_GO_RUNTIME),
+    ('qoder', HUNGERG, 'qoder'),
+    ('opencode', DEEPSEEK, 'opencode'),
+    ('codebuddy', dp.CODEBUDDY_GLM_MODEL, 'codebuddy'),
+    ('claude', 'deepseek-flash', 'claude'),
+    ('claude', 'deepseek-flash', 'claude'),
+    ('zcode', 'GLM-5.3-Flash', 'zcode'),
+    ('qodercn', dp.CN_CUSTOM_MAX_MODEL, 'qodercn'),
+    ('qodercn', dp.CN_CUSTOM_MAX_MODEL, 'qodercn'),
+    (dp.CN_RUNTIME, 'DeepSeek-Flash', dp.CN_RUNTIME),
+    (dp.CN_RUNTIME, 'DeepSeek-Flash', dp.CN_RUNTIME),
+)
 NIGHT = datetime(2026, 10, 8, 15, 0, 0, tzinfo=timezone.utc)   # 北京 23:00（Max 时段内）
 DAY = datetime(2026, 10, 12, 2, 0, 0, tzinfo=timezone.utc)     # 北京 10:00 周一（Max 时段外、
                                                                # Claude 高峰门关闭）
@@ -39,8 +59,8 @@ def insert_legacy_inflight(store, *, token, task_id, pool_key, runtime, model):
 
     codebuddy:deepseek-v4.1-flash 与两地区 Flash（qoder/qodercn:Qwen3.8-Flash）已被移出
     **所有档位**的可新派集合，但按现行权威语义其历史在途 attempt 继续真实计数
-    （计入 _domestic_active / 物理总 17 守卫）并按既有安全语义自然结束——绝不追杀、
-    绝不假释放。要离线构造「物理全满 17」的总守卫场景，只能按真实形态直插这类遗留行；
+    （计入 _domestic_active / 物理总 18 守卫）并按既有安全语义自然结束——绝不追杀、
+    绝不假释放。要离线构造「物理全满 18」的总守卫场景，只能按真实形态直插这类遗留行；
     测试专用，绝不经 reserve/consume 伪造这些池的新派发。"""
     import dispatch_pool as _dp
     conn = _dp.connect(store)
@@ -86,46 +106,80 @@ class _PoolBase(unittest.TestCase):
     def active(self, pk, now=NIGHT):
         return dp.status(self.store, now=now)['pools'][pk]['active']
 
-    def fill_non_opencode_weak_pools(self):
-        """BW-WEAK-RESTRUCTURE-20261116: 弱档收窄为 5 池（两 OpenCode(1) > CBGLM(2) >
-        Claude(3) > ZCode GLM-5.3-Flash(4)）；OpenCode 之上不再有旧弱档的 Max/ZCode/
-        CodeBuddy deepseek 层。BW-WEAK-TIER-ENFORCE-20261122：弱档是**纯优先级队列**——
-        非 OpenCode 池在两 OpenCode 有空位时队首未到、无法经队列真实 claim；「非 OpenCode
-        弱档池全满、OpenCode 空闲」场景只能按真实在途形态直插占位（同遗留占位模式，
-        仅作物理占位、绝不伪造可新派断言），此后 AUTO 只可能落到两 OpenCode 免费槽。"""
-        seeded = [('cbg', 'cbg-task', dp.CODEBUDDY_GLM_POOL_KEY, 'codebuddy',
-                   dp.CODEBUDDY_GLM_MODEL),
-                  ('cl1', 'cl1-task', dp.CLAUDE_POOL_KEY, 'claude', 'deepseek-flash'),
-                  ('cl2', 'cl2-task', dp.CLAUDE_POOL_KEY, 'claude', 'deepseek-flash'),
-                  ('zcf1', 'zcf1-task', dp.ZCODE_FLASH_POOL_KEY, 'zcode', 'GLM-5.3-Flash')]
-        for token, task, pool, runtime, model in seeded:
-            insert_legacy_inflight(self.store, token=token, task_id=task,
-                                   pool_key=pool, runtime=runtime, model=model)
-        return [entry[0] for entry in seeded]
+    def claim_weak(self, task, runtime, model, *, executor=None, now=NIGHT):
+        """在显式 weak 档里按当前队首真实 claim，绝不绕过优先级队列。"""
+        with dispatch_mode('weak'):
+            r = dp.select_and_claim(
+                self.store, task_id=task, runtime=runtime, model=model,
+                workspace=str(self._ws_for(task)), prompt_sha256='p', now=now,
+                executor=executor or runtime, _preclaim=False)
+        self.assertTrue(r.get('allowed'), r)
+        self.assertEqual(r['pool_key'], dp.pool_key(runtime, model), r)
+        return r['token']
+
+    def occupy_before(self, target_pk, now=NIGHT, prefix='above'):
+        """按 WEAK_QUEUE 顺序真实占满 target 前的全部当前可派槽。"""
+        toks = []
+        with dispatch_mode('weak'):
+            for rt, md, ex in WEAK_QUEUE:
+                pk = dp.pool_key(rt, md)
+                if pk == target_pk:
+                    break
+                if dp._max_window_blocks(pk, now, 'weak'):
+                    continue
+                while self.active(pk, now) < dp.capacity_for(pk):
+                    toks.append(self.claim_weak(f'{prefix}-{len(toks)}', rt, md,
+                                                executor=ex, now=now))
+        return toks
+
+    def fill_weak(self, now=NIGHT, prefix='fill'):
+        """按弱档队列序占满全部当前可派槽（已占用槽自动跳过）。"""
+        toks = []
+        with dispatch_mode('weak'):
+            for rt, md, ex in WEAK_QUEUE:
+                pk = dp.pool_key(rt, md)
+                if dp._max_window_blocks(pk, now, 'weak'):
+                    continue
+                while self.active(pk, now) < dp.capacity_for(pk):
+                    toks.append(self.claim_weak(f'{prefix}-{len(toks)}', rt, md,
+                                                executor=ex, now=now))
+        return toks
 
 
 class CapacityConstantTests(_PoolBase):
     def test_capacity_and_total_constants(self):
         self.assertEqual(dp.MAIN_FORCE_CAPACITY[DPOOL], 1)
+        self.assertEqual(dp.MAIN_FORCE_CAPACITY[GOPOOL], 1)
         self.assertNotIn(GPOOL, dp.MAIN_FORCE_CAPACITY)
         self.assertIn((dp.OPENCODE_RUNTIME, DEEPSEEK), dp.MAIN_FORCE_POOLS)
+        self.assertIn((dp.OPENCODE_GO_RUNTIME, GO), dp.MAIN_FORCE_POOLS)
         self.assertNotIn((dp.OPENCODE_RUNTIME, GLM), dp.MAIN_FORCE_POOLS)
         self.assertEqual(dp.capacity_for(DPOOL), 1)
+        self.assertEqual(dp.capacity_for(GOPOOL), 1)
         self.assertEqual(dp.capacity_for(GPOOL), 0)
         self.assertTrue(dp.is_known_pool(DPOOL))
+        self.assertTrue(dp.is_known_pool(GOPOOL))
         self.assertIn(GPOOL, dp.LEGACY_RETIRED_POOL_KEYS)
-        # BW-WEAK-RESTRUCTURE-20261116: 物理总 17（原 16 + 弱档专用 zcode:GLM-5.3-Flash
-        # 独立 1 槽；Sonus 槽仍在册）。
-        self.assertEqual(dp.DOMESTIC_TOTAL_CAPACITY, 16)
+        # BW-HUNGERG-WEAK-20261128：OpenCode 两个免费模型按模型派生 provider/runtime。
+        self.assertEqual(dp.OPENCODE_MODELS, (DEEPSEEK, GO))
+        self.assertEqual(dp.OPENCODE_POOL_KEYS, (DPOOL, GOPOOL))
+        self.assertEqual(dp.OPENCODE_POOL_BY_MODEL[DEEPSEEK], DPOOL)
+        self.assertEqual(dp.OPENCODE_POOL_BY_MODEL[GO], GOPOOL)
+        # 当前权威弱档：8 池/11 槽；ALL_POOL_KEYS 合计 17，另有历史 Sonus 1 槽。
+        self.assertEqual(len(dp.WEAK_POOL_KEYS), 8)
+        self.assertEqual(sum(dp.capacity_for(pk) for pk in dp.WEAK_POOL_KEYS), 11)
+        self.assertEqual(sum(dp.capacity_for(pk) for pk in dp.dm.ALL_POOL_KEYS), 17)
+        self.assertEqual(len(dp.allowed_pools('strong')), 3)
+        self.assertEqual(sum(dp.capacity_for(pk) for pk in dp.allowed_pools('strong')), 4)
+        self.assertEqual(len(dp.allowed_pools('medium')), 3)
+        self.assertEqual(sum(dp.capacity_for(pk) for pk in dp.allowed_pools('medium')), 4)
+        self.assertEqual(dp.DOMESTIC_TOTAL_CAPACITY, 18)
 
 
 class IndependentSlotTests(_PoolBase):
     def test_full_queue_refuses_second_deepseek_claim(self):
-        self.reserve('d1', 'opencode', DEEPSEEK)
-        self.reserve('cbg', 'codebuddy', dp.CODEBUDDY_GLM_MODEL, executor='codebuddy')
-        self.reserve('cl1', 'claude', 'deepseek-flash', executor='claude')
-        self.reserve('cl2', 'claude', 'deepseek-flash', executor='claude')
-        self.reserve('zcf', 'zcode', 'GLM-5.3-Flash', executor='zcode')
+        # 弱档 11 槽按队列序全部占满后，第二个 deepseek 请求如实 capacity_full。
+        self.fill_weak()
         r = dp.reserve(self.store, task_id='d2', runtime='opencode', model=DEEPSEEK,
                        workspace=str(self._ws_for('d2')), prompt_sha256='p',
                        executor='opencode', now=NIGHT, _preclaim=False)
@@ -134,6 +188,8 @@ class IndependentSlotTests(_PoolBase):
         self.assertFalse(r.get('sent', True), r)
 
     def test_prestart_release_requires_exact_scope_and_unstarted_state(self):
+        # 弱档纯优先级队列：deepseek 是层3，真实预留前先排空层1-2。
+        self.occupy_before(DPOOL)
         workspace = str(self._ws_for('prestart'))
         reservation = dp.reserve(self.store, task_id='prestart', runtime='opencode',
                                  model=DEEPSEEK, workspace=workspace, prompt_sha256='p',
@@ -153,6 +209,7 @@ class IndependentSlotTests(_PoolBase):
         self.assertEqual(self.active(DPOOL), 1)
 
     def test_retired_model_refuses_new_claims_and_old_attempt_still_settles(self):
+        self.occupy_before(DPOOL)
         self.reserve('d1', 'opencode', DEEPSEEK)
         for claim in (dp.reserve, dp.select_and_claim):
             result = claim(self.store, task_id='g1', runtime='opencode', model=GLM,
@@ -175,19 +232,16 @@ class IndependentSlotTests(_PoolBase):
         self.assertEqual(self.active(DPOOL), 1)
 
     def test_unknown_holds_capacity_and_is_never_preempted(self):
+        self.occupy_before(DPOOL)
         tok = self.reserve('d1', 'opencode', DEEPSEEK)
         mk = dp.mark_unknown(self.store, tok, now=NIGHT)
         self.assertTrue(mk.get('settled'), mk)
         self.assertFalse(mk.get('released'))
         self.assertTrue(mk.get('capacity_held'))
         self.assertEqual(self.active(DPOOL), 1)
-        # BW-WEAK-TIER-ENFORCE-20261122：弱档纯优先级队列——unknown 占位绝不抢占的
-        # capacity_full 断言需队列走完：按队列序占满其余弱档槽（GPOOL/CBGLM/claude×2/
-        # zcode-flash）后再请求 DPOOL。
-        self.reserve('cbg', 'codebuddy', dp.CODEBUDDY_GLM_MODEL, executor='codebuddy')
-        self.reserve('cl1', 'claude', 'deepseek-flash', executor='claude')
-        self.reserve('cl2', 'claude', 'deepseek-flash', executor='claude')
-        self.reserve('zcf', 'zcode', 'GLM-5.3-Flash', executor='zcode')
+        # unknown 占位绝不抢占：按队列序占满其余全部弱档槽（含 CN 尾部）后，
+        # 再请求 DPOOL，必须仍是 capacity_full。
+        self.fill_weak()
         r = dp.reserve(self.store, task_id='d2', runtime='opencode', model=DEEPSEEK,
                        workspace=str(self._ws_for('d2')), prompt_sha256='p',
                        executor='opencode', now=NIGHT, _preclaim=False)
@@ -195,6 +249,7 @@ class IndependentSlotTests(_PoolBase):
         self.assertEqual(r.get('reason'), 'capacity_full')
 
     def test_same_workspace_guard_spans_both_pools(self):
+        self.occupy_before(DPOOL)
         self.reserve('d1', 'opencode', DEEPSEEK, ws=self.ws_shared)
         r = dp.reserve(self.store, task_id='g1', runtime='opencode', model=DEEPSEEK,
                        workspace=str(self.ws_shared), prompt_sha256='p',
@@ -234,16 +289,16 @@ class ExactDesignationTests(_PoolBase):
         self.assertEqual(dp.status(self.store, now=NIGHT)['domestic']['active'], 0)
 
     def test_other_executors_never_route_to_opencode(self):
-        # BW-WEAK-RESTRUCTURE-20261116: qoder:Qwen4-Max-Preview 已移出弱档（weak 一律
-        # mode_excluded），本意「显式 qoder Max 绝不改派更低价 OpenCode」改在 strong 档
-        # 验证（Max 是 strong 常态池、无时段门）。
+        # BW-HUNGERG-SWAP-20261128: qoder:HungerG 是 strong/medium 常态池；本意「显式
+        # qoder 请求绝不改派更低价 OpenCode」改在 strong 档验证（HungerG 无时段门）。
         with dispatch_mode('strong'):
-            # 夜间显式 qoder Max 请求：直接 claim 自身池，绝不改派更低价 OpenCode。
-            r = self.select('q1', 'qoder', 'Qwen4-Max-Preview', executor='qoder')
+            # 夜间显式 qoder HungerG 请求：直接 claim 自身池，绝不改派更低价 OpenCode。
+            r = self.select('q1', 'qoder', HUNGERG, executor='qoder')
             self.assertTrue(r.get('allowed'), r)
-            self.assertEqual(r['pool_key'], 'qoder:Qwen4-Max-Preview')
+            self.assertEqual(r['pool_key'], 'qoder:HungerG')
 
     def test_consume_claim_exact_combo_allowed(self):
+        self.occupy_before(DPOOL)
         tok = self.reserve('d1', 'opencode', DEEPSEEK, prompt='p')
         res = dp.consume_for_entry(self.store, task_id='d1', runtime='opencode',
                                    model=DEEPSEEK, workspace=str(self._ws_for('d1')),
@@ -256,39 +311,28 @@ class ExactDesignationTests(_PoolBase):
 class NoWindowNoQuotaGateTests(_PoolBase):
     def test_no_time_window_gate_beijing_day(self):
         self.assertFalse(dp._max_window_blocks(DPOOL, DAY))
-        r = dp.reserve(self.store, task_id='day1', runtime='opencode', model=DEEPSEEK,
-                       workspace=str(self._ws_for('day1')), prompt_sha256='p',
-                       executor='opencode', now=DAY, _preclaim=False)
-        self.assertTrue(r.get('allowed'), r)
-        # 同一时刻两个 Qwen4-Max-Preview 都时段外拒派——对照证明 OpenCode 自身无时段门。
-        # BW-WEAK-RESTRUCTURE-20261116: 全部 Qoder 池已移出弱档（weak 一律 mode_excluded），
-        # 「Max 夜间门白天拒派」的本意改在 medium 档验证（medium 保留 Max 夜间门，
-        # 北京 10:00 处于门外 → main_force_window_closed）。
+        # 同一时刻内置 qoder HungerG 在 medium 处于时段外，OpenCode 自身无时段门。
+        # BW-HUNGERG-SWAP-20261128: 两个内置 HungerG 由 Qwen4-Max-Preview 换名；medium 保留
+        # HungerG 夜间门，北京 10:00 处于门外 → main_force_window_closed。
         with dispatch_mode('medium'):
-            # BW-QODERCN-TOKEN-MAX-DISABLE-20261028：带短横线的自定义 Max 现行被用户禁用
-            # （medium 也在可派集合但被禁用集过滤）——禁用拒绝（mode_excluded，「用户要求
-            # 禁用」）优先于时段门，先单独断言它；两个内置 Max 白天照旧
-            # main_force_window_closed。
+            # CN 自定义 Max 白天按 weak-only 策略拒绝；内置 qoder HungerG 白天门禁拒绝。
             r2d = dp.reserve(self.store, task_id='m2', runtime='qodercn',
                              model='Qwen-3.8-Max', workspace=str(self._ws_for('m2')),
                              prompt_sha256='p', executor='qodercn', now=DAY,
                              _preclaim=False)
             self.assertEqual(r2d.get('reason'), 'mode_excluded', r2d)
-            for task, runtime, model, executor in (
-                    ('m1', 'qodercn', 'Qwen4-Max-Preview', 'qodercn'),
-                    ('m3', 'qoder', 'Qwen4-Max-Preview', 'qoder')):
-                r2 = dp.reserve(self.store, task_id=task, runtime=runtime, model=model,
-                                workspace=str(self._ws_for(task)), prompt_sha256='p',
-                                executor=executor, now=DAY, _preclaim=False)
-                self.assertEqual(r2.get('reason'), 'main_force_window_closed', r2)
-        # strong 档：三个 Max 无夜间门，同一白天时刻照常可派；OpenCode 则被档位排除。
+            r2 = dp.reserve(self.store, task_id='m1', runtime='qoder', model=HUNGERG,
+                            workspace=str(self._ws_for('m1')), prompt_sha256='p',
+                            executor='qoder', now=DAY, _preclaim=False)
+            self.assertEqual(r2.get('reason'), 'main_force_window_closed', r2)
+        # strong 档：HungerG 无夜间门，同一白天时刻照常可派；OpenCode 则被档位排除。
         with dispatch_mode('strong'):
             r3 = dp.reserve(self.store, task_id='s3', runtime='qoder',
-                            model='Qwen4-Max-Preview', workspace=str(self._ws_for('s3')),
+                            model=HUNGERG, workspace=str(self._ws_for('s3')),
                             prompt_sha256='p', executor='qoder', now=DAY,
                             _preclaim=False)
             self.assertTrue(r3.get('allowed'), r3)
-            self.assertEqual(r3['pool_key'], 'qoder:Qwen4-Max-Preview', r3)
+            self.assertEqual(r3['pool_key'], 'qoder:HungerG', r3)
             dp.finish(self.store, r3['token'], terminal='cancelled', now=DAY)
             r4 = dp.reserve(self.store, task_id='s4', runtime='opencode', model=DEEPSEEK,
                             workspace=str(self._ws_for('s4')), prompt_sha256='p',
@@ -296,13 +340,20 @@ class NoWindowNoQuotaGateTests(_PoolBase):
             self.assertFalse(r4.get('allowed'), r4)
             self.assertEqual(r4.get('reason'), 'mode_excluded', r4)
             self.assertFalse(r4.get('sent', True), r4)
+        # 弱档纯优先级队列：deepseek 层3，真实 claim 前先排空层1-2（队列无时段门，
+        # 北京白天照常可派）。
+        self.occupy_before(DPOOL, now=DAY)
+        r = dp.reserve(self.store, task_id='day1', runtime='opencode', model=DEEPSEEK,
+                       workspace=str(self._ws_for('day1')), prompt_sha256='p',
+                       executor='opencode', now=DAY, _preclaim=False)
+        self.assertTrue(r.get('allowed'), r)
 
     def test_no_codebuddy_quota_precondition(self):
         # BW-LIMIT30-20261019-S3：GLM 额度独立、不再需要当轮 DeepSeek 限额证据，
         # 无 codebuddy_glm_allowed 即可 claim；两个 OpenCode 免费模型同样无任何额度前提。
-        # BW-WEAK-TIER-ENFORCE-20261122：弱档纯优先级队列——先按队列序验证 OpenCode
-        # 免费槽无额度前提的真实 claim（层1 deepseek 满后队首=glm-free），再排空层1
-        # 两槽使 CBGLM（层2）成为队首被真实 claim。
+        # BW-CN-WEAK-TAIL-20261129：弱档纯优先级队列——先按队列序验证 OpenCode 免费槽
+        # 无额度前提的真实 claim（deepseek 层3，先排空层1-2），随后 CBGLM（层4）成为队首。
+        self.occupy_before(DPOOL, now=DAY)
         tok = self.reserve('oc1', 'opencode', DEEPSEEK, now=DAY)
         res = dp.consume_for_entry(self.store, task_id='oc1', runtime='opencode',
                                    model=DEEPSEEK, workspace=str(self._ws_for('oc1')),
@@ -319,11 +370,10 @@ class NoWindowNoQuotaGateTests(_PoolBase):
 
 class AutoTierOrderTests(_PoolBase):
     def test_codebuddy_tier3_before_opencode_tier4(self):
-        # BW-WEAK-RESTRUCTURE-20261116: codebuddy:deepseek-v4.1-flash 已从弱档移除
+        # BW-HUNGERG-SWAP-20261128: codebuddy:deepseek-v4.1-flash 已从弱档移除
         # （weak 一律 mode_excluded），旧「CB deepseek 层先于 OpenCode」的前提不复存在。
         # 本用例保留两件事的真实口径：(1) weak 显式 CB deepseek 请求一律 mode_excluded
-        # （sent=false、绝不静默改派 OpenCode）；(2) AUTO 层序里 OpenCode(tier1) 仍先于
-        # 同为 CodeBuddy 的 GLM(tier2)。
+        # （sent=false、绝不静默改派 OpenCode）；(2) AUTO 队列队首是 opencode-go:hungerg-free。
         r_cb = dp.reserve(self.store, task_id='cb1', runtime='codebuddy',
                           model=dp.CODEBUDDY_MODEL,
                           workspace=str(self._ws_for('cb1')), prompt_sha256='p',
@@ -333,92 +383,83 @@ class AutoTierOrderTests(_PoolBase):
         self.assertFalse(r_cb.get('sent', True), r_cb)
         r = self.select('a0', 'codebuddy', dp.CODEBUDDY_GLM_MODEL)
         self.assertTrue(r.get('routing_required'), r)
-        self.assertIn(r['selected']['pool_key'], (DPOOL,), r)
+        self.assertEqual(r['selected']['pool_key'], GOPOOL, r)
 
-    def test_auto_after_zcode_before_conditional_cbglm(self):
-        # BW-WEAK-RESTRUCTURE-20261116: 弱档 ZCode 只用 GLM-5.3-Flash(tier4)，
-        # zcode:GLM-5.3 已移出弱档（mode_excluded）。本用例改验：显式 zcode:GLM-5.3 请求
-        # 在 weak 被拒；非 OpenCode 弱档池全满后 AUTO 仍落到 OpenCode(tier1)、先于 CBGLM。
-        # BW-WEAK-TIER-ENFORCE-20261122：纯优先级队列下非 OpenCode 槽按真实在途直插
-        # （见 fill_non_opencode_weak_pools）。
+    def test_auto_queue_advances_from_opencode_go_through_qoder_to_opencode(self):
+        # 弱档 ZCode 只用 GLM-5.3-Flash，zcode:GLM-5.3 已移出弱档（mode_excluded）。
+        # 纯优先级队列：层1 占满后队首=层2 qoder:HungerG，再占满=层3 OpenCode DeepSeek。
         r_zc = dp.reserve(self.store, task_id='zc0', runtime='zcode', model='GLM-5.3',
                           workspace=str(self._ws_for('zc0')), prompt_sha256='p',
                           executor='zcode', now=NIGHT, _preclaim=False)
         self.assertFalse(r_zc.get('allowed'), r_zc)
         self.assertEqual(r_zc.get('reason'), 'mode_excluded', r_zc)
-        self.fill_non_opencode_weak_pools()
-        # 非 OpenCode 弱档池 4 槽全满 → AUTO 落到 tier1 的 OpenCode（而非 CBGLM）。
+        self.claim_weak('q1', 'opencode-go', GO, executor='opencode-go')
         r = self.select('a1', 'codebuddy', dp.CODEBUDDY_GLM_MODEL)
         self.assertTrue(r.get('routing_required'), r)
         self.assertFalse(r.get('sent', True), r)
-        self.assertIn(r['selected']['pool_key'], (DPOOL,), r)
-        # 把 AUTO 选中的池真实占住（经显式 opencode 入口，确定性）。
-        self.reserve('a1', 'opencode',
-                     DEEPSEEK if r['selected']['pool_key'] == DPOOL else GLM)
-        # 只剩另一个 OpenCode 槽：tier1 OpenCode 仍先于 tier2 CBGLM（GLM 额度独立始终候选）。
+        self.assertEqual(r['selected']['pool_key'], 'qoder:HungerG', r)
+        self.claim_weak('q2', 'qoder', HUNGERG, executor='qoder')
         r2 = self.select('a2', 'codebuddy', dp.CODEBUDDY_GLM_MODEL)
-        self.assertFalse(r2['allowed'], r2)
-        self.assertEqual(r2['reason'], 'capacity_full', r2)
+        self.assertTrue(r2.get('routing_required'), r2)
+        self.assertEqual(r2['selected']['pool_key'], DPOOL, r2)
 
-    def test_auto_falls_to_cbglm_then_flash_when_opencode_full(self):
-        # BW-WEAK-RESTRUCTURE-20261116: 两地区 Flash（qoder/qodercn:Qwen3.8-Flash）已从
-        # 弱档移除，弱档兜底链改为 OpenCode(1) → CBGLM(2) → Claude(3) → ZCode
-        # GLM-5.3-Flash(4)；本用例沿新链验证逐层回落，末层 GLM-5.3-Flash 直接 claim。
-        self.reserve('of1', 'opencode', DEEPSEEK)
-        # 两 OpenCode(1) 满 → tier2 CBGLM 先于 Claude/ZCodeFlash（GLM 额度独立、始终候选）。
-        r = self.select('a1', 'zcode', 'GLM-5.3-Flash')
-        self.assertTrue(r.get('routing_required'), r)
-        self.assertEqual(r['selected']['pool_key'], dp.CODEBUDDY_GLM_POOL_KEY, r)
-        # CBGLM 与 claude 也满 → 弱档末层 ZCode GLM-5.3-Flash 兜底。
-        self.reserve('cbg', 'codebuddy', dp.CODEBUDDY_GLM_MODEL, executor='codebuddy')
-        self.reserve('cl1', 'claude', 'deepseek-flash', executor='claude')
-        self.reserve('cl2', 'claude', 'deepseek-flash', executor='claude')
-        r2 = self.select('a2', 'zcode', 'GLM-5.3-Flash')
-        # 请求入口本身已是末层组合：直接 claim 自身查询池，正确返回 allowed/claimed
-        # 而非 routing_required。
-        self.assertTrue(r2.get('allowed'), r2)
-        self.assertTrue(r2.get('claimed'), r2)
-        self.assertEqual(r2['pool_key'], dp.ZCODE_FLASH_POOL_KEY, r2)
+    def test_auto_falls_through_full_weak_queue_to_cn_deepseek_tail(self):
+        # OpenCode DeepSeek 满后，AUTO 必须依次经过 CBGLM、Claude×2、ZCode Flash、
+        # CN 自定义 Max×2，最后到 CN DeepSeek-Flash×2；全程不跳队。
+        self.occupy_before(DPOOL)
+        self.claim_weak('of1', 'opencode', DEEPSEEK, executor='opencode')
+        expected = (
+            dp.CODEBUDDY_GLM_POOL_KEY,
+            dp.CLAUDE_POOL_KEY,
+            dp.CLAUDE_POOL_KEY,
+            dp.ZCODE_FLASH_POOL_KEY,
+            dp.CN_CUSTOM_MAX_POOL_KEY,
+            dp.CN_CUSTOM_MAX_POOL_KEY,
+        )
+        for i, target in enumerate(expected):
+            routed = self.select(f'a{i}', 'opencode', DEEPSEEK)
+            self.assertTrue(routed.get('routing_required'), routed)
+            self.assertEqual(routed['selected']['pool_key'], target, routed)
+            rt, md = target.split(':', 1)
+            self.claim_weak(f'fill-{i}', rt, md, executor=rt)
 
-
+        # CN DeepSeek-Flash 是恢复后的 weak-only 最低池：两个槽都精确认领自身。
+        first = self.select('tail-1', 'qodercn', 'DeepSeek-Flash', executor='qodercn')
+        self.assertTrue(first.get('allowed'), first)
+        self.assertTrue(first.get('claimed'), first)
+        self.assertEqual(first['pool_key'], dp.CN_DEEPSEEK_POOL_KEY, first)
+        routed = self.select('tail-route', 'opencode', DEEPSEEK)
+        self.assertTrue(routed.get('routing_required'), routed)
+        self.assertEqual(routed['selected']['pool_key'], dp.CN_DEEPSEEK_POOL_KEY, routed)
+        second = self.select('tail-2', 'qodercn', 'DeepSeek-Flash', executor='qodercn')
+        self.assertTrue(second.get('allowed'), second)
+        self.assertEqual(second['pool_key'], dp.CN_DEEPSEEK_POOL_KEY, second)
+        full = self.select('tail-full', 'opencode', DEEPSEEK)
+        self.assertFalse(full.get('allowed'), full)
+        self.assertEqual(full.get('reason'), 'capacity_full', full)
 
     def test_full_deepseek_slot_advances_to_codebuddy(self):
+        self.occupy_before(DPOOL)
         self.reserve('od', 'opencode', DEEPSEEK)
         r = self.select('a1', 'codebuddy', dp.CODEBUDDY_GLM_MODEL)
         self.assertTrue(r['allowed'], r)
         self.assertEqual(r['pool_key'], dp.CODEBUDDY_GLM_POOL_KEY)
 
-class TotalGuardSixteenTests(_PoolBase):
-    def test_all_fifteen_weak_slots_plus_sonus_leftover(self):
-        # BW-WEAK-RESTRUCTURE-20261116: weak 可新派容量收窄为 6（5 池：两 OpenCode +
-        # CBGLM + claude 2 + ZCode GLM-5.3-Flash）；物理总 16→17。旧弱档独占池（两地区
-        # Flash、codebuddy deepseek）与 strong/medium 专属池（三 Max、zcode:GLM-5.3、
-        # Sonus）按各自真实形态补齐，构造物理全满 17 的总守卫场景。
-        toks = []                                        # weak 6 槽（真实新派）
-        toks.append(self.reserve('od', 'opencode', DEEPSEEK))
-        toks.append(self.reserve('cbg', 'codebuddy', dp.CODEBUDDY_GLM_MODEL,
-                                 executor='codebuddy'))
-        toks.append(self.reserve('cl1', 'claude', 'deepseek-flash', executor='claude'))
-        toks.append(self.reserve('cl2', 'claude', 'deepseek-flash', executor='claude'))
-        toks.append(self.reserve('zcf', 'zcode', 'GLM-5.3-Flash', executor='zcode'))
-        # strong 档专属池 3+2 槽（Qwen4-Max-Preview 两内置 + zcode:GLM-5.3；
-        # CN 自定义 Max 2 槽按禁用前 legacy 占位构造——临时空禁用集）。
+class TotalGuardEighteenTests(_PoolBase):
+    def test_all_eleven_weak_slots_plus_legacy_leftovers(self):
+        # weak 真实新派 11 槽；zcode:GLM-5.3 1 槽；历史 Sonus 1 槽；
+        # codebuddy deepseek 1 槽与两地区 Flash 4 槽按真实遗留形态直插 → 物理全满 18。
+        weak_toks = self.fill_weak(now=NIGHT)
+        self.assertEqual(len(weak_toks), 11)
+        deepseek_tok = weak_toks[WEAK_QUEUE.index(
+            ('opencode', DEEPSEEK, 'opencode'))]
         with dispatch_mode('strong'):
-            toks.append(self.reserve('qm', 'qoder', 'Qwen4-Max-Preview', executor='qoder'))
-            toks.append(self.reserve('cm', 'qodercn', 'Qwen4-Max-Preview', executor='qodercn'))
-            toks.append(self.reserve('zc1', 'zcode', 'GLM-5.3', executor='zcode'))
-            with user_disabled_pools(frozenset()):
-                toks.append(self.reserve('cx1', 'qodercn', 'Qwen-3.8-Max',
-                                         executor='qodercn'))
-                toks.append(self.reserve('cx2', 'qodercn', 'Qwen-3.8-Max',
-                                         executor='qodercn'))
-        # strong 遗留 Sonus 在途（weak/medium 永不可新派）按真实形态直插。
-        insert_sonus_leftover(self.store)                 # 12
+            self.reserve('zc1', 'zcode', 'GLM-5.3', executor='zcode')
+        insert_sonus_leftover(self.store)
         st = dp.status(self.store, now=NIGHT)
-        self.assertEqual(st['domestic']['active'], 11)
+        self.assertEqual(st['domestic']['active'], 13)
         self.assertFalse(st['domestic']['full'])
-        # 已被移出所有档位的池（CB deepseek 1 + 两地区 Flash 各 2 = 5 槽）按「重构前派出、
-        # 仍在途」的历史形态直插，补齐物理全满 17。
+
         insert_legacy_inflight(self.store, token='cbds-left', task_id='cbds-left',
                                pool_key=dp.CODEBUDDY_POOL_KEY, runtime='codebuddy',
                                model=dp.CODEBUDDY_MODEL)
@@ -435,8 +476,8 @@ class TotalGuardSixteenTests(_PoolBase):
                                pool_key=dp.CN_FLASH_POOL_KEY, runtime='qodercn',
                                model='Qwen3.8-Flash')
         st = dp.status(self.store, now=NIGHT)
-        self.assertEqual(st['domestic']['active'], 16)
-        self.assertEqual(dp.DOMESTIC_TOTAL_CAPACITY, 16)
+        self.assertEqual(st['domestic']['active'], 18)
+        self.assertEqual(dp.DOMESTIC_TOTAL_CAPACITY, 18)
         self.assertTrue(st['domestic']['full'])
         r = dp.reserve(self.store, task_id='over', runtime='opencode', model=DEEPSEEK,
                        workspace=str(self._ws_for('over')), prompt_sha256='p',
@@ -445,8 +486,8 @@ class TotalGuardSixteenTests(_PoolBase):
         self.assertEqual(r.get('reason'), 'capacity_full', r)
         self.assertTrue(r.get('domestic_full'), r)
         self.assertFalse(r.get('sent', True), r)
-        # 释放一个 OpenCode 槽（toks[0]=od）→ 恢复可派（自己结束只影响自己）。
-        fin = dp.finish(self.store, toks[0], terminal='start_failed', now=NIGHT)
+        # 释放 deepseek 槽 → 队列队首恢复为 deepseek，自身组合重新可派（自己结束只影响自己）。
+        fin = dp.finish(self.store, deepseek_tok, terminal='start_failed', now=NIGHT)
         self.assertTrue(fin.get('released'), fin)
         r2 = dp.reserve(self.store, task_id='after', runtime='opencode', model=DEEPSEEK,
                         workspace=str(self._ws_for('after')), prompt_sha256='p',
