@@ -13,7 +13,7 @@
 
 **2026-11-28 历史用户指令（已被顶部 2026-11-29 覆盖）**：国际内置 `Qwen4-Max-Preview` 更名为 `HungerG`（`qoder:HungerG`）；CN 同期使用的内置名称后来退役，当前 `qodercn:HungerG` 仅保留为 **0 容量历史键**，不再复述其旧候选、容量、层序或时段资格。当时新增 `opencode-go:hungerg-free`（容量 1），并对三档池集合、层序、容量与时段做过阶段调整；这些历史资格均已被 2026-11-29 覆盖。旧 Qwen4 与 Qwen3.8-Max 键保留 0 容量 legacy-retired 语义，仅供旧在途识别与结算。
 
-**2026-11-27 历史用户指令（已被顶部 2026-11-29 覆盖）**：`opencode:glm-5.3-flash-free` 已退役。正式入口和所有档位仅保留 OpenCode 的 `deepseek-v4.1-flash-free`。退役池不显示在浮窗，历史在途继续计入总占用并按原流程结算。弱档为 4 池、5 槽，国内总容量为 16。此处覆盖下方历史口径。
+**2026-11-27 历史用户指令（已被顶部 2026-11-29 覆盖）**：`opencode:glm-5.3-flash-free` 已退役。正式入口和所有档位仅保留 OpenCode 的 `deepseek-v4.1-flash-free`。退役池不显示在浮窗，历史在途继续计入总占用并按原流程结算。当时弱档为 4 池、5 槽，国内总容量为 16；这些数字与资格均仅属该历史时点。此处覆盖下方历史口径。
 
 ### 规划、认领与同轮重试
 
@@ -143,7 +143,7 @@ reserve/select、Agent ID 登记与原生结算入口均返回 `luna_disabled`�
 
 CN 自定义 Max 恢复声明（历史，已被 2026-10-28 BW-QODERCN-TOKEN-MAX-DISABLE-20261028 禁用覆盖；BW-CUSTOM-MAX-RESUME-20261018-S1）：用户已于 2026-10-18 明确解除暂停，`qodercn:Qwen-3.8-Max`（Qoder CN自定义、带连字符）恢复正式授权候选；主脑新阶段授权集合恢复精确 `qodercn:Qwen-3.8-Max`。当时配置总 16 槽（现行物理总 18、`ALL_POOL_KEYS` 12 池容量和 17，见顶部 2026-11-29 段） `opencode:deepseek-v4.1-flash-free` 与 `opencode:glm-5.3-flash-free` **各独立 1 槽**计入 `MAIN_FORCE_CAPACITY`/物理总和，无时段门、无 CodeBuddy 当轮额度前提；其前为 BW-WORKER-WIDGET-20261018-S3 总 14——用户 2026-10-18 最新明确：`codebuddy:deepseek-v4.1-flash` 与 `codebuddy:glm-5.3-flash` **不共享名额、各自独立 1 槽**，GLM 已计入 `MAIN_FORCE_CAPACITY`/物理总和；旧「同一物理 1 槽、总 13」口径作废，仅属历史），授权可新派上限 16，自定义仍 2 槽；既有在途/unknown 继续占位直至真实终态自然释放，不终止或抢占。历史事实：2026-10-15 至恢复前曾按 BW-CUSTOM-MAX-PAUSE-20261015 暂停该组合，当时授权可新派上限为 11；该暂停只是授权候选软排除，不存在需要清理的真实 DB 暂停锁，本次不清真实池/历史限额/在途。恢复不等于认证或额度现场已验证：不查询余额、不探测模型。内置`qodercn:Qwen4-Max-Preview`、国际Max、两区Flash、CodeBuddy精确模型及其他既有规则不变。
 
-每轮按优先级重试（BW-SIMPLE-PRIORITY-RETRY-S3，覆盖下方旧的「availability/限额先剔除」叙述）：每个新调度轮都从时段/容量/权限/授权与明确停用仍合格的**最高优先级**候选起真实尝试；同一 `runtime:model` 本轮最多一次，真实失败才在本轮换下一个，下一新轮重新从最高优先级起。`dispatch_pool` 的 AUTO 普通候选集合不再据历史 ZCode availability 或 Qoder/Claude `main_force_limits` 剔除（`_eligible_main_forces`/`_domestic_policy` 只保留时段/容量/总守卫/工作区/unknown/权限门）；历史标记仅作诊断，真实尝试失败才落库、成功仍 epoch/attempt CAS，不假装 healthy、不清旧 hold、不伪造成功，普通入口无需 recovery probe。显式 `executor='zcode'` 权威原子门与 `purpose='probe'` 生命周期保持原样兼容。本轮失败列表由主脑经 `stage_selection` 的 authorization JSON（`round_failed_candidates`）维护，仅作本轮内存过滤、绝不落新库/定时器/自动监控，也不扩大 `allowed_candidates` 授权集合；当轮所有已授权候选都试过则诚实无候选、不再派。
+每轮按优先级重试（BW-SIMPLE-PRIORITY-RETRY-S3，覆盖下方旧的「availability/限额先剔除」叙述）：每个新调度轮都从时段/容量/权限/授权、明确停用与**适用的真实限额短窗**仍合格的最高优先级候选起真实尝试；同一 `runtime:model` 本轮最多一次，真实失败才在本轮换下一个，下一新轮重新从最高优先级起。历史 ZCode availability 与旧长期冷却标记只作诊断，普通入口无需 recovery probe；但 strong/medium AUTO 会按精确池应用 1800/900 秒真实限额短窗，weak AUTO 不预筛历史短窗，显式精确入口仍执行各自限额守卫。真实尝试失败才落库、成功仍 epoch/attempt CAS 结算，不假装 healthy、不清旧 hold、不伪造成功。显式 `executor='zcode'` 权威原子门与 `purpose='probe'` 生命周期保持原样兼容。本轮失败列表由主脑经 `stage_selection` 的 authorization JSON（`round_failed_candidates`）维护，仅作本轮内存过滤、绝不落新库/定时器/自动监控，也不扩大 `allowed_candidates` 授权集合；当轮所有已授权候选都试过则诚实无候选、不再派。CN `qodercn:HungerG` 已 retired，不进入候选或限额窗口。
 
 
 > 本文件描述 brain-worker 跨会话共享的**并发容量池**：`scripts/dispatch_pool.py`（纯标准库
@@ -496,9 +496,11 @@ CodeBuddy 其它旧模型（含其它旧 GLM 组合）仍 human-relay；用户�
 | wrapper 死 + child 死 + 创建身份匹配 | `reconciled_exit` 释放 |
 | wrapper 死 + child 死 + 创建身份不匹配/未知 | `unknown` 保留（PID 复用防护） |
 
-## Luna 救援票据（300 秒等待 ≠ 默认无限授权）
+## 历史档案：Luna 救援票据（300 秒等待 ≠ 默认无限授权；现行已强制禁用）
 
-Luna 是**救援**通道，无数量上限，但绝不无条件启动。流程：
+> 以下机制与命令仅记录已删除的 Luna 设计，不构成启动、恢复或调用授权。当前所有相关入口必须返回 `luna_disabled`，容量满、候选耗尽或等待都不得启动 Luna。
+
+Luna 曾是**救援**通道，无数量上限，但绝不无条件启动。历史流程：
 
 1. 国内名额全满时（BW-QODER-CN-20261010-A2 起阈值随总 8 更新，BW-MAX-WINDOW-20261010-S2 加入 CN 自定义主力后再升为总 10，BW-CLAUDE-DEEPSEEK-S3/S4 加入 claude 主力槽后升为总 11，BW-CLAUDE-CAPACITY2 扩 claude 为 2 槽后升为总 12，BW-CODEBUDDY-MAIN-S3 计入 CodeBuddy 1 槽后升为总 13，BW-WORKER-WIDGET-20261018-S3 起 CodeBuddy GLM 独立 1 槽后为总 14，BW-CN-WEAK-TAIL-20261129 起为**当前权威总 18（`ALL_POOL_KEYS` 12 池、容量和 17）**，含国际 HungerG/自定义 Max/CN DeepSeek-Flash/claude/CodeBuddy 两模型/两 OpenCode 入口/ZCode 两档/两区 Flash/Sonus 等登记槽；CN HungerG=0；判定走
    `_domestic_active ≥ DOMESTIC_TOTAL_CAPACITY`），**宿主先真的问用户**“外部 agent 还是 Luna”。Python 只落库票据，
@@ -523,7 +525,7 @@ Luna 是**救援**通道，无数量上限，但绝不无条件启动。流程�
    拒绝重复 claim。
 7. Luna **沿用原任务的文件/命令/副作用范围**，不能借救援绕过权限拒绝、额度错误或部署审批。
 
-### 回复状态机与降级票据（BW-AVAILABILITY-20261009-B2）
+### 历史档案：回复状态机与降级票据（BW-AVAILABILITY-20261009-B2；Luna 现行禁用）
 
 - **回复 `domestic`**：`claim_due` **任何时刻（0s/299s/300s/301s）都绝不启动 Luna**，只在票据
   scope 内等待国内空位或**原子 reclaim** 一个合格国内主力；**回复 `external_agent`** → 停止自动
@@ -541,7 +543,7 @@ Luna 是**救援**通道，无数量上限，但绝不无条件启动。流程�
   **非 capacity 的超时绝不可替代显式授权**：只有用户显式回复 `luna` 才 claim Luna；等待超时
   ≠ 授权（`degraded && reply != luna` → 拒绝）。**总 18 全满 + 真实提问 + 300s + 用户授权**的既有规则不变。
 
-### 任务级 300 秒 Luna 预授权与本轮失败候选接续（BW-CONTINUE-20261019-S6）
+### 历史档案：任务级 300 秒 Luna 预授权与本轮失败候选接续（BW-CONTINUE-20261019-S6；Luna 现行禁用）
 
 - **是什么**：票据原 scope 里可携带 `luna_preauthorization`——仅当它是**对本任务用户原话**的
   明确授权（`authorized=true`、`seconds` 恰为固定 300、非空 `original_quote` + `scope_ref`）才有效；
