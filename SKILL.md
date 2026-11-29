@@ -398,7 +398,7 @@ TRANSPORT_INSTRUCTION_END
 
 ## Qoder CLI 直连（api-direct 的受限 CLI 档案）
 
-用户明确指定 Qoder、要求本机自动派工或免复制粘贴时，主脑可以使用已验证的 `scripts/qoder_direct.py`；不另开 Codex 主脑；Luna 原生可选档案独立核对当前授权与审批，不混入本 Qoder 调用。桌面 ZCode/Mimo 的人工转发方式及通用 API 适配器规则继续保留。
+用户明确指定 Qoder、要求本机自动派工或免复制粘贴时，主脑可以使用已验证的 `scripts/qoder_direct.py`；不另开 Codex 主脑；Luna 已删除并强制禁用，不混入本 Qoder 调用。桌面 ZCode/Mimo 的人工转发方式及通用 API 适配器规则继续保留。
 
 此档案是一次前台 CLI 调用，不实现通用 `dispatch/poll/events/cancel` 调度器，因此不按上节四接口协议冒充通用适配器已通过。其能力预检为：本机入口路径与官方登录态有效、受控参数调用、进程与输出可观察、原文存档和哈希回读、会话绑定及实际业务验收。脚本不提供取消 API、后台恢复或跨回合主动通知；若宿主不能观察运行中进程或在其返回时恢复验收，须报告该限制，不能宣称持续值守。模型任务已发送后不盲目重发；除首次真实权限拒绝触发本次调用强制停止外，不自动杀进程。
 
@@ -539,13 +539,13 @@ canonical SHA，runner 在同一棵公开 SDK 树装饰 `createNodeFileSystemAda
 
 ## 使用场景与主脑选择
 
-先区分四件独立的事：**主脑所在的宿主/运行环境**（`runtime_environment`）、**承担主脑职责的驱动**（`brain_driver`）、**在主脑驱动缺少执行能力时机械承载调用的传输层**（`transport`）与**提示词怎么送达执行 Agent**（`execution`）。不要把宿主环境、主脑驱动、传输层、执行 Agent 和执行方式混为一谈。实际部署可以是嵌套架构，例如在 `muse` 宿主环境中调用 `codex-cli` 作为主脑驱动，由 Muse 承载传输层。执行 Agent 可为外部桌面 Agent、受控 API 任务，或按 Luna 原生档案获准启动的云端子 Agent；主脑和传输层都不得亲自承担阶段内批量执行或其他实质工作。
+先区分四件独立的事：**主脑所在的宿主/运行环境**（`runtime_environment`）、**承担主脑职责的驱动**（`brain_driver`）、**在主脑驱动缺少执行能力时机械承载调用的传输层**（`transport`）与**提示词怎么送达执行 Agent**（`execution`）。不要把宿主环境、主脑驱动、传输层、执行 Agent 和执行方式混为一谈。实际部署可以是嵌套架构，例如在 `muse` 宿主环境中调用 `codex-cli` 作为主脑驱动，由 Muse 承载传输层。执行 Agent 可为外部桌面 Agent 或受控 API 任务；Luna 仅为已删除且强制禁用的历史档案，不是可选的现行执行 Agent。主脑和传输层都不得亲自承担阶段内批量执行或其他实质工作。
 
 - **GPT 桌面场景（原有用法，零配置）**：GPT 所在桌面环境是宿主，GPT 会话承担主脑职责，按 `human-relay` 执行——主脑生成完整、可复制的阶段提示词，用户转发给外部桌面 Agent，报告保存为原始文件后通知主脑直接读取（无法访问时上传）。若 GPT 会话能够直接读取附件或文件，则传输层退化为主脑自身的直接操作；若读取动作实际由宿主代为完成，则宿主仅按主脑明确指定的路径和校验条件机械回传内容。此场景不需要创建 `config.yaml`，也不需要任何 API 配置。
 - **Linux 场景**：用户复制 `config.yaml.example` 为 `config.yaml` 后，分别配置 `runtime_environment` 与 `brain_driver`。`runtime_environment` 只记录宿主/运行环境名称；本 Skill 不假定其厂商、安装命令或专有 API。`brain_driver` 记录实际承担本 Skill 主脑职责的驱动。传输层按实际能力关系判定，不因某个环境或驱动名称自动成立。未创建 `config.yaml` 时，任何平台都按 `human-relay` 执行方式与 `local` 台账执行，不默认启用任何 API。
 - `runtime_environment: muse`、`brain_driver: codex-cli` 表示在 Muse 宿主环境中调用 Codex CLI 作为主脑驱动；两者不是互斥选项。若该 Codex CLI 实例不能执行 shell 或调用工具，Muse 可以作为传输层，但只能执行 Codex CLI 通过 `TRANSPORT_INSTRUCTION` 给出的确切控制面命令、原样中转结果及完成机械回读校验。
 - `brain_driver: muse` 时，由 Muse 中实际承担主脑职责的能力按所选执行方式执行；如果同一 Muse 能力可以直接调用工具，传输层退化为主脑自身的直接操作。启用前仍须通过“能力预检”。
-- `brain_driver: codex-cli` 时，用 `codex exec` 加载本 skill；执行方式为 `human-relay` 时生成完整提示词由用户转发，执行方式为 `api-direct` 时由 Codex CLI 直接调用，或在其缺少调用能力时经传输层调用已通过预检的适配器，下发阶段任务、轮询并取回报告。无论调用由谁承载，都遵守阶段门禁、WORKER_REPORT 模板与验收标准，Luna 原生执行单独按可选档案核对；不得以宿主或传输层冒充执行 Agent，也不得以原生子 Agent 冒充外部 CLI。
+- `brain_driver: codex-cli` 时，用 `codex exec` 加载本 skill；执行方式为 `human-relay` 时生成完整提示词由用户转发，执行方式为 `api-direct` 时由 Codex CLI 直接调用，或在其缺少调用能力时经传输层调用已通过预检的适配器，下发阶段任务、轮询并取回报告。无论调用由谁承载，都遵守阶段门禁、WORKER_REPORT 模板与验收标准，Luna 已删除并强制禁用；不得以宿主或传输层冒充执行 Agent，也不得以原生子 Agent 冒充外部 CLI。
 - 宿主执行了主脑给出的逐字补丁、文件编辑命令、测试命令或其他阶段实质步骤时，宿主承担的是执行 Agent 工作，不是传输层工作；即使主脑完成了全部分析和方案设计，也仍视为主脑亲自执行。
 - 无论哪种主脑和传输形态，核心规则、阶段门禁、报告模板、安全边界完全同一套；不按场景复制规则，也不因主脑缺少执行能力而削弱等待汇报与验收门禁。执行方式和传输形态只改变控制面调用由谁承载、提示词如何送达及报告如何取回，不构成绕过“下发 → 等待汇报 → 主脑验收”、自动连跑或让宿主代做的依据。
 
