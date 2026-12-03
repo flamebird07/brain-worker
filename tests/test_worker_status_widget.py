@@ -141,22 +141,22 @@ class TestModuleDiscipline(_WidgetBase):
 
     def test_row_defs_match_authoritative_priority_and_totals(self):
         order = [pk for pk, _, _ in wsw.ROW_DEFS]
-        # 静态 ROW_DEFS 共 13 行（Sonus + 12 条历史/现役展示行；OpenCode Go 行已删除）。
-        self.assertEqual(order[:13], [
+        # 静态 ROW_DEFS 共 14 行，含 Codex 独立槽。
+        self.assertEqual(order[:14], [
             dp.SONUS_POOL_KEY,
             dp.CN_CUSTOM_MAX_POOL_KEY,
             'qodercn:DeepSeek-Flash',
             dp.CLAUDE_POOL_KEY, dp.QMAX_POOL_KEY, dp.CODEBUDDY_POOL_KEY,
             dp.OPENCODE_DEEPSEEK_POOL_KEY, dp.CURSOR_POOL_KEY,
             dp.CODEBUDDY_GLM_POOL_KEY, dp.QFLASH_POOL_KEY, dp.CN_FLASH_POOL_KEY,
-            dp.ZCODE_POOL_KEY, dp.ZCODE_FLASH_POOL_KEY])
-        self.assertEqual(order[13:], [dp.LUNA_KEY])  # 本测试模块为历史用例追加的 Luna 行
-        self.assertNotIn(dp.LUNA_KEY, order[:13])
+            dp.ZCODE_POOL_KEY, dp.ZCODE_FLASH_POOL_KEY, dp.CODEX_POOL_KEY])
+        self.assertEqual(order[14:], [dp.LUNA_KEY])  # 本测试模块为历史用例追加的 Luna 行
+        self.assertNotIn(dp.LUNA_KEY, order[:14])
         self.assertNotIn(dp.OPENCODE_GO_POOL_KEY, order)
-        # 生产 ROW_DEFS 原件：恰好 13 行、无 Luna。
+        # 生产 ROW_DEFS 原件：恰好 14 行、无 Luna。
         prod_order = [pk for pk, _, _ in PROD_ROW_DEFS]
-        self.assertEqual(prod_order, order[:13])
-        self.assertEqual(len(prod_order), 13)
+        self.assertEqual(prod_order, order[:14])
+        self.assertEqual(len(prod_order), 14)
         self.assertEqual(prod_order.count(dp.SONUS_POOL_KEY), 1)
         self.assertEqual(prod_order.count(dp.CURSOR_POOL_KEY), 1)
         self.assertEqual(prod_order.count(dp.ZCODE_POOL_KEY), 1)
@@ -2649,9 +2649,10 @@ class LunaDisabledWidgetTests(unittest.TestCase):
         # BW-ZCODE-RESTORE-1-20261022 + BW-STRONG-SONUS-20261024：ZCode 行恢复 + 新增
         # strong 专属 Sonus 行；BW-WEAK-RESTRUCTURE-20261116：新增弱档专用
         # zcode:GLM-5.3-Flash 行；BW-HUNGERG-REMOVE-20261201 删除 OpenCode Go 行 →
-        # 生产 ROW_DEFS 为 13（含且只含一个 ZCode 行、一个 ZCode GLM-5.3-Flash 行、
+        # 生产 ROW_DEFS 为 14（含且只含一个 ZCode 行、一个 ZCode GLM-5.3-Flash 行、
         # 一个 Sonus 行、一个 Cursor auto 行）。
-        self.assertEqual(len(wsw.ROW_DEFS), 13)
+        self.assertEqual(len(wsw.ROW_DEFS), 14)
+        self.assertEqual([row[0] for row in wsw.ROW_DEFS].count(dp.CODEX_POOL_KEY), 1)
         self.assertEqual([row[0] for row in wsw.ROW_DEFS].count(dp.ZCODE_POOL_KEY), 1)
         self.assertEqual([row[0] for row in wsw.ROW_DEFS].count(dp.ZCODE_FLASH_POOL_KEY), 1)
         self.assertEqual([row[0] for row in wsw.ROW_DEFS].count(dp.SONUS_POOL_KEY), 1)

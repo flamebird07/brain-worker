@@ -1,5 +1,9 @@
 # 全局并发容量池与 1:1 路由（global-dispatch）
 
+## Codex 显式认领
+
+`codex:gpt-6.2-sol` 在共享 SQLite 容量库独立登记 1 槽。规划使用用户明确授权的 `fixed`，底层认领使用 `--executor codex`。该槽独立于国内 18 槽，与国内池共用任务去重、工作区单写和终态释放。见 [Codex 直连](codex-direct.md)。
+
 ## 2026-12-03 权威策略（覆盖后文全部历史）
 
 以下为当前唯一策略口径；后文所有旧池数、槽数、层序、容量、退役/禁用资格说法均为历史档案，不构成现行规则。策略数字以 `scripts/dispatch_mode.py` 与 `scripts/dispatch_pool.py` 为准。

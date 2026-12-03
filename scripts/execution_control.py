@@ -60,6 +60,7 @@ CAPABILITY = {
     # 逐文件沙箱、也没有外部只读目录 grant）。精确 grants 需求下由控制面如实标
     # permission_incompatible，绝不假称支持。
     'cursor': {'fine_grained': False, 'read_dirs': False},
+    'codex': {'fine_grained': False, 'read_dirs': False},
     # BW-CLAUDE-DEEPSEEK-S2：Claude Code CLI 支持逐文件 Edit(...)/原样 Bash(...) 细粒度授权
     # 与 --add-dir 外部只读目录，故 fine_grained/read_dirs 均为 True。这只是让控制面接受
     # claude 计划/精确工具授权；其它被退休组合的拒绝逻辑完全不受影响。
@@ -139,6 +140,8 @@ def validate_plan(plan) -> dict:
     runtime = plan['runtime']
     if runtime not in CAPABILITY:
         raise ValueError(f'unknown runtime {runtime!r}; one of {sorted(CAPABILITY)}')
+    if runtime == dp.CODEX_RUNTIME and plan['model'] != dp.CODEX_MODEL:
+        raise ValueError(f'Codex plans require model {dp.CODEX_MODEL}')
     if not isinstance(plan['prompt_sha256'], str) or len(plan['prompt_sha256']) != 64:
         raise ValueError('prompt_sha256 must be a 64-char hex digest')
     for key in ('depends_on', 'shared_writes'):
@@ -227,7 +230,7 @@ def _counts_domestic_concurrency(task) -> bool:
     rt = task.get('runtime')
     if isinstance(rt, str):
         low = rt.strip().lower()
-        if low == 'luna' or low == 'claude' or low in RETIRED_DIRECT_RUNTIMES:
+        if low in ('luna', 'claude', dp.CODEX_RUNTIME) or low in RETIRED_DIRECT_RUNTIMES:
             return False
     return True
 
@@ -238,12 +241,13 @@ def check_parallel(plan, active_tasks, max_concurrency, actual_prompt_sha=None) 
     # 已退出、仅待业务验收（awaiting_acceptance）的任务不占用活进程槽；Luna/退休 CB/其它池
     # 不计入国内闸（Luna 无上限）。真实国内容量由 dispatch_pool 原子池权威强制。
     # 同任务/同工作区/共享写保护仍由下面的 HELD_STATES 循环独立维持，不因容量分离而放宽。
-    plan_is_luna = str(plan.get('runtime', '')).strip().lower() == 'luna'
+    plan_has_independent_capacity = str(plan.get('runtime', '')).strip().lower() in (
+        'luna', dp.CODEX_RUNTIME)
     live = [t for t in active_tasks
             if t.get('state') in LIVE_PROCESS_STATES
             and _counts_domestic_concurrency(t)]
-    # 新派工本身是 Luna 时不受国内并发闸限制（Luna 救援无上限，只经 ask 票据 + claim-due）。
-    if not plan_is_luna and len(live) + 1 > max_concurrency:
+    # 独立的 Codex 槽由 dispatch_pool 强制；历史 Luna 快照仍排除。
+    if not plan_has_independent_capacity and len(live) + 1 > max_concurrency:
         reasons.append(f'concurrency limit {max_concurrency} exceeded '
                        f'({len(live)} domestic task(s) holding a live-process slot: '
                        f'{sorted(t.get("task_id") for t in live)}; Luna/retired/other-pool '

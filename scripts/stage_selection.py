@@ -336,7 +336,8 @@ def _permission_incompatibility_details(filters, requirements):
 
 def _filter_candidates(conn, allowed, zcode_blocked, now, requirements=None,
                        controlled_file_ok=False, round_failed=None,
-                       codebuddy_glm_allowed=False, entry_missing=None, mode=None):
+                       codebuddy_glm_allowed=False, entry_missing=None, mode=None,
+                       explicit_codex=False):
     """逐候选只读过滤，返回 (通过集合, {pk: 拒绝原因})。
     未授权/权限能力/本轮已试/时段/容量 分开记录。
     `permission_incompatible`（能力冲突）与 `not_authorized`（不在授权集合）分别为可辨
@@ -373,7 +374,11 @@ def _filter_candidates(conn, allowed, zcode_blocked, now, requirements=None,
             continue
         # BW-MANUAL-THREE-MODE-20261023：档位硬策略先于权限/时段/容量——本档排除的池一律
         # `mode_excluded`（绝不是 not_authorized，也不是 window_closed）。
-        if pk not in mode_allowed:
+        if pk == dp.CODEX_POOL_KEY:
+            if not explicit_codex:
+                filters[pk] = 'explicit_selection_required'
+                continue
+        elif pk not in mode_allowed:
             filters[pk] = dp.MODE_EXCLUDED
             continue
         if _permission_incompatible(pk, requirements, controlled_file_ok):
@@ -417,6 +422,8 @@ def _per_candidate_view(allowed, filters, mode=None):
             view[pk] = dp.MODE_EXCLUDED
         else:
             view[pk] = filters.get(pk, 'eligible')
+    if dp.CODEX_POOL_KEY in aset:
+        view[dp.CODEX_POOL_KEY] = filters.get(dp.CODEX_POOL_KEY, 'eligible')
     if dp.OPENCODE_GLM_POOL_KEY in aset:
         view[dp.OPENCODE_GLM_POOL_KEY] = 'retired_pool'
     return view
@@ -741,8 +748,6 @@ def plan_stage_selection(authorization, *, previous=None, store_path=None, quota
             return _refuse('workspace_conflict',
                            f'workspace {conflict["workspace"]!r} in-flight from '
                            f'other task {conflict["task_id"]!r}')
-        if dp._domestic_active(conn) >= dp.DOMESTIC_TOTAL_CAPACITY:
-            return _refuse('domestic_total_full')
 
         # BW-DISPATCH-ROUND-S1 + BW-ROUND-TRANSITION-FIX：结构化限额短窗到期且当前没有
         # 在途（上面的 task/workspace 门已核验）时，结束旧轮并清空**恰好到期的同一限额
@@ -879,6 +884,12 @@ def plan_stage_selection(authorization, *, previous=None, store_path=None, quota
             receipt['source_authorization_quote'] = quote
             receipt['source_authorization_scope'] = old_scope
 
+        explicit_codex = (eff_mode == 'fixed'
+                          and eff_auth.get('runtime') == dp.CODEX_RUNTIME
+                          and eff_auth.get('model') == dp.CODEX_MODEL)
+        if not explicit_codex and dp._domestic_active(conn) >= dp.DOMESTIC_TOTAL_CAPACITY:
+            return _refuse('domestic_total_full')
+
         # executor 限定用 dp._scope_allowed_candidates 给出的本地区集合交集，绝不跨区。
         if eff_mode == 'executor':
             local = set(dp._scope_allowed_candidates(
@@ -904,7 +915,8 @@ def plan_stage_selection(authorization, *, previous=None, store_path=None, quota
                                              round_failed=round_failed_pks,
                                              codebuddy_glm_allowed=glm_allowed,
                                              entry_missing=set(entry_missing),
-                                             mode=dispatch_mode)
+                                             mode=dispatch_mode,
+                                             explicit_codex=explicit_codex)
         receipt['candidate_filters'] = _per_candidate_view(eff_allowed, filters,
                                                            dispatch_mode)
         eligible_rows = []
@@ -1001,7 +1013,8 @@ def plan_stage_selection(authorization, *, previous=None, store_path=None, quota
         # 仅当 previous 显式属本 task、组合(runtime+model)相同、上轮为真实终态且已独立验收
         # 时才允许复用旧 session；缺 task_id 或来自 OTHER 任务一律不复用（绝不跨 task 继承
         # session/ID）。普通 AUTO/fixed 合法新选择照常返回，只是 session_reuse_allowed=false。
-        if (prev.get('task_id') is not None
+        if (sel_pk != dp.CODEX_POOL_KEY
+                and prev.get('task_id') is not None
                 and prev.get('task_id') == task_id
                 and prev.get('runtime') is not None
                 and prev.get('runtime') == receipt['selected']['runtime']

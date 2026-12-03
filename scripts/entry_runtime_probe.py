@@ -26,6 +26,7 @@ import codebuddy_direct   # noqa: E402
 import cursor_direct      # noqa: E402
 import dispatch_pool as dp  # noqa: E402
 import opencode_direct    # noqa: E402
+import codex_direct       # noqa: E402
 import qoder_direct as qd  # noqa: E402
 import zcode_direct       # noqa: E402
 
@@ -167,7 +168,22 @@ def _probe_cursor() -> str:
     return PRESENT
 
 
+def _probe_codex() -> str:
+    status, cfg = _load_status(codex_direct.load_entry_config)
+    if status != PRESENT:
+        return status
+    path = codex_direct.executable_path(cfg)
+    try:
+        codex_direct.resolve_executable(cfg)
+    except ValueError:
+        if path.exists():
+            return UNKNOWN
+        return MISSING if 'executable' in cfg else UNCONFIGURED
+    return PRESENT
+
+
 RUNTIME_PROBES = {
+    dp.CODEX_RUNTIME: _probe_codex,
     dp.CODEBUDDY_RUNTIME: _probe_codebuddy,
     qd.RUNTIME_INTERNATIONAL: _probe_qoder,
     qd.RUNTIME_CN: _probe_qodercn,

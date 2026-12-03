@@ -100,6 +100,7 @@ ROW_DEFS = (
     (dp.ZCODE_POOL_KEY, 'ZCode／GLM-5.3', '主力 · 全天'),
     (dp.ZCODE_FLASH_POOL_KEY, 'ZCode／GLM-5.3-Flash',
      '弱档 · 独立 1 槽 · 无时段门'),
+    (dp.CODEX_POOL_KEY, 'Codex CLI／gpt-6.2-sol', '显式认领 · 独立 1 槽'),
 )
 
 STATE_LABELS = {'running': '运行中', 'unknown': '待核实', 'reserved': '已预留',
@@ -264,7 +265,7 @@ def _failure(store, now, code, detail):
             'dispatch_mode_error': mode_state['error'],
             'dispatch_mode_path': mode_state['path'],
             'domestic_total_capacity': dp.DOMESTIC_TOTAL_CAPACITY,
-            'domestic_active': None, 'luna_active': None, 'rows': []}
+            'domestic_active': None, 'luna_active': None, 'codex_active': None, 'rows': []}
 
 
 def _parse_iso(text):
@@ -407,7 +408,9 @@ def read_snapshot(store_path=None, *, now=None, pid_probe=None):
     by_pool = {}
     for row in active:
         by_pool.setdefault(row['pool_key'], []).append(row)
-    domestic_active = sum(len(v) for k, v in by_pool.items() if k != dp.LUNA_KEY)
+    domestic_active = sum(len(v) for k, v in by_pool.items()
+                          if k not in (dp.LUNA_KEY, dp.CODEX_POOL_KEY))
+    codex_active = len(by_pool.get(dp.CODEX_POOL_KEY, ()))
     luna_active = (0 if dp.LUNA_DISABLED else len(by_pool.get(dp.LUNA_KEY, [])))
     # 生产中已禁用且不再作为牛马状态展示；字段暂留给旧 UI 数据结构兼容。
     shown_keys = {pk for pk, _, _ in ROW_DEFS}
@@ -424,6 +427,8 @@ def read_snapshot(store_path=None, *, now=None, pid_probe=None):
     rows = []
     for index, (pk, label, note) in enumerate(ROW_DEFS):
         own = by_pool.get(pk, [])
+        if pk == dp.CODEX_POOL_KEY and not own:
+            continue
         # BW-WORKER-WIDGET-20261018-S3：两个 CodeBuddy 模型各自独立 1 槽，容量/占用
         # 只按自身 pool_key 计数，绝不合并、绝不跨模型互斥。
         capacity = dp.CAPACITY.get(pk, 0)
@@ -512,6 +517,7 @@ def read_snapshot(store_path=None, *, now=None, pid_probe=None):
             'dispatch_mode_allowed_pools': list(mode_allowed),
             'domestic_total_capacity': dp.DOMESTIC_TOTAL_CAPACITY,
             'domestic_active': domestic_active, 'luna_active': luna_active,
+            'codex_active': codex_active,
             'retired_active': retired_active, 'activity': activity, 'rows': rows}
 
 
@@ -610,7 +616,7 @@ class IdleShutdownController:
             return 'read_failed', None
         try:
             counts = (int(snap['domestic_active']), int(snap['luna_active']),
-                      int(snap['retired_active']))
+                      int(snap['retired_active']), int(snap.get('codex_active', 0)))
         except (KeyError, TypeError, ValueError):
             return 'fields_missing', None
         activity = snap.get('activity')
@@ -1565,7 +1571,8 @@ def run_gui(store_path=None, interval=2.0):
         summary_items = [('mode', f"{dmode.MODE_LABELS.get(_mode, _mode)}档"
                                   + (f'（{_mode_src}）' if _mode_src else ''),
                           _RED if _mode_err else _SUB),
-                         ('total', f'总占用 {total}/{cap}', _FG),
+                         ('total', f'国内占用 {total}/{cap}', _FG)
+                         if snap.get('codex_active') else ('total', f'总占用 {total}/{cap}', _FG),
                          ('run', f"运行 {counts['running']}",
                           _GREEN if counts['running'] else _DIM)]
         # 零项不占位：待核/预留/限额/Luna/其他在途只在非零时按固定顺序出现。
@@ -1576,6 +1583,8 @@ def run_gui(store_path=None, interval=2.0):
         if counts['limited']:
             summary_items.append(('limit', f"限额 {counts['limited']}",
                                   _QUOTA_LIMIT_COLOR))
+        if snap.get('codex_active'):
+            summary_items.append(('codex', f"Codex {snap['codex_active']}/1", _SUB))
         if counts['luna']:
             summary_items.append(('luna', f"Luna {counts['luna']}", _SUB))
         if counts['retired']:

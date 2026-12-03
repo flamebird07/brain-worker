@@ -510,12 +510,11 @@ class SingleModeReadPerAdjudicationTests(_AdjudicationBase):
                 dp.CAPACITY.pop(dp.LUNA_KEY, None)
 
         self.addCleanup(_restore_luna)
-        # 物理总容量 18：按各池真实登记槽位填满，验证 claim-due 的总额守卫与
-        # 同一裁决内只读一次档位。历史/禁用池登记也照常计入真实在途。
+        # 按国内登记槽位填满 18 个名额，含历史/禁用池。Codex 的独立槽不属于此守卫。
         with closing(dp.connect(self.store)) as conn:
             i = 0
             for pool, cap in dp.CAPACITY.items():
-                if not cap:
+                if not cap or pool == dp.CODEX_POOL_KEY:
                     continue
                 runtime, model = pool.split(':', 1)
                 for _ in range(cap):

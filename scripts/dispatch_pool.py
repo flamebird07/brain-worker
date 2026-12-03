@@ -284,6 +284,11 @@ DOMESTIC_TOTAL_CAPACITY = (sum(MAIN_FORCE_CAPACITY.values())
 CAPACITY = {}
 CAPACITY.update(MAIN_FORCE_CAPACITY)
 CAPACITY.update(OVERFLOW_CAPACITY)
+# Explicit-only pool. Its slot and attempts are outside the domestic budget.
+CODEX_RUNTIME = 'codex'
+CODEX_MODEL = 'gpt-6.2-sol'
+CODEX_POOL_KEY = f'{CODEX_RUNTIME}:{CODEX_MODEL}'
+CAPACITY[CODEX_POOL_KEY] = 1
 for _rk in LEGACY_RETIRED_POOL_KEYS:
     CAPACITY[_rk] = 0
 # BW-MANUAL-THREE-MODE-20261023：dispatch_mode 的池名是独立字面量（避免循环依赖），
@@ -920,14 +925,10 @@ def _workspace_busy_reject(task_id, pk, row):
 
 
 def _domestic_active(conn) -> int:
-    """国内总在途保护计数（BW-POOL-SPLIT-20261010-S3 + BW-CLAUDE-DEEPSEEK-S3）：统计**所有
-    非 Luna 的在途 attempt**，含 claude:deepseek-flash 以及仍在途的 retired DeepSeek 与超额
-    旧 Max（迁移债务）。这样即便某个新池按各自容量看似有空位，只要真实总在途已达物理总容量
-    （现为 16），就不会派出超额的国内槽；减少容量不杀
-    老任务，老任务依真实终态自然释放后计数才下降。Luna（救援池、无上限）不计入国内总额。"""
+    """Count domestic attempts, including migration debt from retired pools."""
     row = conn.execute(
-        'SELECT COUNT(*) AS n FROM attempts WHERE pool_key != ? AND state IN (%s)'
-        % ','.join('?' * len(ACTIVE_STATES)), (LUNA_KEY, *ACTIVE_STATES)).fetchone()
+        'SELECT COUNT(*) AS n FROM attempts WHERE pool_key NOT IN (?, ?) AND state IN (%s)'
+        % ','.join('?' * len(ACTIVE_STATES)), (LUNA_KEY, CODEX_POOL_KEY, *ACTIVE_STATES)).fetchone()
     return int(row['n']) if row else 0
 
 
@@ -1515,13 +1516,24 @@ def _domestic_policy(conn, requested_pk, now, executor='auto', eligible=None,
     已知池一律 mode_excluded，unknown 池一律 unknown_pool，Luna 永不启动。
     medium 的国际 Qwen4-Max-Preview 夜间门与 Claude 高峰门、各池容量、权限、工作区保护
     与真实额度诊断继续生效；weak 仅 CN Qwen-3.8-Max 应用上海夜间门。
-    国内真实在途达到物理总容量 18 时拒绝任何新派，旧退役池仍计入总量。
+    国内真实在途达到物理总容量 18 时拒绝国内新派，旧退役池仍计入总量。
+    Codex 只接受显式 executor，使用独立容量。
     """
     mode = dm.normalize_mode(mode) if mode is not None else dm.current_mode()
     if requested_pk == LUNA_KEY:
         return 'luna_disabled', None
     if requested_pk in LEGACY_RETIRED_POOL_KEYS:
         return 'unknown_pool', None
+    if requested_pk == CODEX_POOL_KEY:
+        if executor != CODEX_RUNTIME:
+            return 'executor_conflict', None
+        if not _has_own_capacity(conn, requested_pk):
+            return 'full', None
+        return 'claim', requested_pk
+    if requested_pk.startswith(CODEX_RUNTIME + ':'):
+        return 'unknown_pool', None
+    if executor == CODEX_RUNTIME:
+        return ('executor_conflict' if requested_pk in CAPACITY else 'unknown_pool'), None
     # BW-MANUAL-THREE-MODE-20261023：档位硬策略先于一切容量/时段/回退判断——被本档排除的
     # **已知池**绝不进入任何 claim/routing/fallback 分支，统一 mode_excluded（sent=false、
     # 零占位）。完全未知的组合仍走下方 unknown_pool，绝不把未知冒充成档位排除。
@@ -1531,9 +1543,6 @@ def _domestic_policy(conn, requested_pk, now, executor='auto', eligible=None,
     # 按上海夜间门过滤，不查 availability、历史限额短窗或入口运行时。
     # 请求组合不是队首 → routing_required；队列全满 → full。
     if mode == 'weak':
-        # BW-WEAK-TIER-ENFORCE-20261122-R2（agent 验收发现的两个缺口）：
-        # ① 完全未知的组合（不在 CAPACITY）必须 unknown_pool 拒绝——绝不静默改派队首
-        #   （拼错的模型名不能被队列吞掉）；legacy-retired 已在上方 unknown_pool 拒。
         if requested_pk not in CAPACITY:
             return 'unknown_pool', None
         if _max_window_blocks(requested_pk, now, 'weak'):
@@ -1979,7 +1988,9 @@ def select_and_claim(store_path=None, *, task_id, runtime, model, workspace,
                 return _routing(task_id, pk, target, [why], domestic_full=domestic_full)
             if verdict == 'full':
                 conn.execute('ROLLBACK')
-                if pk == CLAUDE_POOL_KEY:
+                if pk == CODEX_POOL_KEY:
+                    full_reasons = [f'{pk} already holds its only slot']
+                elif pk == CLAUDE_POOL_KEY:
                     full_reasons = [f'{pk} (Claude Code / deepseek-flash) is at its capacity '
                                     f'of {CLAUDE_CAPACITY} — an additional concurrent '
                                     'dispatch to this independent pool is refused and never '
@@ -2154,7 +2165,9 @@ def reserve(store_path=None, *, task_id, runtime, model, workspace, prompt_sha25
                                 domestic_full=_domestic_active(conn) >= DOMESTIC_TOTAL_CAPACITY)
             if verdict == 'full':
                 conn.execute('ROLLBACK')
-                if pk == CLAUDE_POOL_KEY:
+                if pk == CODEX_POOL_KEY:
+                    full_reason = f'{pk} already holds its only slot'
+                elif pk == CLAUDE_POOL_KEY:
                     full_reason = (f'{pk} (Claude Code / deepseek-flash) is at its capacity '
                                    f'of {CLAUDE_CAPACITY} — an additional concurrent '
                                    'dispatch to this independent pool is refused and never '
@@ -2356,6 +2369,7 @@ def consume_for_entry(store_path=None, *, task_id, runtime, model, workspace,
                                            '; the attempt is no longer reserved, so its '
                                            'original state and in-flight placeholder are '
                                            'preserved (no false release)')]}
+                # Codex 精确 claim 属于独立显式池，其他池继续按当前档复核。
                 # BW-MANUAL-THREE-MODE-20261023：消费已预留 token 前按**当前档**裁决——
                 # 该池已被本档排除（strong/medium 的 CodeBuddy/OpenCode/Flash）时，只把
                 # 本 token 的 reserved 安全释放为 start_failed（真实释放自己那份占位、绝不
@@ -2371,8 +2385,9 @@ def consume_for_entry(store_path=None, *, task_id, runtime, model, workspace,
                 custom_max_legacy_reserved = (row['pool_key'] == CN_CUSTOM_MAX_POOL_KEY
                                               and row['pool_key'] in dm.USER_DISABLED_POOL_KEYS
                                               and row['state'] == 'reserved')
-                if row['pool_key'] not in dm.allowed_pools_for_mode(consume_mode) \
-                        and not custom_max_legacy_reserved:
+                if (row['pool_key'] != CODEX_POOL_KEY
+                        and row['pool_key'] not in dm.allowed_pools_for_mode(consume_mode)
+                        and not custom_max_legacy_reserved):
                     cur = conn.execute(
                         "UPDATE attempts SET state='start_failed', "
                         "terminal='start_failed', ended_at_utc=? WHERE token=? "
@@ -4546,7 +4561,8 @@ def _add_claim_args(p):
     p.add_argument('--chat-id', dest='chat_id', default=None)
     p.add_argument('--token', default=None)
     p.add_argument('--executor', default='auto',
-                   choices=['auto', 'qoder', 'zcode', CN_RUNTIME, CODEBUDDY_RUNTIME],
+                   choices=['auto', 'qoder', 'zcode', CN_RUNTIME, CODEBUDDY_RUNTIME,
+                            CODEX_RUNTIME],
                    help='Explicit executor constraint from a trusted brain caller: '
                         'qoder honors a free Qwen4-Max-Preview slot without 1:1 rerouting to '
                         'ZCode; zcode is the authoritative last gate (unavailable → '

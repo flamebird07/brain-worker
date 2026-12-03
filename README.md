@@ -1,12 +1,14 @@
 # brain-worker
 
+**Codex CLI 执行端**独立登记 `codex:gpt-6.2-sol` 1 槽，通过显式授权认领。国内三档 AUTO 仍按下列策略运行。见 [Codex 直连](references/codex-direct.md)。
+
 **2026-12-03 用户指令（当前权威，覆盖本文全部历史口径）**：三档常态 strong **3 池/4 槽**（国际 Qwen4-Max-Preview、Claude、ZCode；全部无时段门）、medium **3 池/4 槽**（同层序，仅国际 Qwen4-Max-Preview 受北京时间 22:00（含）–次日 08:00（不含）夜间门，Claude 受工作日高峰门）、weak **7 池/10 槽**。weak 按优先级推进：① `opencode:deepseek-v4.1-flash-free`；② `cursor:auto`；③ `codebuddy:glm-5.3-flash`；④ `claude:deepseek-flash`；⑤ `zcode:GLM-5.3-Flash`；⑥ `qodercn:Qwen-3.8-Max`；⑦ `qodercn:DeepSeek-Flash`。仅第⑥项 CN Qwen-3.8-Max 受上海时区 22:00（含）–次日 08:00（不含）新派门，其余 weak 池不受该时段门。国际 Qwen4-Max-Preview 容量 **1**，Claude **2**，ZCode GLM-5.3 **1**，Cursor **1**，weak 其余各池按代码登记；CN DeepSeek-Flash 为 **weak-only、容量 2、最低优先级**。国内物理总容量 **18**；`ALL_POOL_KEYS` **12 池、容量和 17**。`opencode-go:hungerg-free`、`qoder:HungerG`、`qodercn:HungerG` 均作为 **0 容量 retired 历史键**保留，用于识别和结算旧在途记录，绝不进入任何新派策略、候选、时段门、限额窗口或浮窗活动行；显式新派返回 `unknown_pool`。`qoder:Sonus` 额外登记 1 槽但不参与任何档位新派；`codebuddy:deepseek-v4.1-flash` 保留 1 槽物理登记但不参与任何档位新派。Qoder CN 入口必须显式指定受支持模型；缺少 `--model` 或请求 `HungerG` 均在零 Popen 前拒绝，绝不静默替换。OpenCode 入口只支持 `--model opencode/deepseek-v4.1-flash-free`（`opencode-go` runtime/executor 已移除）。900 秒限额短窗适用于 `qoder:Qwen4-Max-Preview`。唯一策略数字来源为 `scripts/dispatch_mode.py` 与 `scripts/dispatch_pool.py`。
 
 **2026-11-28 历史指令（已被顶部 2026-12-01 覆盖）**：国际内置 `Qwen4-Max-Preview` 更名为 `HungerG`（`qoder:HungerG`）；CN 同期使用的内置名称后来退役，当前 `qodercn:HungerG` 仅保留为 **0 容量历史键**，不再复述其旧候选、容量、层序或时段资格。当时新增 `opencode-go:hungerg-free`（容量 1），并对三档池集合、层序、容量与时段做过阶段调整；这些历史资格均已被 2026-11-29 覆盖。旧 Qwen4 与 Qwen3.8-Max 键保留 0 容量 legacy-retired 语义，仅供旧在途识别与结算。
 
 **2026-11-27 历史用户指令（已被后续策略覆盖）**：`opencode:glm-5.3-flash-free` 已退役。正式入口和所有档位仅保留 OpenCode 的 `deepseek-v4.1-flash-free`。退役池不显示在浮窗，历史在途继续计入总占用并按原流程结算。当时弱档为 4 池、5 槽，国内总容量为 16；这些数字与资格均仅属该历史时点。此处覆盖下方历史口径。
 
-**弱档顺序（2026-12-01）**：OpenCode DeepSeek → CodeBuddy GLM → Claude → ZCode GLM-5.3-Flash → Qoder CN Qwen-3.8-Max → Qoder CN DeepSeek-Flash。浮窗按同一顺序显示活动池；其中 Qwen-3.8-Max 仅上海夜间可新派，白天跳过。HungerG 三键仅保留历史在途识别，不作为活动行。
+**弱档顺序（2026-12-03）**：OpenCode DeepSeek → Cursor auto → CodeBuddy GLM → Claude → ZCode GLM-5.3-Flash → Qoder CN Qwen-3.8-Max → Qoder CN DeepSeek-Flash。浮窗按同一顺序显示活动池；其中 Qwen-3.8-Max 仅上海夜间可新派，白天跳过。HungerG 三键仅保留历史在途识别，不作为活动行。
 
 **2026-11-14 当前权威：BW-MAC-COMPAT-20261114（macOS 兼容性，S1/S2）**。本仓库在 macOS（darwin/arm64，实测 ZCode 桌面 3.18.2 + ChatGPT 桌面端）上完成兼容性开发：
 
@@ -141,9 +143,9 @@ Skill 使用与执行派发分别记录：`brain_worker=used/not-used`；外部�
 
 目标仍是 GPT 主脑负责必要推导、规划与验收，国内执行器承担具体执行，以节省 GPT 额度。用户在本机并行推进的多条链路（例如某业务任务与 brain-worker/CodeBuddy 修复链路）经父线程互传已验证结果，业务不等待适配器修复；具体的任务标识与台账路径由用户当次指定，本仓库不固化任何单一任务、目录或授权。
 
-用户指定的业务任务顺序（2026-10-08 初版；2026-10-11 改为主力层序；2026-10-17 增补 CodeBuddy 精确模型；2026-10-19 BW-LIMIT30-20261019-S3 覆盖 GLM 证据门）：小范围只读定位一类任务若选 WorkBuddy 或 CodeBuddy 旧模型，则生成完整可复制提示词由客户人工交外部 Agent，不再从入口直接派发；`codebuddy:deepseek-v4.1-flash` 仅保留物理登记，不参与任何档位新派。按当前档位层序作主路径（strong/medium：国际 Qwen4-Max-Preview > Claude > ZCode；weak：OpenCode DeepSeek > `codebuddy:glm-5.3-flash` > Claude > ZCode GLM-5.3-Flash > Qoder CN Qwen-3.8-Max（仅上海夜间）> Qoder CN DeepSeek-Flash；旧跨层 1:1 轮换属历史口径、已被覆盖），明确 executor+model 授权组合优先；GLM 为 weak 第 2 层（OpenCode DeepSeek 之后、Claude 之前），自 BW-WORKER-WIDGET-20261018-S3 起使用独立 1 槽（不与 deepseek 共享名额）；BW-LIMIT30-20261019-S3 起 GLM 与 DeepSeek 额度独立，不再要求当轮 DeepSeek 真实失败或限额证据。ZCode/Qoder 的模型按各自档案与授权核对。切换先确认原调用终态，或明确停止并核对副作用；未知状态先查，不把"立即接续"变成同一目标的重复在途派发。成功与失败的原件保留。历史曾由独立 CodeBuddy CLI 用旧 GLM 5.3 Flash 先做定位、故障后 ZCode 接续；该历史形状仅存档。
+用户指定的业务任务顺序（2026-10-08 初版；2026-10-11 改为主力层序；2026-10-17 增补 CodeBuddy 精确模型；2026-10-19 BW-LIMIT30-20261019-S3 覆盖 GLM 证据门）：小范围只读定位一类任务若选 WorkBuddy 或 CodeBuddy 旧模型，则生成完整可复制提示词由客户人工交外部 Agent，不再从入口直接派发；`codebuddy:deepseek-v4.1-flash` 仅保留物理登记，不参与任何档位新派。按当前档位层序作主路径（strong/medium：国际 Qwen4-Max-Preview > Claude > ZCode；weak：OpenCode DeepSeek > Cursor auto > `codebuddy:glm-5.3-flash` > Claude > ZCode GLM-5.3-Flash > Qoder CN Qwen-3.8-Max（仅上海夜间）> Qoder CN DeepSeek-Flash；旧跨层 1:1 轮换属历史口径、已被覆盖），明确 executor+model 授权组合优先；GLM 为 weak 第 2 层（OpenCode DeepSeek 之后、Claude 之前），自 BW-WORKER-WIDGET-20261018-S3 起使用独立 1 槽（不与 deepseek 共享名额）；BW-LIMIT30-20261019-S3 起 GLM 与 DeepSeek 额度独立，不再要求当轮 DeepSeek 真实失败或限额证据。ZCode/Qoder 的模型按各自档案与授权核对。切换先确认原调用终态，或明确停止并核对副作用；未知状态先查，不把"立即接续"变成同一目标的重复在途派发。成功与失败的原件保留。历史曾由独立 CodeBuddy CLI 用旧 GLM 5.3 Flash 先做定位、故障后 ZCode 接续；该历史形状仅存档。
 
-执行端角色（2026-10-07 用户补充，2026-10-08 更新，2026-10-17 增补 CodeBuddy 精确模型，2026-10-19 BW-LIMIT30-20261019-S3 覆盖 GLM 证据门；现行 2026-12-01 档位层序见上，旧静态层序仅属历史）：本机未另行指定执行者时按当前档位层序路由（strong/medium：国际 Qwen4-Max-Preview > `claude:deepseek-flash` > `zcode:GLM-5.3`；weak：OpenCode DeepSeek > `codebuddy:glm-5.3-flash` > Claude > ZCode GLM-5.3-Flash > Qoder CN Qwen-3.8-Max（仅上海夜间）> Qoder CN DeepSeek-Flash；旧跨层 1:1 轮换属历史口径、已被覆盖）（用户付费套餐，用户反馈有额度且速度快，未独立核实账单或剩余额度）、明确 executor+model 授权组合优先，当前候选耗尽时按档位与当轮失败记录重新规划，绝不使用已退役的两区 Flash 兜底；Qoder 沿用其既有入口配置，不覆盖配置、不新增或替换模型，也不重复询问模型名称；用户反馈当前活动无消耗，尚未独立核实，不当作免费事实。明确用户选择与在途任务不替换：选择变更只应用于验收后的下一轮。GPT 主脑可做规划、推理、确定性输入准备和独立验收；GPT/Luna 工程实施须用户事先明确同意，不自动代做。外派被授权校验、自动审批或环境限制拦住时报告原拒绝，不改成 GPT 代做，也不换执行器或其他入口绕过；普通已终态执行失败是否兜底，按已授权顺序决定。WorkBuddy 与 CodeBuddy 其它旧模型不再直接派发，只做提示词人工转交；`codebuddy:deepseek-v4.1-flash` 不参与新派，`codebuddy:glm-5.3-flash` 为 weak 层2、独立额度补位（不再要求当轮 DeepSeek 限额证据，BW-LIMIT30-20261019-S3）。历史 Flash-only 模型口径仅适用于旧 CodeBuddy 直连档案，不强制其他执行端切换 Flash。
+执行端角色（2026-10-07 用户补充，2026-10-08 更新，2026-10-17 增补 CodeBuddy 精确模型，2026-10-19 BW-LIMIT30-20261019-S3 覆盖 GLM 证据门；现行 2026-12-03 档位层序见上，旧静态层序仅属历史）：本机未另行指定执行者时按当前档位层序路由（strong/medium：国际 Qwen4-Max-Preview > `claude:deepseek-flash` > `zcode:GLM-5.3`；weak：OpenCode DeepSeek > Cursor auto > `codebuddy:glm-5.3-flash` > Claude > ZCode GLM-5.3-Flash > Qoder CN Qwen-3.8-Max（仅上海夜间）> Qoder CN DeepSeek-Flash；旧跨层 1:1 轮换属历史口径、已被覆盖）（用户付费套餐，用户反馈有额度且速度快，未独立核实账单或剩余额度）、明确 executor+model 授权组合优先，当前候选耗尽时按档位与当轮失败记录重新规划，绝不使用已退役的两区 Flash 兜底；Qoder 沿用其既有入口配置，不覆盖配置、不新增或替换模型，也不重复询问模型名称；用户反馈当前活动无消耗，尚未独立核实，不当作免费事实。明确用户选择与在途任务不替换：选择变更只应用于验收后的下一轮。GPT 主脑可做规划、推理、确定性输入准备和独立验收；GPT/Luna 工程实施须用户事先明确同意，不自动代做。外派被授权校验、自动审批或环境限制拦住时报告原拒绝，不改成 GPT 代做，也不换执行器或其他入口绕过；普通已终态执行失败是否兜底，按已授权顺序决定。WorkBuddy 与 CodeBuddy 其它旧模型不再直接派发，只做提示词人工转交；`codebuddy:deepseek-v4.1-flash` 不参与新派，`codebuddy:glm-5.3-flash` 为 weak 层3、独立额度补位（不再要求当轮 DeepSeek 限额证据，BW-LIMIT30-20261019-S3）。历史 Flash-only 模型口径仅适用于旧 CodeBuddy 直连档案，不强制其他执行端切换 Flash。
 
 牛马修复链路按错误证据是否到达分级处置，不预设“当前没有新报告”这一状态：若本阶段确有新的真实错误证据，据其定位适配器/Skill 缺口，在独立范围内准备、验收后经父线程反馈；若此刻尚无新的错误报告，则等待父线程转交，不凭历史 429 或猜测重跑测试，不重复调用适用任务，也不修改适用任务占用的文件、工作区或运行对象。修复仅针对报告所证实的适配器/Skill 缺口；双方成果互推，但不把一方未验收状态当作另一方成功基线。
 
@@ -153,7 +155,7 @@ Skill 使用与执行派发分别记录：`brain_worker=used/not-used`；外部�
 
 **历史（2026-10-07 用户指定，已被 BW-CODEBUDDY-MAIN-S3 与 BW-CODEBUDDY-GLM-FALLBACK-20261018 取代）：** 当时 CodeBuddy 直连曾整体退休为 human-relay only，后续测试曾选旧 GLM 5.3 Flash；这些旧调用形状不再代表当前直连规则。
 
-**当前（2026-12-01）：** `codebuddy:deepseek-v4.1-flash` 物理登记 1 槽，但 BW-WEAK-RESTRUCTURE-20261116 起三档均不参与新派；`codebuddy:glm-5.3-flash` 为**弱档层=2**（OpenCode DeepSeek 之后、Claude 之前），自 BW-WORKER-WIDGET-20261018-S3 起使用**独立物理 1 槽**（不与 deepseek 共享名额）。**BW-LIMIT30-20261019-S3 覆盖旧证据门：GLM 与 deepseek 额度独立，缺省候选即含 GLM，规划/正式入口/池不再要求当轮 DeepSeek 限额证据；授权集合含精确 GLM 即可参与。** 其它旧模型与 WorkBuddy 仍人工转交。此口径不证明免费、后端身份或调用必然成功。
+**当前（2026-12-03）：** `codebuddy:deepseek-v4.1-flash` 物理登记 1 槽，但 BW-WEAK-RESTRUCTURE-20261116 起三档均不参与新派；`codebuddy:glm-5.3-flash` 为**弱档层=3**（Cursor 之后、Claude 之前），自 BW-WORKER-WIDGET-20261018-S3 起使用**独立物理 1 槽**（不与 deepseek 共享名额）。**BW-LIMIT30-20261019-S3 覆盖旧证据门：GLM 与 deepseek 额度独立，缺省候选即含 GLM，规划/正式入口/池不再要求当轮 DeepSeek 限额证据；授权集合含精确 GLM 即可参与。** 其它旧模型与 WorkBuddy 仍人工转交。此口径不证明免费、后端身份或调用必然成功。
 
 主脑负责理解需求、确认项目路径和授权边界、拆分当前阶段、审查风险、验收证据并决定下一步。大量代码阅读、批量修改、测试、迁移、审计和其他耗时执行工作交给执行 Agent——`human-relay` 下由用户转发提示词给外部桌面 Agent，`api-direct` 下由主脑经用户配置的受控工具下发任务。Luna 已删除并强制禁用，任何旧档案、历史成功或等待状态都不构成调用授权，也不替代本机外部执行。
 
@@ -172,7 +174,7 @@ cp config.yaml.example config.yaml   # 仅 Linux 场景选择主脑、或需调�
 
 - 外部执行方式 2 选 1：`human-relay`（默认，零 API 配置：主脑生成提示词，用户转发给外部桌面 Agent）/ `api-direct`（主脑经用户显式配置的受控工具下发；未配置时不得启用；显式选择后缺配置则报告未就绪，不静默回退；仓库不含通用调度器；已有 Qoder CLI 专项直连入口，见下方）。Luna 已删除并强制禁用，不属于任何执行方式。
 - 台账后端 2 选 1：`local`（默认，本地 JSONL，纯标准库零配置，开箱即用）/ `feishu`（可选，需自建飞书应用与表格，见 SKILL.md“飞书后端接入（可选）”）。
-- Codex CLI 当主脑时，用 `codex exec` 加载本 skill，按 `config.yaml` 的 dispatch 命令下发任务；不得以 Codex 子 Agent 冒充外部执行；Luna 原生执行须按当前宿主工具、授权与审批单独核对。
+- **Codex CLI 当主脑**：将本仓库作为 `brain-worker` 技能放在 `~/.agents/skills/` 下，或在项目的 `.agents/skills/` 下安装。启动 `codex` 后输入 `$brain-worker` 和任务。非交互模式可用 `codex exec '$brain-worker 请先做本机派工入口预检'`。派工仍须核对本轮授权和实际接收方。
 
 ## 核心规则
 
