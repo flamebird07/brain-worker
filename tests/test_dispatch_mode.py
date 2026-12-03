@@ -620,9 +620,9 @@ class SonusRemoved20261115Tests(_AdjudicationBase):
                 "reserved_at_utc, started_at_utc) VALUES(?,?,?,?,?,?,?,?)",
                 ('sonus-run-tok', 'se2', 'qoder', 'Sonus',
                  dp.SONUS_POOL_KEY, 'running', dp._iso(T0), dp._iso(T0)))
-        conn = dp.connect(self.store)
-        self.assertEqual(dp._domestic_active(conn), 1)
-        self.assertEqual(dp._count_active(conn, SONUS_KEY), 1)
+        with closing(dp.connect(self.store)) as conn:
+            self.assertEqual(dp._domestic_active(conn), 1)
+            self.assertEqual(dp._count_active(conn, SONUS_KEY), 1)
         # 自然终态结算照常（reserved CAS 取消路径真实释放）。
         finish = dp.finish(self.store, token='sonus-run-tok',
                            terminal='cancelled', now=T0)
@@ -756,7 +756,8 @@ class Qwen4RenameLegacyCompatTests(_AdjudicationBase):
         finish = dp.finish(self.store, token='legacy-run',
                            terminal='cancelled', now=T0)
         self.assertTrue(finish.get('released'), finish)
-        self.assertEqual(dp._domestic_active(dp.connect(self.store)), 17)
+        with closing(dp.connect(self.store)) as conn:
+            self.assertEqual(dp._domestic_active(conn), dp.DOMESTIC_TOTAL_CAPACITY)
 
     def test_custom_max_weak_night_identity_preserved(self):
         # Qwen Max 为 中档全天与弱档夜间池；规划阶段已确定精确池时按计划原子预留，
