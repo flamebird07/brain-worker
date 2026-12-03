@@ -139,9 +139,10 @@ def main() -> int:
     check('build_argv from isolated entry config equals worker fixture',
           qd.build_argv(qd.load_entry_config(entry_file), round01['workspace'],
                         round01['model_requested'], round01['tools'], None) == worker_args)
-    check('International HungerG uses official hmodel transport id',
-          qd.resolve_qoder_model_id('HungerG') == 'hmodel'
-          and qd.build_argv(cfg, str(RUN_DIR), 'HungerG', 'Read', None)[8] == 'hmodel')
+    check('International Qwen4-Max is passed without a suffix',
+          qd.DEFAULT_MODEL == 'Qwen4-Max'
+          and qd.resolve_qoder_model_id('Qwen4-Max') == 'Qwen4-Max'
+          and qd.build_argv(cfg, str(RUN_DIR), 'Qwen4-Max', 'Read', None)[8] == 'Qwen4-Max')
     check('native and Node CLI daemon launch shapes',
           qd.build_daemon_argv({'cli': '/abs/qoder'}) == ['/abs/qoder', '--sdk']
           and qd.build_daemon_argv({'node': cfg['node'], 'qodercli': cfg['qodercli']})
@@ -202,7 +203,7 @@ def main() -> int:
         # 跨会话并发容量池隔离：每次回放用各自全新的临时 store，绝不读写真实
         # ~/.brain-worker 池；空池下主力 Qwen4-Max 直接放行，不受 1:1 轮换历史影响。
         mode_file = RUN_DIR / 'dispatch-mode.json'
-        mode_file.write_text(json.dumps({'mode': 'medium'}), encoding='utf-8')
+        mode_file.write_text(json.dumps({'mode': 'strong'}), encoding='utf-8')
         env['BRAIN_WORKER_DISPATCH_MODE_FILE'] = str(mode_file)
         store_path = RUN_DIR / f'dispatch-{uuid.uuid4().hex}.sqlite3'
         store_paths.append(store_path)

@@ -268,7 +268,7 @@ def main() -> int:
         env['STUB_REPORT_FILE'] = str(reportp)
         # 并发容量池隔离：每个 out 用各自全新的临时 store，绝不读写真实 ~/.brain-worker 池。
         mode_file = RUN_DIR / 'dispatch-mode.json'
-        mode_file.write_text(json.dumps({'mode': 'medium'}), encoding='utf-8')
+        mode_file.write_text(json.dumps({'mode': 'strong'}), encoding='utf-8')
         env['BRAIN_WORKER_DISPATCH_MODE_FILE'] = str(mode_file)
         env['BRAIN_WORKER_DISPATCH_STORE'] = str(
             RUN_DIR / ('dispatch-' + Path(out_dir).name + '.sqlite3'))
