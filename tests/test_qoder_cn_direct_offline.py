@@ -513,10 +513,11 @@ class CnMainWriteRuleRefusalTests(_NoPopen):
                 for pk in ordered[:ordered.index('qodercn:DeepSeek-Flash')]:
                     runtime, model = pk.split(':', 1)
                     for index in range(qd.dp.capacity_for(pk)):
+                        task = f'fill-{runtime}-{model}-{index}'
                         result = qd.dp.reserve(
-                            str(self.tmp / 'pool.sqlite3'), task_id=f'fill-{pk}-{index}',
+                            str(self.tmp / 'pool.sqlite3'), task_id=task,
                             runtime=runtime, model=model,
-                            workspace=str(ws / f'fill-{pk}-{index}'),
+                            workspace=str(ws / task),
                             prompt_sha256='p', executor='auto',
                             now=datetime.now(timezone.utc), _preclaim=False)
                         self.assertTrue(result.get('reserved') or result.get('allowed') or

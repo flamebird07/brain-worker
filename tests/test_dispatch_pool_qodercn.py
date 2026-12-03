@@ -140,7 +140,7 @@ class _Store(unittest.TestCase):
                     break
                 while self.active(pk) < dp.capacity_for(pk):
                     runtime, model = pk.split(':', 1)
-                    task = f'above-{pk}-{self.active(pk)}'
+                    task = f'above-{runtime}-{model}-{self.active(pk)}'
                     out = dp.select_and_claim(
                         self.store, task_id=task, runtime=runtime, model=model,
                         workspace=self.ws(task), prompt_sha256='p', executor=runtime,
