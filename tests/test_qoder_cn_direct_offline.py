@@ -825,7 +825,7 @@ class MainForceLimitRealEntryTests(_NoPopen):
             for pk in higher:
                 runtime, model = pk.split(':', 1)
                 for index in range(qd.dp.capacity_for(pk)):
-                    task_id = f'fill-{self._fill_sequence}-{pk}-{index}'
+                    task_id = f'fill-{self._fill_sequence}-{runtime}-{model}-{index}'
                     result = qd.dp.reserve(
                         self.store, task_id=task_id, runtime=runtime,
                         model=model, workspace=self._ws(task_id),
