@@ -94,7 +94,7 @@ class _PoolBase(unittest.TestCase):
                 'INSERT INTO attempts(token, task_id, runtime, model, pool_key, state, '
                 'reserved_at_utc, workspace, prompt_sha256) VALUES(?,?,?,?,?,?,?,?,?)',
                 (token, task_id, runtime, model, pool, state, dp._iso(T0),
-                 workspace, prompt_sha256))
+                 dp._norm_workspace(workspace), prompt_sha256))
             conn.execute('PRAGMA journal_mode=DELETE')
 
     def _scope(self, task_id):
