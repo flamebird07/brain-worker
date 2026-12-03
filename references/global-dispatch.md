@@ -2,20 +2,19 @@
 
 ## Codex 显式认领
 
-`codex:gpt-6.2-sol` 在共享 SQLite 容量库独立登记 1 槽。规划使用用户明确授权的 `fixed`，底层认领使用 `--executor codex`。该槽独立于国内 18 槽，与国内池共用任务去重、工作区单写和终态释放。见 [Codex 直连](codex-direct.md)。
+`codex:gpt-6.2-sol` 在共享 SQLite 容量库独立登记 1 槽。规划使用用户明确授权的 `fixed`，底层认领使用 `--executor codex`。该槽独立于国内 17 槽，与国内池共用任务去重、工作区单写和终态释放。见 [Codex 直连](codex-direct.md)。
 
-## 2026-12-03 权威策略（覆盖后文全部历史）
+## 当前派工策略
 
-以下为当前唯一策略口径；后文所有旧池数、槽数、层序、容量、退役/禁用资格说法均为历史档案，不构成现行规则。策略数字以 `scripts/dispatch_mode.py` 与 `scripts/dispatch_pool.py` 为准。
+**2026-12-04 派工策略（Windows 与 macOS 共用）**。强档独立配置，3 池/4 槽，顺序为 Qoder 国际 Qwen4-Max → Claude Code → ZCode GLM-5.4，全天可派。中档与弱档共用 7 池/9 槽，顺序为 OpenCode DeepSeek → Cursor auto → CodeBuddy GLM → Claude Code → ZCode GLM-5.3-Flash → Qoder CN Qwen-3.8-Max → Qoder CN DeepSeek-Flash。中档直接沿用弱档候选、层序与容量，全天可派。弱档按北京时间，Claude Code 在工作日 09:00–12:00 和 14:00–18:00 暂停新派，Qoder CN Qwen-3.8-Max 仅 22:00（含）至次日 08:00（不含）可新派。Qwen-3.8-Max 在中档和弱档共用 1 槽，国内物理容量为 17 槽。Windows 和 macOS 的派工入口与浮窗统一读取 `scripts/dispatch_mode.py`，在各自主机保存当前档位。
+
+**模型名称**。强档使用精确池键 `qoder:Qwen4-Max` 和 `zcode:GLM-5.4`。旧池键 `qoder:Qwen4-Max-Preview` 和 `zcode:GLM-5.3` 用于历史在途的识别与结算。
 
 - **HungerG 全部退出档位**：`opencode-go:hungerg-free`、`qoder:HungerG`、`qodercn:HungerG` 均为 **0 容量 legacy-retired**，不参与 AUTO/候选/时段门/限额；显式新派一律 `unknown_pool`，旧在途仍计数结算。
-- **strong：3 池/4 槽**。`qoder:Qwen4-Max-Preview` 层1（1 槽），`claude:deepseek-flash` 层2（2 槽），`zcode:GLM-5.3` 层3（1 槽）；全部无时段门。`qoder:Sonus` 仍登记但禁用。
-- **medium：3 池/4 槽**。层序同 strong；国际 `qoder:Qwen4-Max-Preview` 受北京时间 22:00（含）–次日 08:00（不含）夜间门，Claude 保留工作日高峰门，ZCode 无时段门。
-- **weak：7 池/10 槽，纯优先级队列**。优先级依次为：① `opencode:deepseek-v4.1-flash-free`（1 槽）；② `cursor:auto`（1 槽，BW-CURSOR-CLI-20261203）；③ `codebuddy:glm-5.3-flash`（1 槽）；④ `claude:deepseek-flash`（2 槽）；⑤ `zcode:GLM-5.3-Flash`（1 槽）；⑥ `qodercn:Qwen-3.8-Max`（2 槽，仅上海时区 22:00–08:00 新派门）；⑦ `qodercn:DeepSeek-Flash`（2 槽）。除 CN Qwen-3.8-Max 夜间门外，weak 无其它时段门。
-- **容量**：`DOMESTIC_TOTAL_CAPACITY`=**18**；`ALL_POOL_KEYS` **12 个唯一键、容量和 17**；weak 容量和 10。
-- **Qoder 入口**：默认/可用模型为 `Qwen4-Max-Preview`；`QODER_TRANSPORT_MODEL_IDS={}`（不再有 hmodel 映射）；CN 内置白名单 `(Qwen4-Max-Preview, Qwen3.8-Flash, QoDuck)`；HungerG 不再被 CN/国际接受为新派模型。
+- **容量**。国内登记 17 槽，`ALL_POOL_KEYS` 12 个键、容量合计 16。中档和弱档共用 7 池/9 槽，CN 自定义 Qwen-3.8-Max 占 1 槽。
+- **Qoder 入口**：国际默认模型为 `Qwen4-Max`；`QODER_TRANSPORT_MODEL_IDS={}`（不再有 hmodel 映射）；CN 内置白名单 `(Qwen4-Max-Preview, Qwen3.8-Flash, QoDuck)`；HungerG 不再被 CN/国际接受为新派模型。
 - **OpenCode 入口**：`opencode_direct.MODELS=('deepseek-v4.1-flash-free',)`，argv 只有 `--model opencode/deepseek-v4.1-flash-free`；`opencode-go` runtime/executor 已移除。
-- **Cursor 入口（BW-CURSOR-CLI-20261203）**：`cursor_direct.MODELS=('auto',)`，argv 为 `-p --force --trust --model auto --output-format stream-json`，任务正文只走 stdin；沿用本机既有登录，不复制/不输出凭据；精确 1 槽、weak 层2、无时段门、无付费回退。
+- **Cursor 入口（BW-CURSOR-CLI-20261203）**：`cursor_direct.MODELS=('auto',)`，argv 为 `-p --force --trust --model auto --output-format stream-json`，任务正文只走 stdin；沿用本机既有登录，不复制/不输出凭据；精确 1 槽、中档和弱档第 2 位、无时段门、无付费回退。
 - **Qoder CN 入口硬约束**：必须显式指定受支持 `--model`；缺少 `--model` 或请求 `HungerG` 均在 Popen 前零派发拒绝，绝不静默替换为其他模型。
 - **限额短窗**：900 秒只读短窗只适用于 `qoder:Qwen4-Max-Preview`；旧 HungerG 键不可落标。
 - **排除与不变项**：Qoder 桌面宿主排除集完整为 `qodercn:Qwen-3.8-Max`、`qodercn:DeepSeek-Flash`、`zcode:GLM-5.3`、`qoder:Sonus`；任何 retired 历史键（含 HungerG 三键）均不得加入。`qoder:Sonus` 仍全档去除新派，`codebuddy:deepseek-v4.1-flash` 仍不参与任何档位新派。容量、权限、工作区、unknown 在途保护与失败轮转照旧；切档不追杀、不改派、不假释放既有任务。
@@ -26,7 +25,7 @@
 
 ### 规划、认领与同轮重试
 
-- `stage_selection.py --claim` 按与只读预览相同的授权、能力和档位规则选出精确池。弱档在
+- `stage_selection.py --claim` 按与只读预览相同的授权、能力和档位规则选出精确池。中档和弱档在
   本任务有效候选集内按优先级选取；认领事务复核档位、容量、任务去重和工作区占用。
   原始 `reserve` 和无票据的入口保留全局队列策略。
 - 先预览再认领时，把预览回执的 `engine_revision` 用 `--expected-engine-revision`
@@ -44,7 +43,6 @@
 
 **2026-11-16 历史：BW-WEAK-RESTRUCTURE-20261116（用户明确指令；其弱档池数、槽数、层序与容量均已被顶部 2026-12-01 覆盖）**。弱档重构四项：① 全部 Qoder 池（`qodercn:Qwen4-Max-Preview`、`qoder:Qwen4-Max-Preview`、`qoder:Qwen3.8-Flash`、`qodercn:Qwen3.8-Flash`）从弱档移除，weak 一律 `mode_excluded`（sent=false、零新占位、绝不静默换模型）；② 弱档 ZCode 只用 **`zcode:GLM-5.3-Flash`**（新独立池键、容量 1、无时段门，已入 MAIN_FORCE_POOLS/KEYS——executor='zcode' 精确请求与 AUTO 均可达；与 strong/medium 的 `zcode:GLM-5.3` 各自独立 1 槽互不占位，物理总容量 16→**17**）；③ **Claude Code 调到弱档倒数第二**（层=3，保留工作日高峰门）；④ **`codebuddy:deepseek-v4.1-flash` 从弱档移除**（自此无任何档位可新派，登记保留）。当时弱档 **5 池/6 槽**，层序：两 OpenCode 免费模型=1 > CodeBuddy GLM=2 > Claude=3 > ZCode GLM-5.3-Flash=4；弱档为**纯优先级队列**（BW-WEAK-TIER-ENFORCE-20261122：只看层序与空位，不参照 availability/限额短窗/时段门/executor 冲突/入口运行时；请求组合不是队首 → routing_required 到队首，绝不跳队直派 zcode），无任何时段门。两区 Flash 兜底（`_flash_fallback_or_full`）在所有档位均为 mode_excluded——「主力满→Flash 兜底」机制随本决策退役。浮窗：当时 weak 空闲显示 5 池，被移出池有真实在途遗留时整行保留标「本档不参与」；当时总占用显示 x/17。
 
-**强档优先级（2026-12-01）**：国际 `qoder:Qwen4-Max-Preview` 第一，其次 Claude，最后 ZCode。中档层序相同但仅国际 Qwen4-Max-Preview 受北京时间夜间门、Claude 受高峰门；强档全部无时段门。HungerG 三键（`opencode-go:hungerg-free`、`qoder:HungerG`、`qodercn:HungerG`）均 0 容量 retired，不参与强档或浮窗活动行。
 
 **2026-11-15 历史：BW-QWEN4-SONUS-REMOVE-20261115（Sonus 全档去除新派仍有效，其余池数/容量口径已被顶部 2026-12-01 覆盖）**。`qoder:Sonus` 从 strong/medium/weak **所有档位**去除新派（`SONUS_TEMP_DISABLED = True` 持久事实；AUTO/显式 reserve/select/consume/claim-due/正式入口一律 `mode_excluded`；遗留 reserved 不再放行 consume，安全释放 start_failed；running/unknown 在途不追杀、不假释放，继续安全计数与结算；浮窗三档空闲整行隐藏）。两个 Qoder 内置 Max 官方显示名改为 **Qwen4-Max-Preview**（`qoder:Qwen4-Max-Preview` / `qodercn:Qwen4-Max-Preview`，SDK argv 与池键同字面串）；旧池键 `qoder:Qwen3.8-Max` / `qodercn:Qwen3.8-Max` 以 0 容量降为 legacy-retired（不接新派、绝不映射到新池，在途照常计数与自然终态结算）。带短横线的 `qodercn:Qwen-3.8-Max` 仍为独立已禁用自定义池，历史身份与禁用语义不变。本段覆盖本文及更早各段中一切 Sonus 新派资格与「Qwen3.8-Max（经 2026-11-15 批量改名同步显示为 Qwen4-Max-Preview）」的现行表述；历史段落仅作存档。
 

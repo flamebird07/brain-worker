@@ -39,7 +39,7 @@ def _plan(**over):
     g = _grants()
     plan = {
         'task_id': 'T01', 'stage': 'S-1', 'runtime': 'qoder',
-        'model': 'Qwen4-Max-Preview', 'workspace': 'C:\\ws\\T01',
+        'model': 'Qwen4-Max', 'workspace': 'C:\\ws\\T01',
         'cwd': 'C:\\ws\\T01', 'prompt_sha256': 'a' * 64,
         'grants': {'edits': g['edits'], 'bash': g['bash'], 'read_dirs': g['read_dirs']},
         'tool_visibility': g['tool_visibility'], 'visible_tools': g['visible_tools'],
@@ -54,7 +54,7 @@ def _plan(**over):
 def _actual(**over):
     actual = {
         'task_id': 'T01', 'stage': 'S-1', 'runtime': 'qoder',
-        'model': 'Qwen4-Max-Preview', 'workspace': 'C:\\ws\\T01',
+        'model': 'Qwen4-Max', 'workspace': 'C:\\ws\\T01',
         'cwd': 'C:\\ws\\T01', 'prompt_sha256': 'a' * 64,
         'argv': ['node', 'cli', '-p'], 'shell': False,
         'grants': _grants(),
@@ -244,11 +244,11 @@ class ControlledFileProfileTests(unittest.TestCase):
 
     def _bundle(self, edit_rules=('Edit(a.txt)',)):
         g = _grants(rules=('Read', 'Write', *edit_rules), tools=('Read', 'Write', 'Edit'))
-        plan = _plan(runtime='zcode', model='GLM-5.3', workspace=str(self.ws), cwd=str(self.ws),
+        plan = _plan(runtime='zcode', model='GLM-5.4', workspace=str(self.ws), cwd=str(self.ws),
                      grants={'edits': g['edits'], 'bash': g['bash'], 'read_dirs': g['read_dirs']},
                      tool_visibility=g['tool_visibility'], visible_tools=g['visible_tools'],
                      allowed_tools=g['allowed_tools'], disallowed_tools=g['disallowed_tools'])
-        actual = _actual(runtime='zcode', model='GLM-5.3', workspace=str(self.ws),
+        actual = _actual(runtime='zcode', model='GLM-5.4', workspace=str(self.ws),
                          cwd=str(self.ws), grants=g,
                          file_scope=self.norm, file_scope_sha256=self.sha)
         return plan, actual
@@ -290,11 +290,11 @@ class ControlledFileProfileTests(unittest.TestCase):
     def test_mixed_edit_bash_still_capability_refused(self):
         g = _grants(rules=('Read', 'Edit(a.txt)', 'Bash(python -V)'),
                     tools=('Read', 'Write', 'Edit', 'Bash'))
-        plan = _plan(runtime='zcode', model='GLM-5.3', workspace=str(self.ws), cwd=str(self.ws),
+        plan = _plan(runtime='zcode', model='GLM-5.4', workspace=str(self.ws), cwd=str(self.ws),
                      grants={'edits': g['edits'], 'bash': g['bash'], 'read_dirs': g['read_dirs']},
                      tool_visibility=g['tool_visibility'], visible_tools=g['visible_tools'],
                      allowed_tools=g['allowed_tools'], disallowed_tools=g['disallowed_tools'])
-        actual = _actual(runtime='zcode', model='GLM-5.3', workspace=str(self.ws),
+        actual = _actual(runtime='zcode', model='GLM-5.4', workspace=str(self.ws),
                          cwd=str(self.ws), grants=g,
                          file_scope=self.norm, file_scope_sha256=self.sha)
         r = ec.preflight(plan, actual)
@@ -793,7 +793,7 @@ class AdapterDispatchPlanTests(unittest.TestCase):
         g = _grants(rules=allowed, tools=('Read',))
         plan = {
             'task_id': 'TP', 'stage': self.stage, 'runtime': 'qoder',
-            'model': 'Qwen4-Max-Preview', 'workspace': str(self.ws), 'cwd': str(self.ws),
+            'model': 'Qwen4-Max', 'workspace': str(self.ws), 'cwd': str(self.ws),
             'prompt_sha256': _sha(prompt.read_bytes()),
             'grants': {'edits': g['edits'], 'bash': g['bash'],
                        'read_dirs': g['read_dirs']},
@@ -813,7 +813,7 @@ class AdapterDispatchPlanTests(unittest.TestCase):
         env['BRAIN_WORKER_DISPATCH_STORE'] = str(self.ws / 'dispatch-pool.sqlite3')
         plan = json.loads(Path(plan_path).read_text(encoding='utf-8'))
         # BW-HUNGERG-REMOVE-20261201：计划链路测试与档位无关，固定 strong 档真实 claim
-        # （Qwen4-Max-Preview 在 strong 无门）。
+        # （Qwen4-Max 在 strong 无门）。
         with dispatch_mode('strong'):
             claim = dp.reserve(
                 env['BRAIN_WORKER_DISPATCH_STORE'], task_id=plan['task_id'],
@@ -832,7 +832,7 @@ class AdapterDispatchPlanTests(unittest.TestCase):
         for rule in allowed:
             cmd += ['--allowed-tools', rule]
         # BW-HUNGERG-REMOVE-20261201：子进程 consume_for_entry 也读档位文件——env
-        # 必须在 with 内刷新，否则子进程仍拿弱档路径把 Qwen4-Max-Preview 拒成 mode_excluded。
+        # 必须在 with 内刷新，否则子进程仍拿弱档路径把 Qwen4-Max 拒成 mode_excluded。
         with dispatch_mode('strong'):
             env['BRAIN_WORKER_DISPATCH_MODE_FILE'] = os.environ[
                 'BRAIN_WORKER_DISPATCH_MODE_FILE']

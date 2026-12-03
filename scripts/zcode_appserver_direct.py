@@ -8,7 +8,7 @@ references/zcode-appserver-direct.md）。本入口把它作为**独立正式传
 session/send → (turnEnded) → session/messages → session/close` 的完整生命周期。
 
 复用既有门，不另起炉灶（与 zcode_direct 同一口径）：
-- `dispatch_pool.consume_for_entry`：Popen 前原子消费容量 claim（同一 `zcode:GLM-5.3`
+- `dispatch_pool.consume_for_entry`：Popen 前原子消费容量 claim（同一 `zcode:GLM-5.4`
   池，绝不新增池/容量数字）；
 - `quota_control.zcode_availability_gate`：Popen 前权威最后原子闸；
 - `quota_control.gate_dispatch`：额度门（ZCode 手动额度政策照旧：无自动冷却，

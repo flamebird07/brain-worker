@@ -18,7 +18,7 @@
 - 浮窗展示纯函数：限额窗口内空闲显示"上轮限额"、真实运行中只显示"运行中"（运行
   优先于历史限额）、到期撤下且不声称恢复；旧标记时间不借杂项 updated_at 延长。
 - BW-WEAK-RESTRUCTURE-20261116（用户明确指令，本文件按其同步期望）：弱档收窄后
-  zcode:GLM-5.3 只属 strong/medium、codebuddy:deepseek-v4.1-flash 无任何档位可新派。
+  zcode:GLM-5.4 只属 strong/medium、codebuddy:deepseek-v4.1-flash 无任何档位可新派。
   1800 秒窗口机制与档位无关——原在缺省弱档下对这两池的新派裁决改在 strong 档复现
   （strong 无时段门，拒绝原因如实为 main_force_limited 而非 mode_excluded）；
   codebuddy:deepseek 的弱档显式请求改为负例（mode_excluded、sent=false）。GLM 用例
@@ -47,7 +47,7 @@ import dispatch_pool as dp  # noqa: E402
 import worker_status_widget as wsw  # noqa: E402
 from dispatch_mode_support import dispatch_mode  # noqa: E402  # BW-WEAK-RESTRUCTURE-20261116
 
-ZC = 'zcode:GLM-5.3'
+ZC = 'zcode:GLM-5.4'
 CL = 'claude:deepseek-flash'
 CB = 'codebuddy:deepseek-v4.1-flash'
 GLM = 'codebuddy:glm-5.3-flash'
@@ -205,11 +205,11 @@ class TestQuotaLimitWindow(_PoolBase):
     """1799 拒 / 1800 放行；到期不删证据、不声称恢复、不泄漏锁、跨连接一致。"""
 
     def test_1799_rejects_and_1800_allows_per_pool(self):
-        # BW-WEAK-RESTRUCTURE-20261116: zcode:GLM-5.3 与 claude:deepseek-flash 的弱档
+        # BW-WEAK-RESTRUCTURE-20261116: zcode:GLM-5.4 与 claude:deepseek-flash 的弱档
         # 新派资格被移除/调整——1800 秒窗口机制与档位无关，改在 strong 档复现（strong
         # 无时段门，窗口拒绝如实落 main_force_limited）。
         with dispatch_mode('strong'):
-            for pk, runtime, model, tag in ((ZC, 'zcode', 'GLM-5.3', 'zc'),
+            for pk, runtime, model, tag in ((ZC, 'zcode', 'GLM-5.4', 'zc'),
                                             (CL, 'claude', 'deepseek-flash', 'cl')):
                 with self.subTest(pool=pk):
                     # task/文件/目录名一律不带 ':'（Windows 路径安全）。
@@ -255,13 +255,13 @@ class TestQuotaLimitWindow(_PoolBase):
 
     def test_other_process_other_workspace_same_store_also_refused(self):
         # 已在运行的另一进程（独立连接）绑定的真实失败，跨连接/跨 workspace 同样拒新派。
-        # BW-WEAK-RESTRUCTURE-20261116: 窗口机制改在 strong 档复现（zcode:GLM-5.3 已移出
+        # BW-WEAK-RESTRUCTURE-20261116: 窗口机制改在 strong 档复现（zcode:GLM-5.4 已移出
         # 弱档可派集合，strong 无时段门，拒绝如实落 main_force_limited）。
         tok = 'proc2-bound'
         self.insert_attempt(tok, 'proc2-task', ZC, 'running', ended=T0)
         self.mark(ZC, 'proc2-task', tok)
         with dispatch_mode('strong'):
-            r = self.claim('proc3-task', 'zcode', 'GLM-5.3', 'zcode',
+            r = self.claim('proc3-task', 'zcode', 'GLM-5.4', 'zcode',
                            T0 + timedelta(seconds=60))
         self.assertFalse(r.get('allowed'), r)
         self.assertEqual(r['reason'], 'main_force_limited', r)
@@ -274,7 +274,7 @@ class TestQuotaLimitWindow(_PoolBase):
         self.insert_attempt(tok, 'busy-task', ZC, 'running', ended=None)
         self.mark(ZC, 'busy-task', tok, now=T0)
         with dispatch_mode('strong'):
-            r = self.claim('later', 'zcode', 'GLM-5.3', 'zcode',
+            r = self.claim('later', 'zcode', 'GLM-5.4', 'zcode',
                            T0 + timedelta(seconds=60))
         self.assertFalse(r.get('allowed'), r)
         self.assertEqual(r['reason'], 'main_force_limited', r)
@@ -283,7 +283,7 @@ class TestQuotaLimitWindow(_PoolBase):
     def test_consume_releases_only_own_reserved_and_lock_not_leaked(self):
         # 预留 consume 在窗口内一致拒绝；本 token 的 reserved 真实释放为 start_failed
         # （终态释放不泄漏锁——后续新事务立即可成功），其它在途不受影响。
-        # BW-WEAK-RESTRUCTURE-20261116: 窗口机制改在 strong 档复现（zcode:GLM-5.3 与
+        # BW-WEAK-RESTRUCTURE-20261116: 窗口机制改在 strong 档复现（zcode:GLM-5.4 与
         # claude 的新派资格已不在弱档，strong 无时段门，拒绝如实落 main_force_limited）。
         bound = 'lock-bound'
         self.insert_attempt(bound, 'lock-b', ZC, 'running', ended=T0)
@@ -298,12 +298,12 @@ class TestQuotaLimitWindow(_PoolBase):
         other = 'lock-other'
         self.insert_attempt(other, 'lock-o', CL, 'running')
         with dispatch_mode('strong'):
-            mine = self.claim('lock-mine', 'zcode', 'GLM-5.3', 'zcode',
+            mine = self.claim('lock-mine', 'zcode', 'GLM-5.4', 'zcode',
                               T0 - timedelta(seconds=3600))
             self.assertTrue(mine.get('allowed'), mine)
             out = dp.consume_for_entry(self.store, task_id='lock-mine',
                                        runtime='zcode',
-                                       model='GLM-5.3', workspace=self.ws('lock-mine'),
+                                       model='GLM-5.4', workspace=self.ws('lock-mine'),
                                        prompt_sha256=SHA64, stage='s',
                                        claim_token=mine['token'],
                                        now=T0 + timedelta(seconds=10))
@@ -319,7 +319,7 @@ class TestQuotaLimitWindow(_PoolBase):
 
     def test_auto_explicit_consume_consistent(self):
         # 三口径一致：窗口内 AUTO 不选中 ZCode、显式入口拒绝、预留 consume 拒绝。
-        # BW-WEAK-RESTRUCTURE-20261116: 三口径裁决改在 strong 档复现（zcode:GLM-5.3 已
+        # BW-WEAK-RESTRUCTURE-20261116: 三口径裁决改在 strong 档复现（zcode:GLM-5.4 已
         # 移出弱档可派集合；strong 无时段门，AUTO 在 ZCode 被窗口剔除后仍按层序落更高层）。
         bound = 'tri-bound'
         self.insert_attempt(bound, 'tri-b', ZC, 'running', ended=T0)
@@ -334,12 +334,12 @@ class TestQuotaLimitWindow(_PoolBase):
         now = T0 + timedelta(seconds=60)
         with dispatch_mode('strong'):
             r = dp.select_and_claim(self.store, task_id='tri-auto', runtime='zcode',
-                                    model='GLM-5.3', workspace=self.ws('tri-auto'),
+                                    model='GLM-5.4', workspace=self.ws('tri-auto'),
                                     prompt_sha256=SHA64, now=now, executor='auto',
                                     _preclaim=False)
             chosen = (r.get('selected') or {}).get('pool_key') or r.get('pool_key')
             self.assertNotEqual(chosen, ZC, r)
-            exp = self.claim('tri-exp', 'zcode', 'GLM-5.3', 'zcode', now)
+            exp = self.claim('tri-exp', 'zcode', 'GLM-5.4', 'zcode', now)
         self.assertFalse(exp.get('allowed'), exp)
         self.assertEqual(exp['reason'], 'main_force_limited', exp)
 
@@ -440,7 +440,6 @@ class TestCodeBuddyIndependentOfWindow(_PoolBase):
                                      ('claude', 'deepseek-flash'),
                                      ('zcode', 'GLM-5.3-Flash'),
                                      ('qodercn', 'Qwen-3.8-Max'),
-                                     ('qodercn', 'Qwen-3.8-Max'),
                                      ('qodercn', 'DeepSeek-Flash'),
                                      ('qodercn', 'DeepSeek-Flash'))):
             occ = dp.reserve(self.store, task_id=f'pre-weak-tail-{i}', runtime=rt,
@@ -460,10 +459,10 @@ class TestCodeBuddyIndependentOfWindow(_PoolBase):
         self.assertIn(CB, dp.QUOTA_LIMIT_WINDOW_POOLS)
         self.assertNotIn(GLM, dp.QUOTA_LIMIT_WINDOW_POOLS)
         # BW-QWEN-MAX-LIMIT15-20261028 / BW-HUNGERG-REMOVE-20261201：国际
-        # qoder:Qwen4-Max-Preview 进窗口表（900 秒）；两区 HungerG 与旧 CN Qwen4 池键
+        # qoder:Qwen4-Max 进窗口表（900 秒）；两区 HungerG 与旧 CN Qwen4 池键
         # 已 legacy-retired、不再进窗口表。
         self.assertEqual(dp.QUOTA_LIMIT_WINDOW_POOLS,
-                         (ZC, CL, CB, 'qoder:Qwen4-Max-Preview'))
+                         (ZC, CL, CB, 'qoder:Qwen4-Max'))
         self.assertIsNone(dp.quota_limit_window_seconds('qodercn:HungerG'))
         self.assertNotIn('qoder:HungerG', dp.QUOTA_LIMIT_WINDOW_POOLS)
         self.assertNotIn('qodercn:Qwen4-Max-Preview', dp.QUOTA_LIMIT_WINDOW_POOLS)

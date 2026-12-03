@@ -1,6 +1,6 @@
 # Cursor CLI 正式直连入口（cursor-direct，BW-CURSOR-CLI-20261203）
 
-正式入口 `scripts/cursor_direct.py` 服务一个精确模型：`cursor:auto`（弱档层2，runtime
+正式入口 `scripts/cursor_direct.py` 服务一个精确模型：`cursor:auto`（中档和弱档第 2 位，runtime
 `cursor`），独立 1 槽、无时段门、无付费回退。用户明确指令：弱档第二位优先级加入
 Cursor CLI，模型选 `auto`。
 
@@ -17,9 +17,9 @@ Cursor CLI，模型选 `auto`。
 - 传入 `--model auto` 时 CLI 收到 `--model auto`，这是当前唯一受支持模型。
 - 其它模型在读配置、创建输出目录、申请容量或启动进程前以 `cli_model_rejected` 拒绝，
   退出码 2。
-- 弱档层序：OpenCode DeepSeek（层1）→ **Cursor auto（层2）** → CodeBuddy GLM（层3）→
+- 中档和弱档层序：OpenCode DeepSeek（层1）→ **Cursor auto（层2）** → CodeBuddy GLM（层3）→
   Claude（层4）→ ZCode Flash（层5）→ CN Qwen-3.8-Max（层6）→ CN DeepSeek-Flash（层7）。
-  仍受国内总容量（18）、task ID 去重、同一工作区单写与 unknown 保占位约束。
+  仍受国内总容量（17）、task ID 去重、同一工作区单写与 unknown 保占位约束。
   见 [全局派工](global-dispatch.md)。
 
 ## 工作区与权限
@@ -44,7 +44,7 @@ Cursor CLI，模型选 `auto`。
 - argv：`<executable> -p --force --trust --model auto --output-format stream-json`，
   `shell=False`。
 - **完整九节契约 + 任务原文经 stdin 发送**（`prompt_contract` 组合后的 payload 原字节，
-  不裁剪、不进 argv）；每个 run 恰好一次 `communicate(input=payload, timeout=...)`。
+  不裁剪、不进 argv）；每次派工只向一个子进程发送一次任务正文。
   非交互 `-p` 模式下 stdin 非 TTY 即作为任务正文。
 - 有界墙钟：默认 `DEFAULT_TIMEOUT_SECONDS=1800`，可 `--timeout-seconds` 显式覆盖（正整
   数），0/负值拒绝（`timeout_out_of_bounds`）。超时后 kill + 收集真实输出，**如实定为

@@ -1,10 +1,14 @@
 # 桌面状态浮窗（只读牛马看板）
 
-**2026-12-03 用户指令（当前最高权威，覆盖本文件全部旧口径）**：strong/medium 均为 3 池/4 槽（国际 Qwen4-Max-Preview、Claude、ZCode），浮窗显示 3 个活动池；weak 为 7 池/10 槽（OpenCode DeepSeek、Cursor CLI auto、CodeBuddy GLM、Claude、ZCode GLM-5.3-Flash、Qoder CN Qwen-3.8-Max、Qoder CN DeepSeek-Flash），浮窗显示 7 个活动池。物理总容量 18，总占用显示 x/18。`opencode-go:hungerg-free`、`qoder:HungerG`、`qodercn:HungerG` 均退出所有新派策略，仅为 0 容量 retired 历史键，不显示为活动行（浮窗不再有 `OpenCode Go／HungerG Free` 行）；真实历史在途仍按 retired 事实识别并安全结算。strong 无时段门；medium 仅国际 Qwen4-Max-Preview 受北京时间夜间门、Claude 受工作日高峰门；weak 仅 CN Qwen-3.8-Max 受上海夜间门。900 秒短窗仅适用于国际 Qwen4-Max-Preview。下文旧池数、总占用、HungerG 活动行均为历史档案。
+**2026-12-04 派工策略（Windows 与 macOS 共用）**。强档独立配置，3 池/4 槽，顺序为 Qoder 国际 Qwen4-Max → Claude Code → ZCode GLM-5.4，全天可派。中档与弱档共用 7 池/9 槽，顺序为 OpenCode DeepSeek → Cursor auto → CodeBuddy GLM → Claude Code → ZCode GLM-5.3-Flash → Qoder CN Qwen-3.8-Max → Qoder CN DeepSeek-Flash。中档直接沿用弱档候选、层序与容量，全天可派。弱档按北京时间，Claude Code 在工作日 09:00–12:00 和 14:00–18:00 暂停新派，Qoder CN Qwen-3.8-Max 仅 22:00（含）至次日 08:00（不含）可新派。Qwen-3.8-Max 在中档和弱档共用 1 槽，国内物理容量为 17 槽。Windows 和 macOS 的派工入口与浮窗统一读取 `scripts/dispatch_mode.py`，在各自主机保存当前档位。
+
+**模型名称**。强档使用精确池键 `qoder:Qwen4-Max` 和 `zcode:GLM-5.4`。旧池键 `qoder:Qwen4-Max-Preview` 和 `zcode:GLM-5.3` 用于历史在途的识别与结算。
+
+**2026-12-03 历史策略（已被 2026-12-04 档位更新覆盖）**：strong/medium 均为 3 池/4 槽（国际 Qwen4-Max-Preview、Claude、ZCode），浮窗显示 3 个活动池；weak 为 7 池/10 槽（OpenCode DeepSeek、Cursor CLI auto、CodeBuddy GLM、Claude、ZCode GLM-5.3-Flash、Qoder CN Qwen-3.8-Max、Qoder CN DeepSeek-Flash），浮窗显示 7 个活动池。物理总容量 18，总占用显示 x/17。`opencode-go:hungerg-free`、`qoder:HungerG`、`qodercn:HungerG` 均退出所有新派策略，仅为 0 容量 retired 历史键，不显示为活动行（浮窗不再有 `OpenCode Go／HungerG Free` 行）；真实历史在途仍按 retired 事实识别并安全结算。strong 无时段门；medium 仅国际 Qwen4-Max-Preview 受北京时间夜间门、Claude 受工作日高峰门；weak 仅 CN Qwen-3.8-Max 受上海夜间门。900 秒短窗仅适用于国际 Qwen4-Max-Preview。下文旧池数、总占用、HungerG 活动行均为历史档案。
 
 **2026-11-27 历史指令（池数已被顶部 2026-12-01 覆盖）**：`opencode:glm-5.3-flash-free` 已退役。正式入口和所有档位仅保留 OpenCode 的 `deepseek-v4.1-flash-free`。退役池不显示在浮窗，历史在途继续计入总占用并按原流程结算。当时弱档 4 池、5 槽、国内总容量 16 的口径均已作废。
 
-**当前弱档可见行为：7 个活动池**（OpenCode DeepSeek / Cursor CLI auto / CodeBuddy GLM / Claude / ZCode GLM-5.3-Flash / Qoder CN Qwen-3.8-Max / Qoder CN DeepSeek-Flash）：被移出弱档的池空闲时整行隐藏，有真实在途遗留时整行保留标「本档不参与」；总占用显示 x/18。行序即队列序，CN Qwen-3.8-Max 行受上海夜间门；HungerG 三键仅 retired 历史在途识别，不是活动池。
+**当前弱档可见行为：7 个活动池**（OpenCode DeepSeek / Cursor CLI auto / CodeBuddy GLM / Claude / ZCode GLM-5.3-Flash / Qoder CN Qwen-3.8-Max / Qoder CN DeepSeek-Flash）：被移出弱档的池空闲时整行隐藏，有真实在途遗留时整行保留标「本档不参与」；总占用显示 x/17。行序即队列序，CN Qwen-3.8-Max 行受上海夜间门；HungerG 三键仅 retired 历史在途识别，不是活动池。
 **弱档顺序（2026-12-03，层号 1..7）**：OpenCode DeepSeek → Cursor CLI auto → CodeBuddy GLM → Claude → ZCode GLM-5.3-Flash → Qoder CN Qwen-3.8-Max → Qoder CN DeepSeek-Flash。
 
 macOS 版沿用同一共享派发数据库。标题栏省去右上角关闭叉，可用 ⌘Q 退出。
@@ -13,7 +17,6 @@ macOS 版沿用同一共享派发数据库。标题栏省去右上角关闭叉�
 正式派工和浮窗使用同一个共享调度库。可以把代码放到隔离副本中执行，
 正式派工仍沿用主机共享库，临时调度库用于离线测试。
 
-**强档优先级（2026-12-01）**：国际 Qwen4-Max-Preview 第一，其次 Claude，最后 ZCode；中档层序相同，但仅国际 Qwen4-Max-Preview 受北京时间夜间门、Claude 受工作日高峰门；强档全部无时段门。HungerG 三键已 retired，不显示为活动行。
 
 **2026-11-15 历史档案：BW-QWEN4-SONUS-REMOVE-20261115（Sonus 全档不新派仍有效；Max 命名与 Qwen-3.8-Max 资格已被顶部 2026-12-01 覆盖）**。`qoder:Sonus` 从 strong/medium/weak **所有档位**去除新派（`SONUS_TEMP_DISABLED = True` 持久事实；AUTO/显式 reserve/select/consume/claim-due/正式入口一律 `mode_excluded`；遗留 reserved 不再放行 consume，安全释放 start_failed；running/unknown 在途不追杀、不假释放，继续安全计数与结算；浮窗三档空闲整行隐藏）。两个 Qoder 内置 Max 官方显示名改为 **Qwen4-Max-Preview**（`qoder:Qwen4-Max-Preview` / `qodercn:Qwen4-Max-Preview`，SDK argv 与池键同字面串）；旧池键 `qoder:Qwen3.8-Max` / `qodercn:Qwen3.8-Max` 以 0 容量降为 legacy-retired（不接新派、绝不映射到新池，在途照常计数与自然终态结算）。带短横线的 `qodercn:Qwen-3.8-Max` 仍为独立已禁用自定义池，历史身份与禁用语义不变。本段覆盖本文及更早各段中一切 Sonus 新派资格与「Qwen3.8-Max（经 2026-11-15 批量改名同步显示为 Qwen4-Max-Preview）」的现行表述；历史段落仅作存档。
 
@@ -27,8 +30,8 @@ macOS 版沿用同一共享派发数据库。标题栏省去右上角关闭叉�
 一个小巧的 Windows/macOS 桌面浮窗，实时只读显示各牛马（跨对话调度池）的工作状态。
 **纯标准库 + 本机已有 Python/Tk，无任何新依赖；不新增服务/HTTP/API，不查余额，不调度、
 不派工、不杀进程、不改共享库一个字节。** 默认是精简小卡片，只列有真实运行 attempt 的模型行；
-单击标题栏展开**当前快照可见行**。strong/medium 显示本档 3 个活动池，weak 显示本档 6 个活动池；
-行定义总计 13 行（含 Sonus、Qwen4、CodeBuddy 两模型、OpenCode、Cursor、两区 Flash 与 ZCode 两档等），可见行按当前档过滤。被本档排除且无真实 reserved/running/unknown 在途的池整行隐藏；有真实在途时
+单击标题栏展开**当前快照可见行**。强档显示 3 个候选池，中档和弱档各显示 7 个候选池；
+行定义总计 14 行（含 Sonus、Qwen4、CodeBuddy 两模型、OpenCode、Cursor、两区 Flash 与 ZCode 两档等），可见行按当前档过滤。被本档排除且无真实 reserved/running/unknown 在途的池整行隐藏；有真实在途时
 整行保留并标「本档不参与」，直到真实终态。Sonus 全档不新派，空闲整行隐藏，遗留在途仅按真实
 状态显示；`opencode-go:hungerg-free`、`qoder:HungerG`、`qodercn:HungerG` 只保留 0 容量历史识别，不作活动行。鼠标 Enter/Leave 与跨控件移动
 对展开状态零副作用，也没有 200ms 自动收回；完整点击语义见「窗口操作与点击展开/收起」。

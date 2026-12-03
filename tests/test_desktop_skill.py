@@ -183,20 +183,20 @@ class GuardOnePoolKeyRealityTests(DesktopSkillTestBase):
                 self.assertIn(candidate, union)
 
     def test_restored_zcode_combo_is_excluded_by_both_hosts(self):
-        # BW-ZCODE-RESTORE-1-20261022：zcode:GLM-5.3 恢复为引擎正常可派主力（容量 1）
+        # BW-ZCODE-RESTORE-1-20261022：zcode:GLM-5.4 恢复为引擎正常可派主力（容量 1）
         # 后，宿主排除集回到退役前的最小一致形态：Qoder 宿主排除自身 Max 三池与 ZCode
-        # 精确组合；ZCode 宿主递归排除自己（zcode:GLM-5.3，且仅此一键）。被排除键仍必须
+        # 精确组合；ZCode 宿主递归排除自己（zcode:GLM-5.4，且仅此一键）。被排除键仍必须
         # 是引擎真实可派键（G1 由上面的 dispatchable 用例兜住）。
         self.assertEqual(installer.HOST_EXCLUDED["zcode"],
-                         ("zcode:GLM-5.3", "zcode:GLM-5.3-Flash"))
-        self.assertIn("zcode:GLM-5.3", installer.HOST_EXCLUDED["qoder"])
-        self.assertIn("qoder:Qwen4-Max-Preview", installer.HOST_EXCLUDED["qoder"])
+                         ("zcode:GLM-5.4", "zcode:GLM-5.3-Flash"))
+        self.assertIn("zcode:GLM-5.4", installer.HOST_EXCLUDED["qoder"])
+        self.assertIn("qoder:Qwen4-Max", installer.HOST_EXCLUDED["qoder"])
         self.assertNotIn("qoder:HungerG", installer.HOST_EXCLUDED["qoder"])
         self.assertIn("qodercn:Qwen-3.8-Max", installer.HOST_EXCLUDED["qoder"])
         self.assertNotIn("qodercn:HungerG", installer.HOST_EXCLUDED["qoder"])
         self.assertNotIn("qodercn:Qwen3.8-Flash", installer.HOST_EXCLUDED["qoder"])
         self.assertIn("qodercn:DeepSeek-Flash", installer.HOST_EXCLUDED["qoder"])
-        self.assertIn("zcode:GLM-5.3", dp.CAPACITY)
+        self.assertIn("zcode:GLM-5.4", dp.CAPACITY)
         self.assertEqual(dp.CAPACITY["qodercn:DeepSeek-Flash"], 2)
 
     def test_sonus_excluded_by_qoder_host_only(self):
@@ -206,13 +206,13 @@ class GuardOnePoolKeyRealityTests(DesktopSkillTestBase):
         self.assertIn("qoder:Sonus", installer.HOST_EXCLUDED["qoder"])
         self.assertNotIn("qoder:Sonus", installer.HOST_EXCLUDED["zcode"])
         self.assertEqual(installer.HOST_EXCLUDED["zcode"],
-                         ("zcode:GLM-5.3", "zcode:GLM-5.3-Flash"))
+                         ("zcode:GLM-5.4", "zcode:GLM-5.3-Flash"))
         self.assertIn("qoder:Sonus", installer.HOST_EXCLUDED_UNION)
         self.assertIn("qoder:Sonus", dp.CAPACITY)
         self.assertEqual(dp.CAPACITY["qoder:Sonus"], 1)
 
     def test_every_registered_zcode_pool_is_excluded(self):
-        zcode_keys = {key for key in dp.CAPACITY if key.startswith("zcode:")}
+        zcode_keys = {key for key in dp.CAPACITY if key.startswith("zcode:") and key not in dp.LEGACY_RETIRED_POOL_KEYS}
         self.assertEqual(set(installer.HOST_EXCLUDED["zcode"]), zcode_keys)
         for key in zcode_keys:
             self.assertIn(key, installer.HOST_EXCLUDED_UNION)

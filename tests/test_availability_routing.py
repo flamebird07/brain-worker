@@ -36,8 +36,8 @@ import prompt_contract as pc  # noqa: E402
 T0 = datetime(2026, 10, 8, 15, 0, 0, tzinfo=timezone.utc)  # 北京时间 23:00（主力时段内）
 PROVIDER = 'account:bigmodel-individual-coding-plan'      # 受信任（含 bigmodel）
 UNTRUSTED = 'account:some-other-vendor-plan'              # 非受信任渠道
-ZCODE = 'zcode:GLM-5.3'
-QMAX = 'qoder:Qwen4-Max-Preview'
+ZCODE = 'zcode:GLM-5.4'
+QMAX = 'qoder:Qwen4-Max'
 QFLASH = 'qoder:Qwen3.8-Flash'
 SECTIONS = pc.SECTION_HEADERS
 CLOSING = pc.CLOSING_LINE
@@ -112,7 +112,7 @@ class _TmpBase(unittest.TestCase):
 
     def _fill_six(self):
         # 保留历史方法名与 token 索引，避免改变各状态机用例的释放目标：
-        # toks[0]=ZCode、[1]=国际 Qwen4-Max-Preview、[3:5]=CN 自定义 Max、
+        # toks[0]=ZCode、[1]=国际 Qwen4-Max、[3:5]=CN 自定义 Max、
         # [5:9]=两区 Flash、[9:11]=Claude、[11]=OpenCode DeepSeek、[17]=Cursor auto。
         # 其余弱档尾部槽（ZCode Flash、CN DeepSeek 两席）返回在索引 13 以后。
         # 全部真实 reserve/claim，不删除任何安全断言。
@@ -120,10 +120,10 @@ class _TmpBase(unittest.TestCase):
 
     def _fill_six_locked(self):
         toks = [None] * 18
-        with dispatch_mode('medium'):
-            # strong/medium 不变：T0=北京周四 23:00，国际 Qwen4-Max-Preview 夜间门放行。
-            for i, (rt, md, ex) in enumerate((('zcode', 'GLM-5.3', 'zcode'),
-                                              ('qoder', 'Qwen4-Max-Preview', 'qoder'))):
+        with dispatch_mode('strong'):
+            # strong/medium 不变：T0=北京周四 23:00，国际 Qwen4-Max 夜间门放行。
+            for i, (rt, md, ex) in enumerate((('zcode', 'GLM-5.4', 'zcode'),
+                                              ('qoder', 'Qwen4-Max', 'qoder'))):
                 r = dp.reserve(self.dispatch, task_id=f'f{i}', runtime=rt, model=md,
                                workspace=str(self._ws_for(f'f{i}')), prompt_sha256='p',
                                stage='s1', now=T0, executor=ex, _preclaim=False)
@@ -131,7 +131,7 @@ class _TmpBase(unittest.TestCase):
                 toks[i] = r['token']
         with dispatch_mode('weak'):
             # 严格按现行 weak 队首顺序补齐。setUp 已占 GLM、medium 已占国际
-            # Qwen4-Max-Preview，因此依次为 OpenCode DeepSeek → Cursor auto →
+            # Qwen4-Max，因此依次为 OpenCode DeepSeek → Cursor auto →
             # Claude×2 → ZCode Flash → CN 自定义 Max×2 → CN DeepSeek×2。
             weak_combos = (
                 (11, 'opencode', dp.OPENCODE_DEEPSEEK_MODEL, 'opencode'),
@@ -140,7 +140,6 @@ class _TmpBase(unittest.TestCase):
                 (10, 'claude', 'deepseek-flash', 'claude'),
                 (13, 'zcode', 'GLM-5.3-Flash', 'zcode'),
                 (3, 'qodercn', 'Qwen-3.8-Max', 'qodercn'),
-                (4, 'qodercn', 'Qwen-3.8-Max', 'qodercn'),
                 (15, 'qodercn', 'DeepSeek-Flash', 'qodercn'),
                 (16, 'qodercn', 'DeepSeek-Flash', 'qodercn'),
             )
@@ -170,7 +169,7 @@ class _TmpBase(unittest.TestCase):
                          ('sonus-leftover', 'sonus-leftover-task', 'qoder', 'Sonus',
                           dp.SONUS_POOL_KEY, 'reserved', dp._iso(T0)))
             conn.execute('PRAGMA journal_mode=DELETE')
-        self.assertEqual(dp.status(self.dispatch, now=T0)['domestic']['active'], 18)
+        self.assertEqual(dp.status(self.dispatch, now=T0)['domestic']['active'], 17)
         return toks
 
     def _luna_active(self):
@@ -378,15 +377,15 @@ class DispatchRoutingTests(_TmpBase):
         # `_eligible_main_forces` 里；但 AUTO 仍按主力优先级层择最高，Z 不抢空闲 QMAX。
         # 这里断言 Z 未被旧 hold 挡、AUTO 正常路由 QMAX。
         # 真实失败才落诊断、成功 epoch/attempt CAS 结算保留，不假装 healthy、不清 hold。
-        # BW-WEAK-RESTRUCTURE-20261116：qoder:Qwen4-Max-Preview 已移出弱档可新派集合，
+        # BW-WEAK-RESTRUCTURE-20261116：qoder:Qwen4-Max 已移出弱档可新派集合，
         # 该 QMax 路由场景改用 medium 档表达（三 Max 同层=1，T0=北京周四 23:00 夜间门放行）。
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             self._hold_zcode()
             with contextlib.closing(dp.connect(self.dispatch)) as conn:
                 elig = dp._eligible_main_forces(conn, zcode_blocked=None, now=T0)
             self.assertIn(ZCODE, elig, elig)  # 旧 hold 不再把 Z 从候选集剔除
             out = dp.select_and_claim(self.dispatch, task_id='t1', runtime='zcode',
-                                      model='GLM-5.3', workspace=str(self._ws_for('t1')),
+                                      model='GLM-5.4', workspace=str(self._ws_for('t1')),
                                       prompt_sha256='p', stage='s1', chat_id='c1',
                                       executor='auto', quota_store=self.quota, now=T0)
             # AUTO 按最高优先级层选：Max 层最高（Z 不抢 Max）。BW-QODERCN-TOKEN-MAX-
@@ -399,12 +398,12 @@ class DispatchRoutingTests(_TmpBase):
 
     def test_explicit_qoder_not_one_on_one_rerouted_to_zcode(self):
         # 历史 committed_zcode 远高于 qoder，但显式 Qoder 入口有空位一律直接 claim Max。
-        # BW-WEAK-RESTRUCTURE-20261116：qoder:Qwen4-Max-Preview 已移出弱档，场景改用
+        # BW-WEAK-RESTRUCTURE-20261116：qoder:Qwen4-Max 已移出弱档，场景改用
         # medium 档（T0=北京周四 23:00 夜间门放行）。
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             self._seed_rotation(5, 0)
             out = dp.consume_for_entry(self.dispatch, task_id='t2', runtime='qoder',
-                                       model='Qwen4-Max-Preview',
+                                       model='Qwen4-Max',
                                        workspace=str(self._ws_for('t2')),
                                        prompt_sha256='p', stage='s1', chat_id='c1',
                                        executor='qoder', quota_store=self.quota, now=T0)
@@ -417,16 +416,16 @@ class DispatchRoutingTests(_TmpBase):
         # `_eligible_main_forces` 里；但 AUTO 按主力优先级层选择，Z 不抢空闲 QMAX——
         # 反复 AUTO 请求 Z 都如实路由 QMax（真实最高优先），绝不因旧 hold 挡新轮、也
         # 绝不因 Z 合格就跳过 Max。真实失败才落诊断、成功仍 epoch/attempt CAS 结算。
-        # BW-WEAK-RESTRUCTURE-20261116：qoder:Qwen4-Max-Preview 已移出弱档，场景改用
+        # BW-WEAK-RESTRUCTURE-20261116：qoder:Qwen4-Max 已移出弱档，场景改用
         # medium 档（三 Max 同层=1，层内子优先平票由国际 Max 胜出）。
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             self._hold_zcode()
             with contextlib.closing(dp.connect(self.dispatch)) as conn:
                 elig = dp._eligible_main_forces(conn, zcode_blocked=None, now=T0)
             self.assertIn(ZCODE, elig, elig)
             for i in range(2):
                 out = dp.select_and_claim(self.dispatch, task_id=f'a{i}', runtime='zcode',
-                                          model='GLM-5.3', workspace=str(self._ws_for(f'a{i}')),
+                                          model='GLM-5.4', workspace=str(self._ws_for(f'a{i}')),
                                           prompt_sha256='p', stage='s1',
                                           executor='auto', quota_store=self.quota, now=T0)
                 self.assertTrue(out['routing_required'], out)
@@ -439,12 +438,12 @@ class DispatchRoutingTests(_TmpBase):
         # BW-SIMPLE-PRIORITY-RETRY-S4：显式 executor='zcode' 权威入口不再据历史 availability
         # 拒绝——直接真实尝试 ZCode 主力池（时段/容量/工作区/unknown 在途/审批拒绝照常）。
         # 真实失败才落 availability 诊断、成功仍 epoch/attempt CAS 结算；不假装 healthy。
-        # BW-WEAK-RESTRUCTURE-20261116：zcode:GLM-5.3 已移出弱档（仅 strong/medium 保留），
+        # BW-WEAK-RESTRUCTURE-20261116：zcode:GLM-5.4 已移出弱档（仅 strong/medium 保留），
         # 场景改用 medium 档表达「显式 ZCode 入口真实 claim」。
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             self._hold_zcode()
             out = dp.consume_for_entry(self.dispatch, task_id='z1', runtime='zcode',
-                                       model='GLM-5.3', workspace=str(self._ws_for('z1')),
+                                       model='GLM-5.4', workspace=str(self._ws_for('z1')),
                                        prompt_sha256='p', stage='s1',
                                        executor='zcode', quota_store=self.quota, now=T0)
             self.assertTrue(out['allowed'], out)
@@ -452,11 +451,11 @@ class DispatchRoutingTests(_TmpBase):
             self.assertEqual(self._active(ZCODE), 1)
 
     def test_executor_conflict(self):
-        # BW-WEAK-RESTRUCTURE-20261116：zcode:GLM-5.3 在弱档已被 mode_excluded 且档位硬门
+        # BW-WEAK-RESTRUCTURE-20261116：zcode:GLM-5.4 在弱档已被 mode_excluded 且档位硬门
         # 先于 executor 校验，executor_conflict 语义改用保留该池的 medium 档表达。
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             out = dp.consume_for_entry(self.dispatch, task_id='x1', runtime='zcode',
-                                       model='GLM-5.3', workspace=str(self._ws_for('x1')),
+                                       model='GLM-5.4', workspace=str(self._ws_for('x1')),
                                        prompt_sha256='p', stage='s1',
                                        executor='qoder', quota_store=self.quota, now=T0)
             self.assertFalse(out['allowed'])
@@ -471,9 +470,9 @@ class DispatchRoutingTests(_TmpBase):
         # 拒绝等守卫仍照常，不在本政策撤回范围内。consume/finish 必须携带同一真实 owner
         # 身份（os.getpid() + process_identity），finish 才能凭 owner 亲证 cancel 释放；
         # 绝不放松 unknown/owner 校验。
-        # BW-WEAK-RESTRUCTURE-20261116：zcode:GLM-5.3 已移出弱档，场景改用 medium 档。
-        with dispatch_mode('medium'):
-            r = dp.reserve(self.dispatch, task_id='tk', runtime='zcode', model='GLM-5.3',
+        # BW-WEAK-RESTRUCTURE-20261116：zcode:GLM-5.4 已移出弱档，场景改用 medium 档。
+        with dispatch_mode('strong'):
+            r = dp.reserve(self.dispatch, task_id='tk', runtime='zcode', model='GLM-5.4',
                            workspace=str(self._ws_for('tk')), prompt_sha256='p', stage='s1',
                            chat_id='c1', executor='zcode', now=T0)
             self.assertTrue(r['reserved'], r)
@@ -482,7 +481,7 @@ class DispatchRoutingTests(_TmpBase):
             owner_pid = os.getpid()
             owner_created = dp.process_identity(owner_pid).get('created')
             out = dp.consume_for_entry(self.dispatch, task_id='tk', runtime='zcode',
-                                       model='GLM-5.3', workspace=str(self._ws_for('tk')),
+                                       model='GLM-5.4', workspace=str(self._ws_for('tk')),
                                        prompt_sha256='p', stage='s1', chat_id='c1',
                                        claim_token=r['token'], executor='zcode',
                                        wrapper_pid=owner_pid, wrapper_created=owner_created,
@@ -502,7 +501,7 @@ class DispatchRoutingTests(_TmpBase):
         # 历史 hold 不冒充耗尽：必须真实填满 17 槽才可记录 capacity 票据。
         # _fill_six 保留 ZCode 与 QMax 的独立占位，并在 weak 严格队首顺序补满
         # 其余可派槽；Flash/Sonus/CodeBuddy deepseek 用真实遗留在途形态占位。
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             self._hold_zcode()
             toks = self._fill_six()
             ask = dp.ask_record(self.dispatch, task_id='rc', scope=self._scope('rc'),
@@ -831,16 +830,16 @@ class LunaStateMachineTests(_TmpBase):
 
     def test_preauth_free_domestic_slot_reclaims_not_luna(self):
         """有合格国内空位时永远先国内回收（非 Luna），预授权不改变该优先级。"""
-        # BW-WEAK-RESTRUCTURE-20261116：回收目标 qoder:Qwen4-Max-Preview 已移出弱档，
+        # BW-WEAK-RESTRUCTURE-20261116：回收目标 qoder:Qwen4-Max 已移出弱档，
         # 场景改用 medium 档表达（T0=北京周四 23:00，Max 夜间门放行）。
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             toks = self._fill_six()
             sc = self._pa_scope('par')
             dp.ask_record(self.dispatch, task_id='par', scope=sc, ask_message_id='m1',
                           now=T0, degradation_reason='auth',
                           degradation_detail='executor auth failed this round',
                           quota_store=self.quota)
-            # combos[1] 是 (qoder, Qwen4-Max-Preview)：释放一个合格主力空位观察回收。
+            # combos[1] 是 (qoder, Qwen4-Max)：释放一个合格主力空位观察回收。
             self._free_slot(toks[1])
             out = dp.claim_due(self.dispatch, task_id='par',
                                now=T0 + timedelta(seconds=400), quota_store=self.quota)
@@ -943,9 +942,9 @@ class ZCodeEntryAvailabilityTests(_TmpBase):
         # 前进、CAS 结算保留），但**新一轮普通派工不再被历史 hold 前置挡**——qc.dispatch 门
         # 允许、正式入口再次真实尝试；失败仍落新代际 hold，成功仍 epoch CAS 清 healthy。
         # 绝不假装 healthy、不清旧 hold、不查余额、不自动 probe。
-        # BW-WEAK-RESTRUCTURE-20261116：zcode:GLM-5.3 已移出弱档，正式 ZCode 入口场景
-        # 改用 medium 档表达（入口真实 claim zcode:GLM-5.3）。
-        with dispatch_mode('medium'):
+        # BW-WEAK-RESTRUCTURE-20261116：zcode:GLM-5.4 已移出弱档，正式 ZCode 入口场景
+        # 改用 medium 档表达（入口真实 claim zcode:GLM-5.4）。
+        with dispatch_mode('strong'):
             counter = {'n': 0}
             stdout = json.dumps(self._env_429(), ensure_ascii=False).encode('utf-8')
             out1 = self.tmp / 'o1'
@@ -968,8 +967,8 @@ class ZCodeEntryAvailabilityTests(_TmpBase):
             self.assertTrue(rec2['recorded'] and rec2['state'] == 'hard_hold', rec2)
 
     def test_cancel_exit_code_not_recorded(self):
-        # BW-WEAK-RESTRUCTURE-20261116：zcode:GLM-5.3 已移出弱档，入口场景改用 medium 档。
-        with dispatch_mode('medium'):
+        # BW-WEAK-RESTRUCTURE-20261116：zcode:GLM-5.4 已移出弱档，入口场景改用 medium 档。
+        with dispatch_mode('strong'):
             counter = {'n': 0}
             stdout = json.dumps(self._env_429(), ensure_ascii=False).encode('utf-8')
             out = self.tmp / 'cancel'
@@ -989,8 +988,8 @@ class ZCodeEntryAvailabilityTests(_TmpBase):
         self.assertEqual(qc.zcode_blocking_rows(self.quota, now=T0), [])
 
     def test_manual_reset_probe_success_restores_dispatch(self):
-        # BW-WEAK-RESTRUCTURE-20261116：zcode:GLM-5.3 已移出弱档，入口场景改用 medium 档。
-        with dispatch_mode('medium'):
+        # BW-WEAK-RESTRUCTURE-20261116：zcode:GLM-5.4 已移出弱档，入口场景改用 medium 档。
+        with dispatch_mode('strong'):
             counter = {'n': 0}
             stdout = json.dumps(self._env_429(), ensure_ascii=False).encode('utf-8')
             self._run(self.tmp / 'r1', stdout, self.FRAME_1310, 5, counter)
@@ -1050,8 +1049,8 @@ class ZCodeEntryAvailabilityTests(_TmpBase):
         # row/epoch/attempt 为“未执行”资格（executed=False），绝不留 probe_active、绝不假称
         # 恢复、也不消耗该代际唯一一次资格（无子进程不算真实失败）。用完整 mock 入口证明，
         # 而非只直接调用 settle。
-        # BW-WEAK-RESTRUCTURE-20261116：zcode:GLM-5.3 已移出弱档，入口场景改用 medium 档。
-        with dispatch_mode('medium'):
+        # BW-WEAK-RESTRUCTURE-20261116：zcode:GLM-5.4 已移出弱档，入口场景改用 medium 档。
+        with dispatch_mode('strong'):
             self._hold_zcode()
             qc.zcode_manual_reset(self.quota, provider=PROVIDER, quota_group=self.group,
                                   routes_path=self.routes, evidence_ref='ev', now=T0)
@@ -1073,10 +1072,10 @@ class ZCodeEntryAvailabilityTests(_TmpBase):
         # （原 owner 的 attempt 尚未 finish）；只有冻结落盘后才正常释放容量名额并放行后续
         # writer。capacity_released 与 placeholders_retained 绝不同时为真。（收紧前只断言
         # 无契约终态，未触及真正冻结成功路径。）
-        # BW-WEAK-RESTRUCTURE-20261116：zcode:GLM-5.3 已移出弱档（owner 入口）且
-        # qoder:Qwen4-Max-Preview 已移出弱档（second-writer），场景改用 medium 档表达
+        # BW-WEAK-RESTRUCTURE-20261116：zcode:GLM-5.4 已移出弱档（owner 入口）且
+        # qoder:Qwen4-Max 已移出弱档（second-writer），场景改用 medium 档表达
         # （T0=北京周四 23:00，Max 夜间门放行）。
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             counter = {'n': 0}
             (self.ws / 'a.txt').write_text('seed\n', encoding='utf-8')
             contract = self.tmp / 'cc.json'
@@ -1091,7 +1090,7 @@ class ZCodeEntryAvailabilityTests(_TmpBase):
                 # 冻结进行中：原 zcode attempt 仍 active → 同 workspace 的第二 writer 必须被拒。
                 second = dp.select_and_claim(dispatch_store, task_id='second-writer',
                                              runtime='qoder',
-                                             model='Qwen4-Max-Preview',
+                                             model='Qwen4-Max',
                                              workspace=str(self.ws), prompt_sha256='x' * 64,
                                              stage='s2', executor='qoder', now=T0,
                                              _preclaim=False)
@@ -1138,7 +1137,7 @@ class ZCodeEntryAvailabilityTests(_TmpBase):
             # 释放后同 workspace 第二 writer 现可放行（守卫确已打开，名额最终归还）。
             after = dp.select_and_claim(dispatch_store, task_id='second-writer',
                                         runtime='qoder',
-                                        model='Qwen4-Max-Preview',
+                                        model='Qwen4-Max',
                                         workspace=str(self.ws), prompt_sha256='x' * 64,
                                         stage='s2', executor='qoder', now=T0,
                                         _preclaim=False)
@@ -1147,8 +1146,8 @@ class ZCodeEntryAvailabilityTests(_TmpBase):
     def test_freeze_failure_retains_placeholder_never_falsely_released(self):
         # 接续冻结抛错 → 保留在途占位、真实标注 placeholders_retained，绝不释放、
         # 绝不伪称 capacity_released=true 又 placeholders_retained=true。
-        # BW-WEAK-RESTRUCTURE-20261116：zcode:GLM-5.3 已移出弱档，入口场景改用 medium 档。
-        with dispatch_mode('medium'):
+        # BW-WEAK-RESTRUCTURE-20261116：zcode:GLM-5.4 已移出弱档，入口场景改用 medium 档。
+        with dispatch_mode('strong'):
             counter = {'n': 0}
             ws_file = self.ws / 'a.txt'
             ws_file.write_text('seed\n', encoding='utf-8')
@@ -1214,10 +1213,10 @@ class QoderEntryRoutingTests(_TmpBase):
         return '\n'.join(lines) + '\n'
 
     def test_qoder_claims_max_despite_zcode_hold_and_history(self):
-        # BW-WEAK-RESTRUCTURE-20261116：qoder:Qwen4-Max-Preview 已移出弱档，真实 Qoder
+        # BW-WEAK-RESTRUCTURE-20261116：qoder:Qwen4-Max 已移出弱档，真实 Qoder
         # 入口场景改用 medium 档表达（T0=北京周四 23:00，Max 夜间门放行；档位文件经
         # 环境变量传入子进程，子进程内固定时钟与外层一致）。
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             stage = 'BW-AVAILABILITY-20261009-B2'
             work = self._ws_for('q')
             self._hold_zcode()
@@ -1240,14 +1239,14 @@ class QoderEntryRoutingTests(_TmpBase):
             cmd = [sys.executable, self._runner(),
                    '--workspace', str(work), '--prompt-file', str(prompt),
                    '--output-dir', str(out), '--config', str(cfg), '--stage', stage,
-                   '--model', 'Qwen4-Max-Preview', '--dispatch-store', str(self.dispatch),
+                   '--model', 'Qwen4-Max', '--dispatch-store', str(self.dispatch),
                    '--quota-store', str(self.quota), '--quota-routes', str(self.routes)]
             proc = subprocess.run(cmd, capture_output=True, env=env, timeout=120)
             self.assertEqual(proc.returncode, 0, proc.stdout.decode('utf-8', 'replace')
                              + proc.stderr.decode('utf-8', 'replace'))
             summary = json.loads((out / 'summary.json').read_text(encoding='utf-8'))
             self.assertTrue(summary['protocol_success'], summary)
-            # 落库 attempt 必须是 qoder:Qwen4-Max-Preview，绝无 ZCode attempt。
+            # 落库 attempt 必须是 qoder:Qwen4-Max，绝无 ZCode attempt。
             # 只取本测试任务（task_id=stage）自己的行：setUp 占住 CodeBuddy 名额的真实 fixture
             # 行同样在 attempts 内，不能把整表都当成 Qoder 入口提交的行。
             with contextlib.closing(dp.connect(self.dispatch)) as conn:
@@ -1402,8 +1401,8 @@ class B4ProbeCapacityGateTests(_TmpBase):
         # 有效绑定 probe 票据都真实 claim 到 ZCode 池（时段/容量/工作区/unknown 在途照常）。
         # 显式 purpose='probe' 生命周期仍由 quota_control 层严格 CAS 保证（stale replay/单次
         # 赢家/已消耗资格不再凭空重探），与本入口容量门完全独立，绝不信任自报 probe 布尔。
-        # BW-WEAK-RESTRUCTURE-20261116：zcode:GLM-5.3 已移出弱档，场景改用 medium 档。
-        with dispatch_mode('medium'):
+        # BW-WEAK-RESTRUCTURE-20261116：zcode:GLM-5.4 已移出弱档，场景改用 medium 档。
+        with dispatch_mode('strong'):
             self._hold_zcode()
             qc.zcode_manual_reset(self.quota, provider=PROVIDER, quota_group=self.group,
                                   routes_path=self.routes, evidence_ref='ev', now=T0)
@@ -1415,7 +1414,7 @@ class B4ProbeCapacityGateTests(_TmpBase):
             # 无票据 → 新政策下同样 claim 到 ZCode 池（不再前置挡）。BW-ZCODE-RESTORE-1-
             # 20261022 起容量严格 1：先让 p0 真实终态释放唯一槽位，再验证有票据路径。
             plain = dp.select_and_claim(self.dispatch, task_id='p0', runtime='zcode',
-                                        model='GLM-5.3', workspace=str(self._ws_for('p0')),
+                                        model='GLM-5.4', workspace=str(self._ws_for('p0')),
                                         prompt_sha256='p', stage='s1', executor='zcode',
                                         quota_store=self.quota, now=T0)
             self.assertTrue(plain['allowed'], plain)
@@ -1425,7 +1424,7 @@ class B4ProbeCapacityGateTests(_TmpBase):
             self.assertEqual(self._active(ZCODE), 0)
             # 有有效票据也允许 claim（票据本身不再被容量门信任，只是 qc 层保留 CAS 生命周期）。
             ok = dp.select_and_claim(self.dispatch, task_id='p1', runtime='zcode',
-                                     model='GLM-5.3', workspace=str(self._ws_for('p1')),
+                                     model='GLM-5.4', workspace=str(self._ws_for('p1')),
                                      prompt_sha256='p', stage='s1', executor='zcode',
                                      quota_store=self.quota, probe_ticket=ticket, now=T0)
             self.assertTrue(ok['allowed'], ok)
@@ -1436,8 +1435,8 @@ class B4ProbeCapacityGateTests(_TmpBase):
         # BW-SIMPLE-PRIORITY-RETRY-S4：普通入口已不再据历史 availability 前置拒绝；伪造
         # probe_ticket 不影响新政策的正常 claim。这里改为断言：真正的严格性由 qc 层 purpose=
         # 'probe' CAS 保证（陈旧 attempt_id/epoch 一律被 qc 拒绝），与容量门解耦。
-        # BW-WEAK-RESTRUCTURE-20261116：zcode:GLM-5.3 已移出弱档，场景改用 medium 档。
-        with dispatch_mode('medium'):
+        # BW-WEAK-RESTRUCTURE-20261116：zcode:GLM-5.4 已移出弱档，场景改用 medium 档。
+        with dispatch_mode('strong'):
             self._hold_zcode()
             qc.zcode_manual_reset(self.quota, provider=PROVIDER, quota_group=self.group,
                                   routes_path=self.routes, evidence_ref='ev', now=T0)
@@ -1460,7 +1459,7 @@ class B4ProbeCapacityGateTests(_TmpBase):
                 now=T0))
             # dp 层：伪造票据不再被信任，但也不再前置挡正常入口——直接 claim 到 ZCode 池。
             out = dp.select_and_claim(self.dispatch, task_id='p2', runtime='zcode',
-                                      model='GLM-5.3', workspace=str(self._ws_for('p2')),
+                                      model='GLM-5.4', workspace=str(self._ws_for('p2')),
                                       prompt_sha256='p', stage='s1', executor='zcode',
                                       quota_store=self.quota, probe_ticket=forged_ticket,
                                       now=T0)
@@ -1485,18 +1484,18 @@ class B4LunaReplyAndConstraintTests(_TmpBase):
 
     def test_reclaim_honors_scope_qoder_executor(self):
         # 缺陷 7 + B4 combo：scope 声明 qoder/Max 时，即便 ZCode 有空位也绝不改派 ZCode。
-        # BW-WEAK-RESTRUCTURE-20261116：qoder:Qwen4-Max-Preview 已移出弱档，场景改用
+        # BW-WEAK-RESTRUCTURE-20261116：qoder:Qwen4-Max 已移出弱档，场景改用
         # medium 档表达；两区 Flash 已无任何档位可新派，按登记 pool_key 直接插库占位
         # （pool_key 真实登记，同 setUp CodeBuddy 夹具口径）。
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             sc = self._scope('qe')
             sc = {**sc, 'executor': 'qoder', 'runtime': 'qoder',
-                  'model': 'Qwen4-Max-Preview'}
+                  'model': 'Qwen4-Max'}
             # 占满 QMax 一席 + Flash 两席以正当化 capacity 降级。
             toks = []
             for i in range(1):
                 r = dp.reserve(self.dispatch, task_id=f'a{i}', runtime='qoder',
-                               model='Qwen4-Max-Preview',
+                               model='Qwen4-Max',
                                workspace=str(self._ws_for(f'a{i}')),
                                prompt_sha256='p', stage='s1', now=T0, executor='qoder')
                 self.assertTrue(r.get('allowed') and r.get('token'), r)
@@ -1524,11 +1523,11 @@ class B4LunaReplyAndConstraintTests(_TmpBase):
         # S5：历史 hold 不再前置挡本轮——scope 明确绑 ZCode 且 Z 有空位时，直接 claim
         # 走国内 Z（真实尝试），绝不落 Luna、不扩 scope、不把旧 availability 冒充耗尽。
         # 用 select_and_claim(executor='zcode') 表达"scope 只 Z"的确定组合。
-        # BW-WEAK-RESTRUCTURE-20261116：zcode:GLM-5.3 已移出弱档，场景改用 medium 档。
-        with dispatch_mode('medium'):
+        # BW-WEAK-RESTRUCTURE-20261116：zcode:GLM-5.4 已移出弱档，场景改用 medium 档。
+        with dispatch_mode('strong'):
             self._hold_zcode()
             out = dp.select_and_claim(self.dispatch, task_id='zb', runtime='zcode',
-                                      model='GLM-5.3', workspace=str(self._ws_for('zb')),
+                                      model='GLM-5.4', workspace=str(self._ws_for('zb')),
                                       prompt_sha256='p', stage='s1', executor='zcode',
                                       quota_store=self.quota, now=T0)
             self.assertTrue(out.get('allowed'), out)
@@ -1562,14 +1561,14 @@ class B4ComboExplicitTests(_TmpBase):
 
     def test_explicit_qoder_max_with_new_seed_still_succeeds(self):
         # 变更的显式-Q 种子：Z healthy 且有空位、committed 只反映 Z=0/Q=5，显式 Q 仍必成功。
-        # BW-WEAK-RESTRUCTURE-20261116：qoder:Qwen4-Max-Preview 已移出弱档，场景改用
+        # BW-WEAK-RESTRUCTURE-20261116：qoder:Qwen4-Max 已移出弱档，场景改用
         # medium 档表达（T0=北京周四 23:00，Max 夜间门放行）。
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             with contextlib.closing(dp.connect(self.dispatch)) as conn:
                 conn.execute("INSERT INTO rotation(pool_group, committed_zcode, committed_qoder, "
                              "updated_at_utc) VALUES('main',0,5,?)", (qc._iso(T0),))
             out = dp.consume_for_entry(self.dispatch, task_id='nq', runtime='qoder',
-                                       model='Qwen4-Max-Preview',
+                                       model='Qwen4-Max',
                                        workspace=str(self._ws_for('nq')),
                                        prompt_sha256='p', stage='s1', chat_id='c1',
                                        executor='qoder', quota_store=self.quota, now=T0)
@@ -1580,14 +1579,14 @@ class B4ComboExplicitTests(_TmpBase):
         # 独立的 AUTO 用例：ZCode healthy 且有空位，auto 仍按 1:1 committed 轮换。
         # 种子 committed_zcode(3)>qoder(0) → 即便 Z 空也轮换到 QMax（不因 Z 空就必选 Z），
         # 选中组合与请求入口(runtime=zcode)不同 → routing_required、改派 QMax、零 ZCode 启动。
-        # BW-WEAK-RESTRUCTURE-20261116：请求池 zcode:GLM-5.3 与目标 QMax 都已移出弱档，
+        # BW-WEAK-RESTRUCTURE-20261116：请求池 zcode:GLM-5.4 与目标 QMax 都已移出弱档，
         # 场景改用 medium 档表达（三 Max 同层=1，层内子优先平票由国际 Max 胜出）。
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             with contextlib.closing(dp.connect(self.dispatch)) as conn:
                 conn.execute("INSERT INTO rotation(pool_group, committed_zcode, committed_qoder, "
                              "updated_at_utc) VALUES('main',3,0,?)", (qc._iso(T0),))
             out = dp.select_and_claim(self.dispatch, task_id='au', runtime='zcode',
-                                      model='GLM-5.3', workspace=str(self._ws_for('au')),
+                                      model='GLM-5.4', workspace=str(self._ws_for('au')),
                                       prompt_sha256='p', stage='s1',
                                       executor='auto', quota_store=self.quota, now=T0)
             self.assertFalse(out['allowed'], out)
@@ -1748,7 +1747,7 @@ class B5ReconcileIdentityTests(_TmpBase):
                 'wrapper_created, child_pid, child_created, reserved_at_utc, '
                 "started_at_utc, origin) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (token, 't-' + token, 's1', 'c1', 'p' * 64,
-                 str(self._ws_for('t-' + token)), 'zcode', 'GLM-5.3', ZCODE,
+                 str(self._ws_for('t-' + token)), 'zcode', 'GLM-5.4', ZCODE,
                  kw.get('state', 'running'), kw.get('wrapper_pid'),
                  kw.get('wrapper_created'), kw.get('child_pid'),
                  kw.get('child_created'), qc._iso(T0), qc._iso(T0), 'inject'))
@@ -1799,13 +1798,13 @@ class B5DefaultAvailabilityTests(_TmpBase):
         # 走最高优先级真实候选（Qoder Max 层优先于 ZCode）；Z 保留在
         # _eligible_main_forces 中（不被历史 hold 剔除），AUTO 会 routing_required 到 QMax，
         # 零 Z 启动；qc 层旧 hard_hold 诊断行仍原样保留（不假称 healthy、也不冒充耗尽）。
-        # BW-WEAK-RESTRUCTURE-20261116：qoder:Qwen4-Max-Preview 已移出弱档，场景改用
+        # BW-WEAK-RESTRUCTURE-20261116：qoder:Qwen4-Max 已移出弱档，场景改用
         # medium 档表达（三 Max 同层=1，层内子优先平票由国际 Max 胜出）。
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             self._hold_zcode()
             with mock.patch.dict(os.environ, {'BRAIN_WORKER_QUOTA_STORE': str(self.quota)}):
                 out = dp.select_and_claim(self.dispatch, task_id='dz', runtime='zcode',
-                                          model='GLM-5.3', workspace=str(self._ws_for('dz')),
+                                          model='GLM-5.4', workspace=str(self._ws_for('dz')),
                                           prompt_sha256='p', stage='s1', executor='auto',
                                           now=T0)
             self.assertFalse(out['allowed'], out)
@@ -1825,11 +1824,11 @@ class B5DefaultAvailabilityTests(_TmpBase):
         # 缺库 = 无阻断 → ZCode 仍合格。BW-MAIN-PRIORITY-S1 下 AUTO 会优先 Qoder Max，故
         # 此处用明确 executor='zcode' 约束验证 Z 仍 eligible（而非断言 AUTO 选 Z），并保留
         # 缺库零写入断言。
-        # BW-WEAK-RESTRUCTURE-20261116：zcode:GLM-5.3 已移出弱档，场景改用 medium 档。
-        with dispatch_mode('medium'):
+        # BW-WEAK-RESTRUCTURE-20261116：zcode:GLM-5.4 已移出弱档，场景改用 medium 档。
+        with dispatch_mode('strong'):
             with mock.patch.dict(os.environ, {'BRAIN_WORKER_QUOTA_STORE': str(missing)}):
                 out = dp.select_and_claim(self.dispatch, task_id='mz', runtime='zcode',
-                                          model='GLM-5.3', workspace=str(self._ws_for('mz')),
+                                          model='GLM-5.4', workspace=str(self._ws_for('mz')),
                                           prompt_sha256='p', stage='s1', executor='zcode',
                                           now=T0)
         self.assertFalse(missing.exists())  # 缺库绝不建库/建表（零写）
@@ -1852,12 +1851,12 @@ class B5ScopeComboTests(_TmpBase):
     def test_combo_without_runtime_reclaims_only_flash_never_max(self):
         # BW-WEAK-RESTRUCTURE-20261116：两区 Qwen3.8-Flash 已从所有档位可新派集合移除，
         # 「pinned combo 只等该组合、绝不被腾出的 Max 满足」的语义改用仍可派的
-        # claude:deepseek-flash combo 表达；国际 Qwen4-Max-Preview 改用 medium 档 reserve。
-        with dispatch_mode('medium'):
+        # claude:deepseek-flash combo 表达；国际 Qwen4-Max 改用 medium 档 reserve。
+        with dispatch_mode('strong'):
             sc = {**self._scope('fl'), 'executor': 'claude', 'model': 'deepseek-flash'}
-            # 国际 qoder:Qwen4-Max-Preview 只有 1 槽；填 1 槽 +
+            # 国际 qoder:Qwen4-Max 只有 1 槽；填 1 槽 +
             # 2 claude（pinned combo 自身满）。
-            max_toks = [self._reserve(0, 'qoder', 'Qwen4-Max-Preview', 'qoder')]
+            max_toks = [self._reserve(0, 'qoder', 'Qwen4-Max', 'qoder')]
             combo_toks = [self._reserve(i, 'claude', 'deepseek-flash', 'claude')
                           for i in range(2)]
             ask = dp.ask_record(self.dispatch, task_id='fl', scope=sc, ask_message_id='m1',
@@ -1874,10 +1873,10 @@ class B5ScopeComboTests(_TmpBase):
     def test_combo_without_runtime_reclaims_flash_when_flash_frees(self):
         # BW-WEAK-RESTRUCTURE-20261116：两区 Qwen3.8-Flash 已从所有档位可新派集合移除，
         # 「pinned combo 腾出即回收该组合」的正向语义改用仍可派的 claude:deepseek-flash
-        # combo 表达；qoder:Qwen4-Max-Preview 改用 medium 档 reserve 作不受触碰对照。
-        with dispatch_mode('medium'):
+        # combo 表达；qoder:Qwen4-Max 改用 medium 档 reserve 作不受触碰对照。
+        with dispatch_mode('strong'):
             sc = {**self._scope('fr'), 'executor': 'claude', 'model': 'deepseek-flash'}
-            self._reserve(0, 'qoder', 'Qwen4-Max-Preview', 'qoder')
+            self._reserve(0, 'qoder', 'Qwen4-Max', 'qoder')
             combo_toks = [self._reserve(i, 'claude', 'deepseek-flash', 'claude')
                           for i in range(2)]
             ask = dp.ask_record(self.dispatch, task_id='fr', scope=sc, ask_message_id='m1',
@@ -1893,7 +1892,7 @@ class B5ScopeComboTests(_TmpBase):
 
     def test_combo_conflict_and_unknown_model_fail_closed(self):
         conflict = {**self._scope('cx'), 'executor': 'qoder', 'runtime': 'zcode',
-                    'model': 'GLM-5.3'}
+                    'model': 'GLM-5.4'}
         self.assertEqual(dp._scope_allowed_candidates(conflict, zcode_blocked=None), [])
         unknown = {**self._scope('um'), 'executor': 'qoder', 'model': 'GPT-9'}
         self.assertEqual(dp._scope_allowed_candidates(unknown, zcode_blocked=None), [])
@@ -1969,7 +1968,7 @@ class PreauthRoundFailureContinuationTests(_TmpBase):
         # BW-WEAK-RESTRUCTURE-20261116：qoder:Qwen3.8-Flash 已从所有档位可新派集合移除
         # （mode_excluded 不算耗尽、fail-closed），pinned combo 改用仍可派且被 _fill_six
         # 真实占满的 claude:deepseek-flash 表达（medium 档，QMax 对照断言保持原样）。
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             toks = self._fill_six()
             sc = self._pa_scope('rf-qf', failed=[dp.CLAUDE_POOL_KEY],
                                 executor='claude', model='deepseek-flash')
@@ -2073,9 +2072,9 @@ class PreauthRoundFailureContinuationTests(_TmpBase):
     def test_unfailed_authorized_free_slot_still_prioritizes_domestic_reclaim(self):
         # 本轮失败候选不阻塞未失败受信任候选的正常国内回收：有预授权、Flash 失败过，
         # 但 Max（未失败、已授权）有空位时永远先回收 Max，绝不落 Luna。
-        # BW-WEAK-RESTRUCTURE-20261116：qoder:Qwen4-Max-Preview 已移出弱档，场景改用
+        # BW-WEAK-RESTRUCTURE-20261116：qoder:Qwen4-Max 已移出弱档，场景改用
         # medium 档表达（失败的 Flash 池在所有档位都已 mode_excluded，收窄语义不变）。
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             toks = self._fill_six()
             sc = self._pa_scope('rf-mix', failed=[dp.QFLASH_POOL_KEY], executor='qoder')
             ask = dp.ask_record(self.dispatch, task_id='rf-mix', scope=sc,
@@ -2169,7 +2168,7 @@ class PreauthRoundFailureContinuationTests(_TmpBase):
     def test_allowed_candidates_single_full_exhausted_luna_at_301(self):
         # 单候选正例：allowed_candidates 只授权一个国内池且该候选客观全满时，
         # auth 降级 + 预授权经耗尽核验可记录；299 秒仍 not_due，301 秒按原单 Luna 单赢家。
-        # BW-WEAK-RESTRUCTURE-20261116：qoder:Qwen4-Max-Preview 已移出弱档（单候选授权
+        # BW-WEAK-RESTRUCTURE-20261116：qoder:Qwen4-Max 已移出弱档（单候选授权
         # 会被 mode_excluded fail-closed 拒录），单候选改用弱档可派且被 _fill_six 真实
         # 占满的 claude:deepseek-flash 表达。
         self._fill_six()
@@ -2197,7 +2196,7 @@ class PreauthRoundFailureContinuationTests(_TmpBase):
     def test_allowed_candidates_single_free_slot_reclaims_not_luna(self):
         # 单候选正例（未耗尽侧）：授权候选里出现真实空位时永远先国内回收该候选，
         # 绝不落 Luna；回收也只收窄在名单内，不借其它执行器空位改派。
-        # BW-WEAK-RESTRUCTURE-20261116：qoder:Qwen4-Max-Preview 已移出弱档（单候选授权
+        # BW-WEAK-RESTRUCTURE-20261116：qoder:Qwen4-Max 已移出弱档（单候选授权
         # 会被 mode_excluded fail-closed 拒录），单候选改用弱档可派、可真实腾出空位的
         # claude:deepseek-flash 表达。
         toks = self._fill_six()

@@ -32,6 +32,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -85,7 +86,7 @@ def _json_progress_count(raw) -> int:
     if isinstance(raw, str):
         raw = raw.encode('utf-8', errors='replace')
     count = 0
-    for line in raw.splitlines():
+    for line in raw.split(b'\n')[:-1]:
         try:
             event = json.loads(line.decode('utf-8', errors='replace'))
         except (ValueError, AttributeError):
@@ -284,7 +285,7 @@ def parse_events(stdout_bytes: bytes) -> dict:
     events, parse_errors = [], []
     event_types = {}
     session_ids, observed_models = [], []
-    text_parts = []
+    assistant_parts = []
     tool_calls = []
     top_errors = []
     result_event = None
@@ -315,7 +316,7 @@ def parse_events(stdout_bytes: bytes) -> dict:
         if etype == 'assistant':
             part = _assistant_text(event)
             if part:
-                text_parts.append(part)
+                assistant_parts.append(part)
         elif etype == 'tool_call':
             tool_call = event.get('tool_call') or {}
             name = _tool_case_name(tool_call)
@@ -325,8 +326,8 @@ def parse_events(stdout_bytes: bytes) -> dict:
             subtype = event.get('subtype')
             result_case, err_text = _tool_result_case(tool_call)
             lowered = result_case.lower()
-            if subtype == 'completed' or result_case:
-                is_error = bool(result_case) and lowered != 'success'
+            if subtype == 'completed':
+                is_error = lowered != 'success' or not call_id or not name
                 tool_calls.append({
                     'call_id': call_id, 'tool': name,
                     'status': 'completed' if not is_error else 'error',
@@ -339,7 +340,7 @@ def parse_events(stdout_bytes: bytes) -> dict:
                     'file_path': args.get('path') or args.get('file_path'),
                     'command': args.get('command'),
                     'completed': not is_error,
-                    'missing_receipt': False,
+                    'missing_receipt': not bool(result_case and call_id and name),
                 })
             elif subtype == 'started':
                 tool_calls.append({
@@ -356,9 +357,6 @@ def parse_events(stdout_bytes: bytes) -> dict:
                 usage_parts.append(usage)
             if event.get('is_error'):
                 top_errors.append(event)
-            result = event.get('result')
-            if isinstance(result, str) and result:
-                text_parts.append(result)
         elif etype in ('error',):
             top_errors.append(event)
 
@@ -367,11 +365,11 @@ def parse_events(stdout_bytes: bytes) -> dict:
               or c.get('status') == 'error']
     # started 与 completed 按 call_id 配对：只有始终没有 completed/error 回执的
     # started 才是真缺失回执（正常工具一定有 started→completed 两条事件）。
-    finished_ids = {c.get('call_id') for c in tool_calls
-                    if c.get('status') != 'started'}
+    finished_ids = {c['call_id'] for c in tool_calls
+                    if c['status'] != 'started' and not c['missing_receipt']}
     missing = [c for c in tool_calls
-               if c.get('status') == 'started'
-               and c.get('call_id') not in finished_ids]
+               if c['missing_receipt']
+               and (c['status'] != 'started' or c['call_id'] not in finished_ids)]
     permission_denials = [c for c in tool_calls if c.get('error_class') == 'permission']
     write_receipts = [c for c in completed
                       if str(c.get('tool') or '').lower() in ('edit', 'write')]
@@ -379,10 +377,16 @@ def parse_events(stdout_bytes: bytes) -> dict:
                      if str(c.get('tool') or '').lower() in ('read',)]
     successful_ids = [c.get('call_id') for c in completed
                       if c.get('call_id') is not None]
-    result_ok = bool(result_event is not None and not result_event.get('is_error'))
+    result_ok = bool(result_event is not None and result_event is events[-1]
+                     and result_event.get('is_error') is False)
     protocol_success = bool(result_ok and not top_errors and not parse_errors)
-    final_text = text_parts[-1] if text_parts else ''
-    intermediate_texts = text_parts[:-1] if len(text_parts) > 1 else []
+    result_text = (result_event or {}).get('result')
+    if isinstance(result_text, str) and result_text:
+        final_text = result_text
+        intermediate_texts = assistant_parts
+    else:
+        final_text = assistant_parts[-1] if assistant_parts else ''
+        intermediate_texts = assistant_parts[:-1]
     session_id = session_ids[0] if session_ids else None
     execution_evidence_ok = bool(completed) and not failed and not permission_denials \
         and not missing
@@ -430,7 +434,7 @@ def parse_events(stdout_bytes: bytes) -> dict:
                                      'not independent file-system truth'),
         'response_text': final_text,
         'intermediate_text_parts': intermediate_texts,
-        'text_part_count': len(text_parts),
+        'text_part_count': len(intermediate_texts) + bool(final_text),
         'session_id': session_id,
         'observed_models': sorted(set(observed_models)),
         'usage_parts': usage_parts,
@@ -563,7 +567,8 @@ def run(cfg, *, workspace, prompt_file, out_dir, stage, task_id, model,
         if stdout_path is not None:
             with stdout_path.open('wb') as stdout:
                 proc = popen_factory(argv, cwd=str(workspace), stdin=subprocess.PIPE,
-                                     stdout=stdout, stderr=subprocess.PIPE, env=child_env)
+                                     stdout=stdout, stderr=subprocess.PIPE, env=child_env,
+                                     start_new_session=os.name == 'posix')
         else:
             proc = popen_factory(argv, cwd=str(workspace), stdin=subprocess.PIPE,
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=child_env)
@@ -607,7 +612,13 @@ def run(cfg, *, workspace, prompt_file, out_dir, stage, task_id, model,
         except (subprocess.TimeoutExpired, NoProgressExpired) as timeout_exc:
             timed_out = isinstance(timeout_exc, subprocess.TimeoutExpired)
             stalled_no_progress = isinstance(timeout_exc, NoProgressExpired)
-            proc.kill()
+            try:
+                if stdout_path is not None and os.name == 'posix':
+                    os.killpg(proc.pid, signal.SIGKILL)
+                else:
+                    proc.kill()
+            except ProcessLookupError:
+                pass
             try:
                 stdout_bytes, stderr_bytes = proc.communicate(
                     timeout=POST_KILL_GRACE_SECONDS)
@@ -668,6 +679,7 @@ def run(cfg, *, workspace, prompt_file, out_dir, stage, task_id, model,
     binding = {}
     report_text = ''
     evidence = {}
+    summary = None
     downstream_error = None
     try:
         if stdout_path is not None:
@@ -717,9 +729,6 @@ def run(cfg, *, workspace, prompt_file, out_dir, stage, task_id, model,
         _write_json(out / 'report-state.json', report_state)
 
         execution_evidence_ok = bool(parsed.get('execution_evidence_ok'))
-        passed = bool(protocol_success and binding.get('bound')
-                      and execution_evidence_ok and not timed_out
-                      and not stalled_no_progress)
         summary = {
             'runtime': RUNTIME, 'model': str(model), 'pool_key': pool_key,
             'requested_model': str(model),
@@ -733,7 +742,6 @@ def run(cfg, *, workspace, prompt_file, out_dir, stage, task_id, model,
             'protocol_success': protocol_success,
             'result_subtype': parsed.get('result_subtype'),
             'report_bound': bool(binding.get('bound')),
-            'engineering_success': passed,
             'business_verified': False,
             'session_id': parsed.get('session_id'),
             'observed_models': parsed.get('observed_models'),
@@ -757,7 +765,6 @@ def run(cfg, *, workspace, prompt_file, out_dir, stage, task_id, model,
             'usage_billing_basis': 'unknown; raw usage saved without interpretation',
             'output_dir': str(out),
         }
-        _write_json(out / 'summary.json', summary)
         _write_json(out / 'request.json', {
             'started_at_utc': started_at_utc.isoformat(),
             'finished_at_utc': finished_at_utc.isoformat(),
@@ -806,7 +813,7 @@ def run(cfg, *, workspace, prompt_file, out_dir, stage, task_id, model,
                             and not timed_out and not stalled_no_progress)
     execution_evidence_ok = bool(parsed.get('execution_evidence_ok'))
     success = bool(protocol_success and binding.get('bound') and execution_evidence_ok
-                   and not timed_out and not stalled_no_progress)
+                   and not downstream_error and (child_verified or not bind_child_pid))
     try:
         release = dp.finish(dispatch_store, claim, terminal='finished', success=success,
                             now=finished_at_utc, prober=child_prober)
@@ -815,6 +822,14 @@ def run(cfg, *, workspace, prompt_file, out_dir, stage, task_id, model,
     bind_ok = child_verified if bind_child_pid else True
     release_ok = bool(isinstance(release, dict) and release.get('released') is True)
     passed = bool(success and not downstream_error and bind_ok and release_ok)
+    if summary is not None:
+        summary.update(passed=passed, engineering_success=passed,
+                       capacity_released=release_ok)
+        try:
+            _write_json(out / 'summary.json', summary)
+        except OSError:
+            passed = False
+            evidence.pop('summary_json', None)
     return {'sent': True, 'dispatched': True, 'started': started,
             'child_verified': child_verified, 'token': claim, 'exit_code': exit_code,
             'pool_key': pool_key, 'protocol_success': protocol_success,
@@ -834,7 +849,7 @@ def run(cfg, *, workspace, prompt_file, out_dir, stage, task_id, model,
 
 
 def build_parser():
-    ap = argparse.ArgumentParser(prog='cursor_direct')
+    ap = argparse.ArgumentParser(prog='cursor_direct', allow_abbrev=False)
     ap.add_argument('--workspace', required=True)
     ap.add_argument('--prompt-file', required=True, dest='prompt_file')
     ap.add_argument('--output-dir', required=True, dest='output_dir')
@@ -891,16 +906,20 @@ def main(argv=None) -> int:
                           'reason': 'config_invalid', 'reasons': [str(exc)]},
                          ensure_ascii=False))
         return 2
-    plan = None
-    active_tasks = None
-    if args.dispatch_plan:
-        plan = json.loads(Path(args.dispatch_plan).read_text(encoding='utf-8'))
-        if args.active_tasks:
-            active_tasks = json.loads(Path(args.active_tasks).read_text(encoding='utf-8'))
-    prompt_bytes = Path(args.prompt_file).read_bytes()
+    try:
+        if args.active_tasks and not args.dispatch_plan:
+            raise ValueError('--active-tasks requires --dispatch-plan')
+        plan = ec.load_plan(args.dispatch_plan) if args.dispatch_plan else None
+        active_tasks = (json.loads(Path(args.active_tasks).read_text(encoding='utf-8'))
+                        if args.active_tasks else None)
+    except (OSError, ValueError) as exc:
+        print(json.dumps({'dispatch_failed': True, 'sent': False, 'dispatched': False,
+                          'reason': 'dispatch_plan_invalid', 'reasons': [str(exc)]},
+                         ensure_ascii=False))
+        return 2
     out = run(cfg, workspace=args.workspace, prompt_file=Path(args.prompt_file),
               out_dir=Path(args.output_dir), stage=args.stage, task_id=args.task_id,
-              model=args.model, prompt_sha256=_sha(prompt_bytes),
+              model=args.model,
               claim_token=args.dispatch_claim, dispatch_store=args.dispatch_store,
               plan=plan, active_tasks=active_tasks,
               timeout_seconds=args.timeout_seconds,

@@ -234,14 +234,12 @@ class AuthorizationTests(_Base):
             expected = {pk: i for i, pk in enumerate(WEAK_CANDIDATES, 1)}
             self.assertEqual({pk: x['priority'] for pk, x in eligible.items()},
                              {pk: p for pk, p in expected.items()
-                              if pk != dp.CN_CUSTOM_MAX_POOL_KEY})
+                              if pk not in dp.window_gated_pools('weak')})
             self.assertEqual(eligible[dp.ZCODE_FLASH_POOL_KEY]['capacity'], 1)
             self.assertEqual(eligible[dp.OPENCODE_DEEPSEEK_POOL_KEY]['priority'], 1)
             self.assertEqual(eligible[CN_DEEPSEEK]['priority'], 7)
             self.assertEqual(eligible[dp.CODEBUDDY_GLM_POOL_KEY]['priority'], 3)
             self.assertEqual(eligible[dp.CODEBUDDY_GLM_POOL_KEY]['capacity'], 1)
-            self.assertEqual(eligible[dp.CLAUDE_POOL_KEY]['priority'], 4)
-            self.assertEqual(eligible[dp.CLAUDE_POOL_KEY]['capacity'], 2)
             self.assertNotIn(dp.CN_CUSTOM_MAX_POOL_KEY, eligible)
             for pk in (dp.ZCODE_POOL_KEY, dp.SONUS_POOL_KEY):
                 self.assertNotIn(pk, eligible, pk)
@@ -252,7 +250,7 @@ class AuthorizationTests(_Base):
             self.assertEqual(excluded[dp.CODEBUDDY_POOL_KEY]['reason'],
                              'mode_excluded')
             # Weak ignores recent limit windows; only CN Qwen Max has a night gate.
-            self.assertNotIn(dp.CLAUDE_POOL_KEY, excluded)
+            self.assertEqual(excluded[dp.CLAUDE_POOL_KEY]['reason'], 'window_closed')
             # CN Qwen Max is weak-only and genuinely closed at Beijing 10:00.
             self.assertEqual(excluded[dp.CN_CUSTOM_MAX_POOL_KEY]['reason'],
                              'window_closed')
@@ -273,7 +271,6 @@ class AuthorizationTests(_Base):
             self.assertNotIn(dp.SONUS_POOL_KEY, eligible)
             self.assertEqual(eligible[dp.ZCODE_POOL_KEY]['priority'], 3)
             self.assertEqual(eligible[dp.CLAUDE_POOL_KEY]['priority'], 2)
-            self.assertEqual(eligible[dp.CLAUDE_POOL_KEY]['capacity'], 2)
             self.assertEqual(eligible[dp.QMAX_POOL_KEY]['priority'], 1)
             self.assertEqual(excluded[dp.CN_CUSTOM_MAX_POOL_KEY]['reason'],
                              'window_closed')
@@ -361,7 +358,7 @@ class AuthorizationTests(_Base):
                  'read_dirs': []}
         # BW-WEAK-RESTRUCTURE-20261116: qoder Max 只属 strong/medium——换档 medium
         # 保持本意（夜间 Max 可选，首次 Qoder 派发前按 task_scope 生成权限计划）。
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             r = self.plan(self.auth('auto', 'T', 's2', [dp.QMAX_POOL_KEY]),
                           now=T_NIGHT, task_scope=scope)
         self.assertIsNone(r['refused'], r)
@@ -437,14 +434,14 @@ class AuthorizationTests(_Base):
         r = self.plan(self.auth('auto', 'T', 's2', ALL_MAINS + ALL_FLASH), now=T_DAY)
         self.assertIsNone(r['refused'], r)
         self.assertEqual(r['candidate_filters'][dp.CLAUDE_POOL_KEY],
-                         'eligible')
+                         'window_closed')
         self.assertEqual(r['candidate_filters'][dp.CODEBUDDY_GLM_POOL_KEY], 'capacity_full')
-        # BW-WEAK-RESTRUCTURE-20261116: zcode:GLM-5.3 与旧 codebuddy deepseek 已移出弱档
+        # BW-WEAK-RESTRUCTURE-20261116: zcode:GLM-5.4 与旧 codebuddy deepseek 已移出弱档
         # （mode_excluded）；弱档新表下 Claude（层3）先于 zcode GLM-5.3-Flash（层4）。
         self.assertEqual(r['candidate_filters'][dp.ZCODE_POOL_KEY], 'mode_excluded', r)
         self.assertEqual(r['candidate_filters'][dp.CODEBUDDY_POOL_KEY], 'mode_excluded')
         self.assertEqual(r['candidate_filters'][dp.ZCODE_FLASH_POOL_KEY], 'eligible', r)
-        self.assertEqual(r['selected']['pool_key'], dp.CLAUDE_POOL_KEY, r)
+        self.assertEqual(r['selected']['pool_key'], dp.ZCODE_FLASH_POOL_KEY, r)
         self.assertNotIn(r['selected']['pool_key'], dp.OVERFLOW_KEYS)
 
     def test_fixed_cn_flash_kept_even_with_free_main(self):
@@ -491,7 +488,7 @@ class AuthorizationTests(_Base):
         # 'qoder' 自区主力（国际 Max）占满后不再有同区 Flash 兜底：strong 档如实
         # no_eligible_candidate 拒绝，绝不跨区落到 CN Flash / CN Max。
         with dispatch_mode('strong'):
-            self.reserve('im', 'qoder', 'Qwen4-Max-Preview', executor='qoder')
+            self.reserve('im', 'qoder', 'Qwen4-Max', executor='qoder')
             auth = self.auth('executor', 'T', 's2', ALL_MAINS + ALL_FLASH,
                              executor='qoder')
             r = self.plan(auth, now=T_DAY)
@@ -502,7 +499,7 @@ class AuthorizationTests(_Base):
 
     def test_unknown_pool_matrix_rejects_luna_and_retired(self):
         self.build_store()
-        for bad in ('luna:native', 'qoder:HungerG', 'qoder:GLM-5.3'):
+        for bad in ('luna:native', 'qoder:HungerG', 'qoder:GLM-5.4'):
             r = self.plan(self.auth('auto', 'T', 's2', [bad]))
             self.assertEqual(r['refused'], 'unauthorized_candidate', bad)
         known = self.plan(self.auth('auto', 'T', 's2', [CN_DEEPSEEK]))
@@ -774,17 +771,17 @@ class ReorderTierTests(_Base):
         self.assertEqual(dp.priority_for_pool(dp.ZCODE_FLASH_POOL_KEY, 'weak'), 5)
         self.assertEqual(dp.priority_for_pool(CN_DEEPSEEK, 'weak'), 7)
         # medium/strong 的 Max 夜间层序（权威数字）。
-        self.assertEqual(dp.priority_for_pool(dp.QMAX_POOL_KEY, 'medium'), 1)
-        self.assertEqual(dp.priority_for_pool(dp.QMAX_POOL_KEY, 'medium'), 1)
-        self.assertEqual(dp.priority_for_pool(dp.CLAUDE_POOL_KEY, 'medium'), 2)
-        self.assertEqual(dp.priority_for_pool(dp.ZCODE_POOL_KEY, 'medium'), 3)
+        self.assertEqual(dp.priority_for_pool(dp.QMAX_POOL_KEY, 'strong'), 1)
+        self.assertEqual(dp.priority_for_pool(dp.QMAX_POOL_KEY, 'strong'), 1)
+        self.assertEqual(dp.priority_for_pool(dp.CLAUDE_POOL_KEY, 'strong'), 2)
+        self.assertEqual(dp.priority_for_pool(dp.ZCODE_POOL_KEY, 'strong'), 3)
         self.assertEqual(dp.priority_for_pool(dp.SONUS_POOL_KEY, 'strong'), 1)
 
     def test_auto_night_max_before_codebuddy(self):
         # Weak order: CodeBuddy GLM(3) > Claude(4) > ZCode Flash(5).
         # Max pools remain eligible in medium mode as well.
         self.build_store()
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             allowed = [dp.QMAX_POOL_KEY, dp.CLAUDE_POOL_KEY]
             r = self.plan(self.auth('auto', 'T', 's2', allowed), now=T_NIGHT)
             self.assertIsNone(r['refused'], r)
@@ -835,8 +832,8 @@ class WindowAndLimitTests(_Base):
         self.build_store()
         r = self.plan(self.auth('auto', 'T', 's2', LEGACY_MAINS + ALL_FLASH), now=T_DAY)
         # Weak ignores recent limits; only CN Qwen Max is window_closed by day.
-        # 国际 Qwen4-Max-Preview 已不在弱档（mode_excluded），Claude 在弱档无时段门。
-        self.assertEqual(r['candidate_filters'][dp.CLAUDE_POOL_KEY], 'eligible', r)
+        # 国际 Qwen4-Max 已不在弱档（mode_excluded），Claude 在弱档无时段门。
+        self.assertEqual(r['candidate_filters'][dp.CLAUDE_POOL_KEY], 'window_closed', r)
         self.assertEqual(r['candidate_filters'][dp.QMAX_POOL_KEY], 'mode_excluded')
         self.assertEqual(r['candidate_filters'][dp.CN_CUSTOM_MAX_POOL_KEY],
                          'window_closed')
@@ -852,7 +849,7 @@ class WindowAndLimitTests(_Base):
         self.reserve('g1', 'codebuddy', 'glm-5.3-flash', executor='codebuddy')
         r2 = self.plan(self.auth('auto', 'T2', 's2', LEGACY_MAINS + ALL_FLASH),
                        task='T2', now=T_DAY)
-        self.assertEqual(r2['selected']['pool_key'], dp.CLAUDE_POOL_KEY, r2)
+        self.assertEqual(r2['selected']['pool_key'], dp.ZCODE_FLASH_POOL_KEY, r2)
         self.reserve('a', 'claude', 'deepseek-flash', executor='claude')
         self.reserve('b', 'claude', 'deepseek-flash', executor='claude')
         r3 = self.plan(self.auth('auto', 'T3', 's2', LEGACY_MAINS + ALL_FLASH),
@@ -864,19 +861,19 @@ class WindowAndLimitTests(_Base):
         self.assertEqual(r4['selected']['pool_key'], CN_DEEPSEEK, r4)
         self.assertEqual(r4['candidate_filters'][CN_DEEPSEEK], 'eligible', r4)
         # Claude passed its (absent) weak time gate, then honestly reached capacity.
-        self.assertEqual(r2['candidate_filters'][dp.CLAUDE_POOL_KEY], 'eligible', r2)
-        self.assertEqual(r4['candidate_filters'][dp.CLAUDE_POOL_KEY], 'capacity_full', r4)
+        self.assertEqual(r2['candidate_filters'][dp.CLAUDE_POOL_KEY], 'window_closed', r2)
+        self.assertEqual(r4['candidate_filters'][dp.CLAUDE_POOL_KEY], 'window_closed', r4)
 
     def test_weak_auto_prefers_flash_to_zcode(self):
         self.build_store()
         # ZCode Flash(6) remains eligible but loses to every higher weak pool.
-        # zcode:GLM-5.3 and both legacy Qwen3.8-Flash pools are mode_excluded.
+        # zcode:GLM-5.4 and both legacy Qwen3.8-Flash pools are mode_excluded.
         for higher in (dp.CODEBUDDY_GLM_POOL_KEY, dp.CLAUDE_POOL_KEY):
             r = self.plan(self.auth('auto', 'T', 's2', [dp.ZCODE_FLASH_POOL_KEY, higher]),
                           now=T_NIGHT)
             self.assertEqual(r['selected']['pool_key'], higher, r)
             self.assertEqual(r['next_candidate']['pool_key'], dp.ZCODE_FLASH_POOL_KEY, r)
-        # 只授权弱档 zcode 两池时：GLM-5.3-Flash 真实可选，zcode:GLM-5.3 如实排除。
+        # 只授权弱档 zcode 两池时：GLM-5.3-Flash 真实可选，zcode:GLM-5.4 如实排除。
         r = self.plan(self.auth('auto', 'T', 's2', [dp.ZCODE_FLASH_POOL_KEY,
                                                    dp.ZCODE_POOL_KEY]), now=T_NIGHT)
         self.assertEqual(r['selected']['pool_key'], dp.ZCODE_FLASH_POOL_KEY, r)
@@ -893,10 +890,10 @@ class WindowAndLimitTests(_Base):
     def test_night_admits_gated_max_and_keeps_fairness(self):
         self.build_store()
         # BW-WEAK-RESTRUCTURE-20261116: Max 夜间门现在只属于 medium/strong 口径——夜间
-        # medium 档 Max/claude/ZCode 照旧如实 eligible；weak 档已无 Max 与 zcode:GLM-5.3
+        # medium 档 Max/claude/ZCode 照旧如实 eligible；weak 档已无 Max 与 zcode:GLM-5.4
         # 候选（mode_excluded），claude 与弱档新表池（含 zcode GLM-5.3-Flash）夜间全部
         # 如实 eligible。
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             r = self.plan(self.auth('auto', 'T', 's2', ALL_MAINS + ALL_FLASH),
                           now=T_NIGHT)
             self.assertEqual(r['candidate_filters'][dp.QMAX_POOL_KEY],
@@ -918,7 +915,7 @@ class WindowAndLimitTests(_Base):
         本意（弱档已无 Max 候选）。"""
         self.build_store()
         self.set_limit(dp.QMAX_POOL_KEY)
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             r = self.plan(self.auth('auto', 'T', 's2', ALL_MAINS + ALL_FLASH),
                           now=T_NIGHT)
         self.assertEqual(r['candidate_filters'][dp.QMAX_POOL_KEY], 'eligible')
@@ -965,7 +962,7 @@ class NightAutoCustomMaxRegression(_Base):
             r = self.plan(self.auth('auto', 'T', 's2', allowed), now=T_NIGHT)
         self.assertEqual(r['refused'], None, r)
         self.assertEqual(sorted(r['allowed_candidates']), sorted(allowed))  # 不缩权
-        # 国际 Qwen4-Max-Preview 不在弱档：如实 mode_excluded（不是 explicit limit）。
+        # 国际 Qwen4-Max 不在弱档：如实 mode_excluded（不是 explicit limit）。
         self.assertEqual(r['candidate_filters'][dp.QMAX_POOL_KEY], 'mode_excluded')
         self.assertEqual(r['candidate_filters'][dp.CN_CUSTOM_MAX_POOL_KEY], 'eligible')
         self.assertNotIn('explicitly_limited', set(r['candidate_filters'].values()))
@@ -1026,7 +1023,7 @@ class PreviousAndConflictTests(_Base):
         # BW-WEAK-RESTRUCTURE-20261116: qoder Max 只属 strong/medium——换档 strong 保持
         # 在途守卫验证（守卫先于档位过滤，语义不变）。
         with dispatch_mode('strong'):
-            self.reserve('T', 'qoder', 'Qwen4-Max-Preview', executor='qoder')
+            self.reserve('T', 'qoder', 'Qwen4-Max', executor='qoder')
             r = self.plan(self.auth('auto', 'T', 's2', ALL_MAINS + ALL_FLASH))
         self.assertEqual(r['refused'], 'task_in_flight')
 
@@ -1036,7 +1033,7 @@ class PreviousAndConflictTests(_Base):
         # BW-WEAK-RESTRUCTURE-20261116: qoder Max 只属 strong/medium——换档 strong 保持
         # 工作区冲突守卫验证（守卫先于档位过滤，语义不变）。
         with dispatch_mode('strong'):
-            self.reserve('a', 'qoder', 'Qwen4-Max-Preview', ws=shared, executor='qoder')
+            self.reserve('a', 'qoder', 'Qwen4-Max', ws=shared, executor='qoder')
             r = self.plan(self.auth('auto', 'T', 's2', ALL_MAINS + ALL_FLASH), ws=shared)
         self.assertEqual(r['refused'], 'workspace_conflict')
 
@@ -1164,7 +1161,7 @@ class TemporaryFallbackTests(_Base):
         self.build_store()
         auth = self.auth('temporary_fallback', 'T', 's1', ALL_MAINS + ALL_FLASH,
                          fallback_scope={'task_id': 'T', 'stage': 's1'},
-                         runtime='zcode', model='GLM-5.3')
+                         runtime='zcode', model='GLM-5.4')
         prev = {'state': 'finished', 'acceptance_reviewed': True, 'stage': 's1'}
         r = self.plan(auth, previous=prev, stage='s1')
         self.assertEqual(r['refused'], 'temporary_not_flash', r)
@@ -1241,7 +1238,7 @@ class ContextAndReadOnlyTests(_Base):
             dp._rotation_row(writer)
             with dispatch_mode('strong'):
                 r = dp.reserve(self.store, task_id='Q', runtime='qoder',
-                               model='Qwen4-Max-Preview',
+                               model='Qwen4-Max',
                                workspace=self._ws('Q'), prompt_sha256='p',
                                executor='qoder', now=T_NIGHT, _preclaim=False)
                 self.assertTrue(r.get('reserved') or r.get('allowed'), r)
@@ -1354,7 +1351,7 @@ class PermissionGrantsTests(_Base):
         BW-WEAK-RESTRUCTURE-20261116: 新弱档白天只剩 claude 高峰门；两 OpenCode 与弱档
         zcode GLM-5.3-Flash 无逐文件能力 → permission_incompatible，CodeBuddy GLM 能力
         兼容且无门（层=2）→ 选中；claude 能力兼容但被高峰门关住（window_closed）；
-        全部 Qoder 池与 zcode:GLM-5.3 档位排除（mode_excluded 先于能力/时段门），
+        全部 Qoder 池与 zcode:GLM-5.4 档位排除（mode_excluded 先于能力/时段门），
         两区 Qwen3.8-Flash 兜底已死。旧 flash_fallback 路线不再存在。"""
         self.build_store()
         r = self.plan(self.auth('auto', 'T', 's2', ALL_MAINS + ALL_FLASH),
@@ -1372,7 +1369,7 @@ class PermissionGrantsTests(_Base):
         self.assertEqual(r['candidate_filters'][dp.ZCODE_FLASH_POOL_KEY],
                          'permission_incompatible')
         # Weak ignores recent limit windows; Claude remains eligible.
-        self.assertEqual(r['candidate_filters'][dp.CLAUDE_POOL_KEY], 'eligible')
+        self.assertEqual(r['candidate_filters'][dp.CLAUDE_POOL_KEY], 'window_closed')
         self.assertEqual(r['candidate_filters'][dp.ZCODE_POOL_KEY], 'mode_excluded', r)
         self.assertEqual(r['candidate_filters'][dp.QFLASH_POOL_KEY], 'mode_excluded')
         self.assertNotEqual(r['selected']['runtime'], 'zcode')
@@ -1380,7 +1377,7 @@ class PermissionGrantsTests(_Base):
 
     def test_day_same_window_without_exact_rules_z_still_eligible(self):
         """Weak filters by priority and permissions while ZCode Flash stays eligible.
-        zcode:GLM-5.3 is mode_excluded; CodeBuddy GLM is priority 2."""
+        zcode:GLM-5.4 is mode_excluded; CodeBuddy GLM is priority 2."""
         self.build_store()
         # Fill weak priorities 1-2; Claude (3) is the next eligible pool.
         self.reserve('o1', 'opencode', dp.OPENCODE_DEEPSEEK_MODEL, executor='opencode')
@@ -1389,7 +1386,7 @@ class PermissionGrantsTests(_Base):
         self.reserve('c1', 'cursor', dp.CURSOR_MODEL, executor='cursor')
         self.reserve('g1', 'codebuddy', 'glm-5.3-flash', executor='codebuddy')
         r = self.plan(self.auth('auto', 'T', 's2', LEGACY_MAINS + ALL_FLASH), now=T_DAY)
-        self.assertEqual(r['selected']['pool_key'], dp.CLAUDE_POOL_KEY, r)
+        self.assertEqual(r['selected']['pool_key'], dp.ZCODE_FLASH_POOL_KEY, r)
         self.assertEqual(r['candidate_filters'][dp.ZCODE_POOL_KEY], 'mode_excluded', r)
         self.assertEqual(r['candidate_filters'][dp.ZCODE_FLASH_POOL_KEY], 'eligible', r)
         self.assertEqual(r['permission_requirements'],
@@ -1399,11 +1396,11 @@ class PermissionGrantsTests(_Base):
         """fixed 明确 ZCode 且本轮要求精确 Edit+Bash：ZCode 无逐文件能力，本轮唯一
         授权候选如实 permission_incompatible——诚实拒绝（fixed_candidate_unavailable），
         绝不偷偷换执行器。
-        BW-WEAK-RESTRUCTURE-20261116: zcode:GLM-5.3 只属 strong/medium——换档 strong
+        BW-WEAK-RESTRUCTURE-20261116: zcode:GLM-5.4 只属 strong/medium——换档 strong
         保持能力冲突拒绝的本意；weak 档下档位硬排除先于能力过滤（detail=mode_excluded）。"""
         self.build_store()
         auth = self.auth('fixed', 'T', 's2', [dp.ZCODE_POOL_KEY],
-                         runtime='zcode', model='GLM-5.3')
+                         runtime='zcode', model='GLM-5.4')
         with dispatch_mode('strong'):
             r = self.plan(auth, permission_grants=self.FINE)
         self.assertEqual(r['refused'], 'fixed_candidate_unavailable', r)
@@ -1411,7 +1408,7 @@ class PermissionGrantsTests(_Base):
         self.assertEqual(r['candidate_filters'][dp.ZCODE_POOL_KEY],
                          'permission_incompatible', r)
         self.assertIsNone(r['selected'])
-        # BW-WEAK-RESTRUCTURE-20261116: weak 档 zcode:GLM-5.3 已移出——mode_excluded
+        # BW-WEAK-RESTRUCTURE-20261116: weak 档 zcode:GLM-5.4 已移出——mode_excluded
         # 如实呈现，绝不冒充能力冲突/时段/容量。
         r2 = self.plan(auth, permission_grants=self.FINE)
         self.assertEqual(r2['refused'], 'fixed_candidate_unavailable', r2)
@@ -1425,7 +1422,7 @@ class PermissionGrantsTests(_Base):
         → permission_incompatible，claude 有 read_dirs 能力但被高峰门关住（与能力过滤
         各自如实标注）→ 如实 no_eligible_candidate 拒绝，绝不把 mode_excluded 的
         qoder/qodercn 系候选偷偷拉回来；有 read_dirs 能力的候选改在 strong（无时段门）
-        验证真实选中。原 codebuddy deepseek 与 zcode:GLM-5.3 已移出弱档（mode_excluded）。"""
+        验证真实选中。原 codebuddy deepseek 与 zcode:GLM-5.4 已移出弱档（mode_excluded）。"""
         self.build_store()
         r = self.plan(self.auth('auto', 'T', 's2', ALL_MAINS + ALL_FLASH), now=T_DAY,
                       permission_grants={'edits': [], 'bash': [],
@@ -1439,11 +1436,11 @@ class PermissionGrantsTests(_Base):
         self.assertEqual(r['candidate_filters'][dp.OPENCODE_DEEPSEEK_POOL_KEY],
                          'permission_incompatible')
         # Claude is the highest weak-tier read_dirs-compatible candidate.
-        self.assertEqual(r['candidate_filters'][dp.CLAUDE_POOL_KEY], 'eligible')
+        self.assertEqual(r['candidate_filters'][dp.CLAUDE_POOL_KEY], 'window_closed')
         self.assertEqual(r['candidate_filters'][dp.CODEBUDDY_POOL_KEY], 'mode_excluded')
         self.assertEqual(r['candidate_filters'][dp.ZCODE_POOL_KEY], 'mode_excluded')
         self.assertIsNone(r['refused'], r)
-        self.assertEqual(r['selected']['pool_key'], dp.CLAUDE_POOL_KEY, r)
+        self.assertEqual(r['selected']['pool_key'], dp.CN_DEEPSEEK_POOL_KEY, r)
         # BW-WEAK-RESTRUCTURE-20261116: read_dirs 能力候选（qoder Max 层=1）在 strong
         # 白天（无时段门）真实选中——能力过滤与档位/时段各自如实、互不冒充。
         with dispatch_mode('strong'):
@@ -1481,7 +1478,7 @@ class PermissionGrantsTests(_Base):
         只有真正的权限能力冲突才记 permission_incompatible。
         BW-WEAK-RESTRUCTURE-20261116: 弱档 zcode 池 = GLM-5.3-Flash——混合 Edit+Bash 下
         如实 permission_incompatible，无精确需求时仅为 eligible 候选，availability 阻断
-        只回显只读诊断；zcode:GLM-5.3 已移出弱档（mode_excluded 先于一切）。"""
+        只回显只读诊断；zcode:GLM-5.4 已移出弱档（mode_excluded 先于一切）。"""
         self.build_store()
         with _patch_zcode(False):
             # 混合 Edit+Bash：无逐文件能力的弱档候选（OpenCode/弱档 zcode GLM-5.3-Flash）如实不兼容。
@@ -1512,7 +1509,7 @@ class PermissionGrantsTests(_Base):
         self.build_store()
         shared = self._ws('shared')
         with dispatch_mode('strong'):
-            self.reserve('a', 'qoder', 'Qwen4-Max-Preview', ws=shared, executor='qoder')
+            self.reserve('a', 'qoder', 'Qwen4-Max', ws=shared, executor='qoder')
             r = self.plan(self.auth('auto', 'T', 's2', ALL_MAINS + ALL_FLASH),
                           ws=shared, permission_grants=self.FINE)
             self.assertEqual(r['refused'], 'workspace_conflict')
@@ -1563,7 +1560,7 @@ class PermissionGrantsTests(_Base):
                             '--authorization-json',
                             json.dumps(self.auth('fixed', 'T', 's2',
                                                  [dp.ZCODE_POOL_KEY],
-                                                 runtime='zcode', model='GLM-5.3')),
+                                                 runtime='zcode', model='GLM-5.4')),
                             '--permission-grants-json', json.dumps(self.FINE)])
         self.assertEqual(code, 2)
         # BW-ZCODE-RESTORE-1-20261022：ZCode 恢复后 fixed 点名可通过授权校验，
@@ -1579,7 +1576,7 @@ class PermissionGrantsTests(_Base):
         Flash 临时降级如实 mode_excluded 拒绝（绝不静默改派）；到期重裁决在弱档白天
         （只剩 claude 高峰门）按当前精确 Edit+Bash 需求过滤：两 OpenCode 与弱档 zcode
         GLM-5.3-Flash 能力不兼容、claude 被高峰门关住，选择落兼容且无门的
-        codebuddy:glm-5.3-flash（层=2）；zcode:GLM-5.3 已移出弱档（mode_excluded）。"""
+        codebuddy:glm-5.3-flash（层=2）；zcode:GLM-5.4 已移出弱档（mode_excluded）。"""
         self.build_store()
         # 同阶段：指定已授权但已无档可派的 CN Flash → 如实拒绝；OpenCode 在候选集合中
         # 仍按**当前**需求如实标 permission_incompatible。
@@ -1617,7 +1614,7 @@ class PermissionGrantsTests(_Base):
                          'permission_incompatible')
         self.assertEqual(r['candidate_filters'][dp.ZCODE_FLASH_POOL_KEY],
                          'permission_incompatible')
-        self.assertEqual(r['candidate_filters'][dp.CLAUDE_POOL_KEY], 'eligible')
+        self.assertEqual(r['candidate_filters'][dp.CLAUDE_POOL_KEY], 'window_closed')
         self.assertEqual(r['candidate_filters'][dp.ZCODE_POOL_KEY], 'mode_excluded')
         self.assertEqual(r['selected']['pool_key'], dp.CODEBUDDY_GLM_POOL_KEY, r)
         self.assertEqual(r['selected_reason'], 'main_force_selected', r)
@@ -1625,7 +1622,7 @@ class PermissionGrantsTests(_Base):
     def test_edits_only_grants_select_zcode_with_controlled_profile(self):
         """在弱档 ZCode GLM-5.3-Flash 授权范围内，纯精确 Edit 可选受控文件配置。
         BW-WEAK-RESTRUCTURE-20261116: 受控文件 profile 的弱档池现在是 zcode:GLM-5.3-Flash
-        （zcode:GLM-5.3 已移出弱档）；旧国际 qoder Max 占位已不在弱档可派集合，改占一个
+        （zcode:GLM-5.4 已移出弱档）；旧国际 qoder Max 占位已不在弱档可派集合，改占一个
         OpenCode 独立槽。"""
         self.build_store()
         # BW-HUNGERG-REMOVE-20261201: 按弱档队序占满 OpenCode DeepSeek 后，
@@ -1648,11 +1645,11 @@ class PermissionGrantsTests(_Base):
         """fixed 明确 ZCode 且本轮仅需精确 Edit：BW-ZCODE-RESTORE-1-20261022 起恢复
         受控文件 profile 可选——正常选中 ZCode（绝不偷偷换执行器），回执标
         controlled_file_profile_required=True。
-        BW-WEAK-RESTRUCTURE-20261116: zcode:GLM-5.3 只属 strong/medium——strong 下原样
+        BW-WEAK-RESTRUCTURE-20261116: zcode:GLM-5.4 只属 strong/medium——strong 下原样
         选中；weak 档 fixed 点名弱档新池 zcode:GLM-5.3-Flash 同样走受控文件 profile。"""
         self.build_store()
         auth = self.auth('fixed', 'T', 's2', [dp.ZCODE_POOL_KEY],
-                         runtime='zcode', model='GLM-5.3')
+                         runtime='zcode', model='GLM-5.4')
         grants = {'edits': ['Edit(C:/a.py)'], 'bash': [], 'read_dirs': []}
         with dispatch_mode('strong'):
             r = self.plan(auth, permission_grants=grants)
@@ -1674,7 +1671,7 @@ class PermissionGrantsTests(_Base):
         无逐文件能力的执行器直接承接，但可选能承接同一硬合同的已授权兼容执行器一轮完成；仅确有依赖且经任务
         授权时采用纯 Edit profile 与必要独立测试，不强制/机械拆分。
         BW-WEAK-RESTRUCTURE-20261116: 无逐文件能力的 OpenCode 与弱档 zcode GLM-5.3-Flash
-        都如实不兼容；zcode:GLM-5.3 已移出弱档（mode_excluded 先于能力过滤）。"""
+        都如实不兼容；zcode:GLM-5.4 已移出弱档（mode_excluded 先于能力过滤）。"""
         self.build_store()
         r = self.plan(self.auth('auto', 'T', 's2', ALL_MAINS + ALL_FLASH), now=T_DAY,
                       permission_grants=self.FINE)
@@ -1699,7 +1696,7 @@ class TaskScopeTests(_Base):
 
     def test_ordinary_scope_selects_opencode_when_only_route_open(self):
         """Weak filters by priority and permissions while ZCode Flash stays eligible.
-        task_scope remains receipt-only; zcode:GLM-5.3 is mode_excluded."""
+        task_scope remains receipt-only; zcode:GLM-5.4 is mode_excluded."""
         self.build_store()
         self.set_limit(dp.CLAUDE_POOL_KEY)
         # Fill weak priorities 1-2; Claude (3) is the next eligible pool.
@@ -1711,7 +1708,7 @@ class TaskScopeTests(_Base):
         r = self.plan(self.auth('auto', 'T', 's2', LEGACY_MAINS + ALL_FLASH), now=T_DAY,
                       task_scope=self.SCOPE)
         self.assertEqual(r['refused'], None, r)
-        self.assertEqual(r['selected']['pool_key'], dp.CLAUDE_POOL_KEY, r)
+        self.assertEqual(r['selected']['pool_key'], dp.ZCODE_FLASH_POOL_KEY, r)
         self.assertEqual(r['candidate_filters'][dp.ZCODE_POOL_KEY], 'mode_excluded')
         self.assertEqual(r['candidate_filters'][dp.ZCODE_FLASH_POOL_KEY], 'eligible')
         self.assertEqual(r['permission_requirements'],
@@ -1733,7 +1730,7 @@ class TaskScopeTests(_Base):
         self.assertEqual(r['candidate_filters'][dp.OPENCODE_DEEPSEEK_POOL_KEY],
                          'permission_incompatible', r)
         # BW-WEAK-RESTRUCTURE-20261116: 弱档 zcode 冲突明细现在由 GLM-5.3-Flash 承担；
-        # zcode:GLM-5.3 已移出弱档（mode_excluded 先于能力过滤）。
+        # zcode:GLM-5.4 已移出弱档（mode_excluded 先于能力过滤）。
         self.assertEqual(r['candidate_filters'][dp.ZCODE_FLASH_POOL_KEY],
                          'permission_incompatible', r)
         self.assertEqual(r['candidate_filters'][dp.ZCODE_POOL_KEY], 'mode_excluded', r)
@@ -1758,7 +1755,7 @@ class TaskScopeTests(_Base):
         """legacy 仅 permission_grants 混合需求：回执 task_scope=None、明细仍给冲突
         说明（未传新输入完全兼容旧行为）。
         BW-WEAK-RESTRUCTURE-20261116: 弱档 zcode 冲突明细现在由 GLM-5.3-Flash 承担
-        （zcode:GLM-5.3 已移出弱档，mode_excluded 先于能力过滤）。"""
+        （zcode:GLM-5.4 已移出弱档，mode_excluded 先于能力过滤）。"""
         self.build_store()
         r = self.plan(self.auth('auto', 'T', 's2', ALL_MAINS + ALL_FLASH), now=T_DAY,
                       permission_grants=self.FINE)
@@ -1774,7 +1771,7 @@ class TaskScopeTests(_Base):
     def test_pure_hard_edits_keep_controlled_profile_consistency(self):
         """在弱档 ZCode GLM-5.3-Flash 授权范围内，纯精确 Edit 可选受控文件配置。
         BW-WEAK-RESTRUCTURE-20261116: 受控文件 profile 的弱档池现在是 zcode:GLM-5.3-Flash
-        （zcode:GLM-5.3 已移出弱档）；旧国际 qoder Max 占位已无档可派，改占一个 OpenCode
+        （zcode:GLM-5.4 已移出弱档）；旧国际 qoder Max 占位已无档可派，改占一个 OpenCode
         独立槽。"""
         self.build_store()
         # BW-HUNGERG-REMOVE-20261201: 按弱档队序占满 OpenCode DeepSeek 后，
@@ -1797,13 +1794,13 @@ class TaskScopeTests(_Base):
         task_scope 绕过，原因照旧可辨。BW-ZCODE-RESTORE-1-20261022：fixed 点名 ZCode
         且要求精确 Edit+Bash 时按能力冲突诚实拒绝（fixed_candidate_unavailable）；
         未授权 ZCode 如实 not_authorized；availability 阻断仍只作只读诊断回显。
-        BW-WEAK-RESTRUCTURE-20261116: zcode:GLM-5.3 只属 strong/medium——整例换档
+        BW-WEAK-RESTRUCTURE-20261116: zcode:GLM-5.4 只属 strong/medium——整例换档
         strong 保持全部既有断言（能力冲突拒绝/诊断回显/守卫语义均不变）；原 CN Flash
         在途占位已无档可派，改用 strong 可派的 claude 组合。"""
         self.build_store()
         with dispatch_mode('strong'):
             auth = self.auth('fixed', 'T', 's2', [dp.ZCODE_POOL_KEY],
-                             runtime='zcode', model='GLM-5.3')
+                             runtime='zcode', model='GLM-5.4')
             r = self.plan(auth, permission_grants=self.FINE, task_scope=self.SCOPE)
             self.assertEqual(r['refused'], 'fixed_candidate_unavailable', r)
             self.assertEqual(r['refused_detail'], 'permission_incompatible', r)
@@ -1816,7 +1813,7 @@ class TaskScopeTests(_Base):
                               now=T_DAY, task_scope=self.SCOPE)
                 self.assertEqual(r['zcode_blocked'], True)
                 self.assertEqual(r['candidate_filters'][dp.ZCODE_POOL_KEY], 'eligible', r)
-            self.reserve('T', 'qoder', 'Qwen4-Max-Preview', executor='qoder')
+            self.reserve('T', 'qoder', 'Qwen4-Max', executor='qoder')
             r = self.plan(self.auth('auto', 'T', 's2', ALL_MAINS + ALL_FLASH),
                           task_scope=self.SCOPE)
             self.assertEqual(r['refused'], 'task_in_flight')

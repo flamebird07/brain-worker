@@ -4,13 +4,13 @@
 
 ## 入口和模型
 
-默认执行文件为 `/opt/homebrew/bin/codex`。可用 `scripts/codex-entry.json` 或 `--config <JSON 文件>` 覆盖，配置示例见 [codex-entry.json.example](../scripts/codex-entry.json.example)。`executable` 必须是可执行文件的绝对路径。可省略配置中的 `model`。提供时，它与必填的 `--model` 都必须逐字等于 `gpt-6.2-sol`，否则在启动前拒绝。
+默认从 PATH 查找 `codex`，其次检查 Apple Silicon Homebrew 路径 `/opt/homebrew/bin/codex`。可用 `scripts/codex-entry.json` 或 `--config <JSON 文件>` 覆盖，配置示例见 [codex-entry.json.example](../scripts/codex-entry.json.example)。`executable` 必须是可执行文件的绝对路径。可省略配置中的 `model`。提供时，它与必填的 `--model` 都必须逐字等于 `gpt-6.2-sol`，否则在启动前拒绝。
 
 实际启动形状如下。工作目录由入口设为已解析的任务工作区，stdin 传入九节报告契约和 UTF-8 任务原文。
 
 ```sh
 /opt/homebrew/bin/codex exec --model gpt-6.2-sol --json --ephemeral \
-  --ignore-user-config --ignore-rules --sandbox workspace-write \
+  --ignore-user-config --ignore-rules --sandbox workspace-write --skip-git-repo-check \
   -c 'approval_policy="never"' -c 'model_provider="openai"' \
   --disable hooks --disable multi_agent --disable multi_agent_v2 -
 ```

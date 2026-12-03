@@ -34,21 +34,21 @@ HOSTS = ("zcode", "qoder")  # Preserve the established default selection.
 SUPPORTED_HOSTS = HOSTS + ("trae", "trae-cn")
 
 HOST_EXCLUDED = {
-    # BW-ZCODE-RESTORE-1-20261022：zcode:GLM-5.3 恢复为引擎正常可派主力（容量 1）——
+    # BW-ZCODE-RESTORE-1-20261022：zcode:GLM-5.4 恢复为引擎正常可派主力（容量 1）——
     # 宿主排除集恢复退役前的最小一致形态：Qoder 宿主排除自身 Max 三池与 ZCode 精确
-    # 组合，ZCode 宿主递归排除自己（zcode:GLM-5.3）；G1 守卫要求排除键必须是引擎
+    # 组合，ZCode 宿主递归排除自己（zcode:GLM-5.4）；G1 守卫要求排除键必须是引擎
     # 真实可派键，恢复后该键重新合法。
     # BW-STRONG-SONUS-20261024（历史）→ BW-QWEN4-SONUS-REMOVE-20261115：Qoder 桌面宿主
     # 另排除 qoder:Sonus——宿主绝不经 Sonus 递归自派自己；ZCode 宿主不受影响。Sonus 现
     # 已从所有档位去除新派，排除键保留以维持最小一致形态（G1 守卫仍要求其为引擎真实键）。
     "qoder": (
-        "qoder:Qwen4-Max-Preview",
+        "qoder:Qwen4-Max",
         "qodercn:Qwen-3.8-Max",
         "qodercn:DeepSeek-Flash",
-        "zcode:GLM-5.3",
+        "zcode:GLM-5.4",
         "qoder:Sonus",
     ),
-    "zcode": ("zcode:GLM-5.3", "zcode:GLM-5.3-Flash"),
+    "zcode": ("zcode:GLM-5.4", "zcode:GLM-5.3-Flash"),
     "trae": (),
     "trae-cn": (),
 }
@@ -186,7 +186,8 @@ def validate_host_exclusions(host_excluded: dict[str, tuple[str, ...]] | None = 
             if not dispatchable:
                 stale.append(f"{host}: {candidate}")
     # Newly registered ZCode pools must be explicitly guarded before install.
-    zcode_keys = {key for key in dp.CAPACITY if key.startswith("zcode:")}
+    zcode_keys = {key for key in dp.CAPACITY
+                  if key.startswith("zcode:") and key not in dp.LEGACY_RETIRED_POOL_KEYS}
     missing_zcode = zcode_keys - set(mapping.get("zcode", ()))
     stale.extend(f"zcode: missing host exclusion {key}" for key in sorted(missing_zcode))
     if stale:

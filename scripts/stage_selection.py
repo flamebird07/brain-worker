@@ -176,7 +176,7 @@ def _normalize_round_failed(raw):
     由**主脑当前轮**在 authorization JSON 里维护的内存入参，只作本轮过滤输入，不落新库/
     表/服务/定时器，下一新轮不传或传空即重新从最高优先级开始。严格校验，绝不猜：
     - None/缺省 → 空列表（新轮，无历史失败）；
-    - 裸字符串一律拒绝（防把 'zcode:GLM-5.3' 逐字符当 set）；
+    - 裸字符串一律拒绝（防把 'zcode:GLM-5.4' 逐字符当 set）；
     - 元素允许两种形态：
       a) 纯 pool_key 字符串（既有调用方兼容形态，不携带事件身份，绝不参与限额轮转清除）；
       b) 结构化失败事件对象 {pool_key, failure_class, failed_at_utc[, event_ref]}——
@@ -389,7 +389,7 @@ def _filter_candidates(conn, allowed, zcode_blocked, now, requirements=None,
             continue
         # BW-WEAK-TIER-ENFORCE-20261122：weak 是纯优先级队列，不按历史限额短窗越级过滤。
         # 其它档保留真实结构化 429/402 的只读窗口；原标记与证据永不删除。
-        if mode != 'weak' and dp._quota_limit_window_active(conn, pk, now):
+        if mode not in dmode.QUEUE_MODES and dp._quota_limit_window_active(conn, pk, now):
             filters[pk] = 'main_force_limited'
             continue
         if pk in failed_this_round:
@@ -451,7 +451,7 @@ def _relational_select(conn, mode, auth, allowed, passed, now, dispatch_mode=Non
         target, _why = dp._select_main_force(conn, elig[0], now, eligible=set(elig),
                                             mode=dispatch_mode)
         if target is not None and not (
-                dispatch_mode == 'weak' and target == dp.ZCODE_POOL_KEY
+                dispatch_mode in dmode.QUEUE_MODES and target == dp.ZCODE_POOL_KEY
                 and pset.intersection(flashes)):
             if ex:
                 return target, 'executor_region_main'

@@ -53,7 +53,7 @@ class CodexDirectTests(unittest.TestCase):
         } | overrides))
 
     def test_exact_pool_is_independent_and_claimable_across_modes(self):
-        for mode, pools, slots in (('strong', 3, 4), ('medium', 3, 4), ('weak', 8, 11)):
+        for mode, pools, slots in (('strong', 3, 4), ('medium', 7, 9), ('weak', 7, 9)):
             with self.subTest(mode=mode), dispatch_mode(mode):
                 allowed = dm.allowed_pools_for_mode(mode)
                 self.assertNotIn(dp.CODEX_POOL_KEY, allowed)
@@ -64,7 +64,7 @@ class CodexDirectTests(unittest.TestCase):
                 snapshot = dp.status(self.store)
                 self.assertEqual(snapshot['pools'][dp.CODEX_POOL_KEY],
                                  {'capacity': 1, 'active': 1, 'free': 0})
-                self.assertEqual(snapshot['domestic']['capacity'], 18)
+                self.assertEqual(snapshot['domestic']['capacity'], 17)
                 self.assertEqual(snapshot['domestic']['active'], 0)
                 denied = self.reserve(task_id='COD-2', workspace=str(self.other))
                 self.assertEqual(denied['reason'], 'capacity_full')
@@ -125,7 +125,7 @@ class CodexDirectTests(unittest.TestCase):
             result = dp.consume_for_entry(self.store, claim_token=token, executor='codex', **facts)
             self.assertEqual(result['reason'], 'claim_invalid')
         other = dp.reserve(self.store, executor='auto', **(self.facts | {
-            'task_id': 'other', 'runtime': dp.OPENCODE_GO_RUNTIME, 'model': dp.OPENCODE_GO_MODEL,
+            'task_id': 'other', 'runtime': dp.CURSOR_RUNTIME, 'model': dp.CURSOR_MODEL,
         }))
         self.assertEqual(other['reason'], 'workspace_in_flight')
         with dispatch_mode('strong'):

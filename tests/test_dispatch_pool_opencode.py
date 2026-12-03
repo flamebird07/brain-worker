@@ -168,13 +168,13 @@ class CapacityConstantTests(_PoolBase):
         self.assertNotIn(dp.OPENCODE_GO_RUNTIME, dp.OPENCODE_EXECUTORS)
         # 当前权威弱档：7 池/10 槽；ALL_POOL_KEYS 合计 17，另有历史 Sonus 1 槽。
         self.assertEqual(len(dp.WEAK_POOL_KEYS), 7)
-        self.assertEqual(sum(dp.capacity_for(pk) for pk in dp.WEAK_POOL_KEYS), 10)
-        self.assertEqual(sum(dp.capacity_for(pk) for pk in dp.dm.ALL_POOL_KEYS), 17)
+        self.assertEqual(sum(dp.capacity_for(pk) for pk in dp.WEAK_POOL_KEYS), 9)
+        self.assertEqual(sum(dp.capacity_for(pk) for pk in dp.dm.ALL_POOL_KEYS), 16)
         self.assertEqual(len(dp.allowed_pools('strong')), 3)
         self.assertEqual(sum(dp.capacity_for(pk) for pk in dp.allowed_pools('strong')), 4)
-        self.assertEqual(len(dp.allowed_pools('medium')), 3)
-        self.assertEqual(sum(dp.capacity_for(pk) for pk in dp.allowed_pools('medium')), 4)
-        self.assertEqual(dp.DOMESTIC_TOTAL_CAPACITY, 18)
+        self.assertEqual(len(dp.allowed_pools('medium')), 7)
+        self.assertEqual(sum(dp.capacity_for(pk) for pk in dp.allowed_pools('medium')), 9)
+        self.assertEqual(dp.DOMESTIC_TOTAL_CAPACITY, 17)
 
 
 class IndependentSlotTests(_PoolBase):
@@ -271,7 +271,7 @@ class ExactDesignationTests(_PoolBase):
         # 改派」的拒绝语义与档位无关，改在 medium 档验证：OpenCode 精确组合在 medium
         # 本就档位排除（mode_excluded 优先于 executor 判断、零占位、绝不改派）；非精确
         # opencode 组合 + 显式 executor='opencode' 仍如实 executor_conflict。
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             r = dp.reserve(self.store, task_id='x1', runtime='opencode', model=DEEPSEEK,
                            workspace=str(self._ws_for('x1')), prompt_sha256='p',
                            executor='qoder', now=NIGHT, _preclaim=False)
@@ -290,7 +290,7 @@ class ExactDesignationTests(_PoolBase):
         self.assertEqual(dp.status(self.store, now=NIGHT)['domestic']['active'], 0)
 
     def test_other_executors_never_route_to_opencode(self):
-        # BW-HUNGERG-REMOVE-20261201: qoder:Qwen4-Max-Preview 是 strong/medium 主力池；
+        # BW-HUNGERG-REMOVE-20261201: qoder:Qwen4-Max 是 strong/medium 主力池；
         # 本意「显式 qoder 请求绝不改派更低价 OpenCode」改在 strong 档验证（无时段门）。
         with dispatch_mode('strong'):
             # 显式 qoder Qwen4 请求：直接 claim 自身池，绝不改派更低价 OpenCode。
@@ -311,21 +311,8 @@ class ExactDesignationTests(_PoolBase):
 
 class NoWindowNoQuotaGateTests(_PoolBase):
     def test_no_time_window_gate_beijing_day(self):
-        self.assertFalse(dp._max_window_blocks(DPOOL, DAY))
-        # 同一时刻内置 qoder 国际 Qwen4-Max-Preview 在 medium 处于夜间门外，OpenCode
-        # 自身无时段门。BW-HUNGERG-REMOVE-20261201: 国际槽恢复 Qwen4-Max-Preview，medium
-        # 保留其夜间门，北京 10:00 处于门外 → main_force_window_closed。
-        with dispatch_mode('medium'):
-            # CN 自定义 Max 白天按 weak-only 策略拒绝；国际 Qwen4 白天门禁拒绝。
-            r2d = dp.reserve(self.store, task_id='m2', runtime='qodercn',
-                             model='Qwen-3.8-Max', workspace=str(self._ws_for('m2')),
-                             prompt_sha256='p', executor='qodercn', now=DAY,
-                             _preclaim=False)
-            self.assertEqual(r2d.get('reason'), 'mode_excluded', r2d)
-            r2 = dp.reserve(self.store, task_id='m1', runtime='qoder', model=HUNGERG,
-                            workspace=str(self._ws_for('m1')), prompt_sha256='p',
-                            executor='qoder', now=DAY, _preclaim=False)
-            self.assertEqual(r2.get('reason'), 'main_force_window_closed', r2)
+        for mode in ('weak', 'medium'):
+            self.assertFalse(dp._max_window_blocks(DPOOL, DAY, mode))
         # strong 档：Qwen4 无夜间门，同一白天时刻照常可派；OpenCode 则被档位排除。
         with dispatch_mode('strong'):
             r3 = dp.reserve(self.store, task_id='s3', runtime='qoder',
@@ -389,10 +376,10 @@ class AutoTierOrderTests(_PoolBase):
         self.assertEqual(r['selected']['pool_key'], DPOOL, r)
 
     def test_auto_queue_advances_from_deepseek_through_codebuddy_to_claude(self):
-        # 弱档 ZCode 只用 GLM-5.3-Flash，zcode:GLM-5.3 已移出弱档（mode_excluded）。
+        # 弱档 ZCode 只用 GLM-5.3-Flash，zcode:GLM-5.4 已移出弱档（mode_excluded）。
         # 纯优先级队列：层1 OpenCode DeepSeek 占满后队首=层2 Cursor auto，
         # 再占满=层3 CodeBuddy GLM，再占满=层4 Claude。
-        r_zc = dp.reserve(self.store, task_id='zc0', runtime='zcode', model='GLM-5.3',
+        r_zc = dp.reserve(self.store, task_id='zc0', runtime='zcode', model='GLM-5.4',
                           workspace=str(self._ws_for('zc0')), prompt_sha256='p',
                           executor='zcode', now=NIGHT, _preclaim=False)
         self.assertFalse(r_zc.get('allowed'), r_zc)
@@ -422,7 +409,6 @@ class AutoTierOrderTests(_PoolBase):
             dp.CLAUDE_POOL_KEY,
             dp.CLAUDE_POOL_KEY,
             dp.ZCODE_FLASH_POOL_KEY,
-            dp.CN_CUSTOM_MAX_POOL_KEY,
             dp.CN_CUSTOM_MAX_POOL_KEY,
         )
         for i, target in enumerate(expected):
@@ -456,17 +442,17 @@ class AutoTierOrderTests(_PoolBase):
 
 class TotalGuardSeventeenTests(_PoolBase):
     def test_all_nine_weak_slots_plus_legacy_leftovers(self):
-        # weak 真实新派 10 槽；国际 Qwen4-Max-Preview 与 zcode:GLM-5.3 各 1 槽；历史 Sonus
+        # weak 真实新派 10 槽；国际 Qwen4-Max 与 zcode:GLM-5.4 各 1 槽；历史 Sonus
         # 1 槽；codebuddy deepseek 1 槽与两地区 Flash 4 槽按真实遗留形态直插 → 物理全满 18。
         weak_toks = self.fill_weak(now=NIGHT)
-        self.assertEqual(len(weak_toks), 10)
+        self.assertEqual(len(weak_toks), 9)
         deepseek_tok = weak_toks[0]  # 弱档队首正是 OpenCode DeepSeek 层1。
         with dispatch_mode('strong'):
             self.reserve('q4', 'qoder', dp.QMAX_MODEL, executor='qoder')
-            self.reserve('zc1', 'zcode', 'GLM-5.3', executor='zcode')
+            self.reserve('zc1', 'zcode', 'GLM-5.4', executor='zcode')
         insert_sonus_leftover(self.store)
         st = dp.status(self.store, now=NIGHT)
-        self.assertEqual(st['domestic']['active'], 13)
+        self.assertEqual(st['domestic']['active'], 12)
         self.assertFalse(st['domestic']['full'])
 
         insert_legacy_inflight(self.store, token='cbds-left', task_id='cbds-left',
@@ -485,8 +471,8 @@ class TotalGuardSeventeenTests(_PoolBase):
                                pool_key=dp.CN_FLASH_POOL_KEY, runtime='qodercn',
                                model='Qwen3.8-Flash')
         st = dp.status(self.store, now=NIGHT)
-        self.assertEqual(st['domestic']['active'], 18)
-        self.assertEqual(dp.DOMESTIC_TOTAL_CAPACITY, 18)
+        self.assertEqual(st['domestic']['active'], 17)
+        self.assertEqual(dp.DOMESTIC_TOTAL_CAPACITY, 17)
         self.assertTrue(st['domestic']['full'])
         r = dp.reserve(self.store, task_id='over', runtime='opencode', model=DEEPSEEK,
                        workspace=str(self._ws_for('over')), prompt_sha256='p',

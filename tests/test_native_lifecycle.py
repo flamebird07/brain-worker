@@ -61,22 +61,21 @@ class NativeLifecycleTests(unittest.TestCase):
 
     # ---------- 夹具：现役全满 → ask → 到期 claim Luna → 登记 agent_id ----------
     # Z6-A（BW-CURSOR-CLI-20261203：国内物理总 18、弱档可新派 10 槽）：强档真实
-    # reserve qoder:Qwen4-Max-Preview×1、claude×2、zcode:GLM-5.3×1（强档 3 池/4 槽）；
+    # reserve qoder:Qwen4-Max×1、claude×2、zcode:GLM-5.4×1（强档 3 池/4 槽）；
     # 弱档按真实层序 reserve 全部 10 槽（OpenCode DeepSeek、Cursor auto、CodeBuddy GLM、
     # claude 已在强档占满、zcode flash、CN Qwen-3.8-Max×2、CN DeepSeek-Flash×2）。T0=北京
     # 周四 23:00，CN Qwen 夜窗内。物理总 18 = 强档 4 + 弱档其余 8 + 禁用/退役遗留 6
     # （CodeBuddy DeepSeek×1、两地区 Flash×4、禁用 Sonus×1，按真实遗留形态直插在途
     # reserved；切档不追杀、不假释放；pool_key 均为 CAPACITY 已登记池）。
     def _fill_domestic(self):
-        plan_strong = [('qoder', 'Qwen4-Max-Preview', 'qoder'),
+        plan_strong = [('qoder', 'Qwen4-Max', 'qoder'),
                        ('claude', 'deepseek-flash', 'claude'),
                        ('claude', 'deepseek-flash', 'claude'),
-                       ('zcode', 'GLM-5.3', 'zcode')]
+                       ('zcode', 'GLM-5.4', 'zcode')]
         plan_weak = [('opencode', dp.OPENCODE_DEEPSEEK_MODEL, 'opencode'),
                      ('cursor', dp.CURSOR_MODEL, 'cursor'),
                      ('codebuddy', 'glm-5.3-flash', 'codebuddy'),
                      ('zcode', 'GLM-5.3-Flash', 'zcode'),
-                     ('qodercn', 'Qwen-3.8-Max', 'qodercn'),
                      ('qodercn', 'Qwen-3.8-Max', 'qodercn'),
                      ('qodercn', 'DeepSeek-Flash', 'qodercn'),
                      ('qodercn', 'DeepSeek-Flash', 'qodercn')]
@@ -113,11 +112,11 @@ class NativeLifecycleTests(unittest.TestCase):
         st = dp.status(self.store, now=T0)
         self.assertEqual(st['domestic']['active'], dp.DOMESTIC_TOTAL_CAPACITY,
                          st['domestic'])
-        self.assertEqual(st['domestic']['active'], 18, st['domestic'])
-        # 1 个强档 ZCode 记 committed_zcode；国际 Qwen4-Max-Preview×1 与 CN 自定义
+        self.assertEqual(st['domestic']['active'], 17, st['domestic'])
+        # 1 个强档 ZCode 记 committed_zcode；国际 Qwen4-Max×1 与 CN 自定义
         # Qwen×2 共记 committed_qoder=3（CN DeepSeek 不属 Max 轮转组）。
         self.assertEqual(st['rotation']['committed_zcode'], 1, st['rotation'])
-        self.assertEqual(st['rotation']['committed_qoder'], 3, st['rotation'])
+        self.assertEqual(st['rotation']['committed_qoder'], 2, st['rotation'])
         return tokens
 
     def _insert_leftover(self, token, pool_key):
@@ -181,14 +180,14 @@ class NativeLifecycleTests(unittest.TestCase):
         self.assertIsNone(conflict, conflict)
         # task 已释放：腾一个现役 qoder Max 名额后，同 task 可重新 claim（不被旧 attempt 挡）。
         # 本例验的是原生结算后的生命周期释放，不是 AUTO 优先级；BW-HUNGERG-REMOVE-
-        # 20261201：国际槽现为 qoder:Qwen4-Max-Preview（容量 1），夹具释放该池行并以显式
+        # 20261201：国际槽现为 qoder:Qwen4-Max（容量 1），夹具释放该池行并以显式
         # executor='qoder' 重新 claim 同一组合（释放后必空；AUTO 会被改派）。
         dp.finish(self.store, self._qmax_token(), terminal='cancelled',
                   now=T0 + timedelta(seconds=901))
-        # qoder:Qwen4-Max-Preview 在强档可派、无时段门（显式 strong 固定组合）。
+        # qoder:Qwen4-Max 在强档可派、无时段门（显式 strong 固定组合）。
         with dispatch_mode('strong'):
             out2 = dp.reserve(self.store, task_id='task-luna', runtime='qoder',
-                              model='Qwen4-Max-Preview', workspace='ws-luna',
+                              model='Qwen4-Max', workspace='ws-luna',
                               prompt_sha256='f' * 64, executor='qoder',
                               now=T0 + timedelta(seconds=902))
         self.assertTrue(out2.get('token'), out2)
@@ -197,7 +196,7 @@ class NativeLifecycleTests(unittest.TestCase):
         with dp.closing(dp.connect(self.store)) as conn:
             row = conn.execute(
                 "SELECT token FROM attempts WHERE origin='reserve' "
-                "AND pool_key='qoder:Qwen4-Max-Preview' AND state IN ('reserved','running') "
+                "AND pool_key='qoder:Qwen4-Max' AND state IN ('reserved','running') "
                 "ORDER BY rowid LIMIT 1").fetchone()
         self.assertIsNotNone(row)
         return row['token']
@@ -352,14 +351,14 @@ class NativeLifecycleTests(unittest.TestCase):
                          agent_id='agent-real-1', terminal='finished',
                          receipt=RECEIPT, now=T0 + timedelta(seconds=900))
         # 腾一个现役 qoder Max 名额后建一个真实国内 attempt（显式 executor='qoder' 保留
-        # 原组合；BW-HUNGERG-REMOVE-20261201：国际槽为 qoder:Qwen4-Max-Preview、容量 1，
+        # 原组合；BW-HUNGERG-REMOVE-20261201：国际槽为 qoder:Qwen4-Max、容量 1，
         # 释放后必空，不因 CodeBuddy 空位被 AUTO 改派）。
         dp.finish(self.store, self._qmax_token(), terminal='cancelled',
                   now=T0 + timedelta(seconds=901))
-        # qoder:Qwen4-Max-Preview 在强档可派（无时段门），真实国内 attempt 改在强档 reserve。
+        # qoder:Qwen4-Max 在强档可派（无时段门），真实国内 attempt 改在强档 reserve。
         with dispatch_mode('strong'):
             out = dp.reserve(self.store, task_id='dom-n', runtime='qoder',
-                             model='Qwen4-Max-Preview', workspace='ws-n',
+                             model='Qwen4-Max', workspace='ws-n',
                              prompt_sha256='a' * 64,
                              executor='qoder', now=T0 + timedelta(seconds=902))
         self.assertTrue(out.get('token'), out)
@@ -447,12 +446,12 @@ class NativeLifecycleTests(unittest.TestCase):
     # ---------- 5. 国内旧 finish 边界不变；Luna 不能走国内 finish ----------
     def test_domestic_finish_boundary_unchanged(self):
         # 准备用显式 executor='qoder' 固定现役组合，绕过 AUTO 跨层改派
-        # （BW-HUNGERG-REMOVE-20261201：国际槽为 qoder:Qwen4-Max-Preview）；国内旧 finish
+        # （BW-HUNGERG-REMOVE-20261201：国际槽为 qoder:Qwen4-Max）；国内旧 finish
         # 边界断言原样保留。
-        # qoder:Qwen4-Max-Preview 在强档 reserve（可派、无时段门、空库必有空位）。
+        # qoder:Qwen4-Max 在强档 reserve（可派、无时段门、空库必有空位）。
         with dispatch_mode('strong'):
             out = dp.reserve(self.store, task_id='dom-x', runtime='qoder',
-                             model='Qwen4-Max-Preview', workspace='ws-x',
+                             model='Qwen4-Max', workspace='ws-x',
                              prompt_sha256='a' * 64, executor='qoder', now=T0)
         self.assertTrue(out.get('allowed') and out.get('token'), out)
         tok = out['token']

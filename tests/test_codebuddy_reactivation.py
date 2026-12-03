@@ -7,7 +7,7 @@
   内置 Max（1）与 claude（2）之后、紧挨 opencode:deepseek-v4.1-flash-free（4）之前）；
   本轮真实失败（round 候选剔除）后落其余合格层；显式 executor/qodercn 不越权跨执行器改派；
 - 仅 1 个 CodeBuddy GLM，第二个在弱档全满时拒绝，终态释放后可复用；总 17（含
-  OpenCode DeepSeek 1 槽、国际 Qwen4-Max-Preview 1 槽及恢复的 CN DeepSeek 尾池）与
+  OpenCode DeepSeek 1 槽、国际 Qwen4-Max 1 槽及恢复的 CN DeepSeek 尾池）与
   迁移债务守卫、同 workspace/unknown 不绕过；
 - codebuddy 无时段门（PEAK/GAP/DAY 仍可选，不套 Claude 离峰窗 / Max 夜间窗）；
 - WorkBuddy 与 CodeBuddy 旧模型（含旧 GLM）仍退休：execution_control 只为精确模型解禁；
@@ -62,7 +62,7 @@ QMAX = dp.QMAX_POOL_KEY
 CN_MAX = 'qodercn:Qwen-3.8-Max'
 CN_CUSTOM_MAX = 'qodercn:Qwen-3.8-Max'
 CLAUDE = 'claude:deepseek-flash'
-ZCODE = 'zcode:GLM-5.3'
+ZCODE = 'zcode:GLM-5.4'
 QFLASH = 'qoder:Qwen3.8-Flash'
 CN_FLASH = 'qodercn:Qwen3.8-Flash'
 MAXES = (QMAX, CN_MAX, CN_CUSTOM_MAX)
@@ -203,10 +203,10 @@ class TestCodebuddyPoolPriority(_PoolBase):
         self.assertIn(CB, dp.MAIN_FORCE_KEYS)
         # BW-CURSOR-CLI-20261203: domestic physical capacity 18; all-policy
         # pool capacity sums to 17; the weak queue has 7 pools and 10 slots.
-        self.assertEqual(dp.DOMESTIC_TOTAL_CAPACITY, 18)
-        self.assertEqual(sum(dp.capacity_for(k) for k in dm.ALL_POOL_KEYS), 17)
+        self.assertEqual(dp.DOMESTIC_TOTAL_CAPACITY, 17)
+        self.assertEqual(sum(dp.capacity_for(k) for k in dm.ALL_POOL_KEYS), 16)
         self.assertEqual(sum(dp.capacity_for(k)
-                             for k in dm.allowed_pools_for_mode('weak')), 10)
+                             for k in dm.allowed_pools_for_mode('weak')), 9)
         self.assertEqual(len(dm.allowed_pools_for_mode('weak')), 7)
 
     def test_pool_priority_codebuddy_is_five(self):
@@ -245,10 +245,10 @@ class TestCodebuddyPoolPriority(_PoolBase):
     def test_auto_prefers_max_over_codebuddy_when_all_free(self):
         # BW-CB-REORDER-20261020：AUTO 绝不在 Max/claude 有空位时落 CodeBuddy。
         # BW-WEAK-RESTRUCTURE-20261116: codebuddy:deepseek 在任何档位都不可新派；
-        # BW-HUNGERG-REMOVE-20261201: 国际槽恢复 Qwen4-Max-Preview，medium 夜间窗内可派，
+        # BW-HUNGERG-REMOVE-20261201: 国际槽恢复 Qwen4-Max，medium 夜间窗内可派，
         # 「Max 优先于 CodeBuddy」的层序对照在中档复现；弱档显式 deepseek 请求如实
         # mode_excluded。
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             out = self.reserve('t1', 'qoder', dp.QMAX_MODEL, 'auto')
             self.assertTrue(out.get('allowed'), out)
             chosen = ((out.get('selected') or {}).get('pool_key')
@@ -319,11 +319,11 @@ class TestCodebuddyPoolPriority(_PoolBase):
         # CodeBuddy 名额被占 → AUTO 仍按层序选择，绝不落 CodeBuddy deepseek。
         # BW-WEAK-RESTRUCTURE-20261116: codebuddy:deepseek-v4.1-flash 已从弱档移除且本就
         # 不在 strong/medium——「CodeBuddy 在途」按真实形态 seed 为遗留占用（不追杀、
-        # 不假释放）；「AUTO 落国际 Qwen4-Max-Preview」的层序对照在中档（北京 23:00 夜间
+        # 不假释放）；「AUTO 落国际 Qwen4-Max」的层序对照在中档（北京 23:00 夜间
         # 窗内）复现；弱档显式 deepseek 请求如实 mode_excluded（sent=false）。
         self.seed(CB, 1, task_prefix='occ')
-        with dispatch_mode('medium'):
-            # BW-HUNGERG-REMOVE-20261201: 中档请求组合用可派的国际 Qwen4-Max-Preview。
+        with dispatch_mode('strong'):
+            # BW-HUNGERG-REMOVE-20261201: 中档请求组合用可派的国际 Qwen4-Max。
             out = self.reserve('t2', 'qoder', dp.QMAX_MODEL, 'auto')
             self.assertTrue(out.get('allowed'), out)
             chosen = ((out.get('selected') or {}).get('pool_key')
@@ -375,9 +375,9 @@ class TestCodebuddyPoolPriority(_PoolBase):
     def test_explicit_qoder_never_crosses_to_codebuddy(self):
         # BW-WEAK-RESTRUCTURE-20261116: 「显式 Qoder 不跨执行器」的既有语义在中档
         # （北京 23:00 Max 夜间窗内可派）复现。
-        # BW-HUNGERG-REMOVE-20261201: 国际 Qwen4-Max-Preview 不在弱档——弱档显式 Qoder
+        # BW-HUNGERG-REMOVE-20261201: 国际 Qwen4-Max 不在弱档——弱档显式 Qoder
         # 请求如实 mode_excluded（sent=false、零占位），绝不跨执行器落到 CodeBuddy。
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             out = self.reserve('q', 'qoder', dp.QMAX_MODEL, 'qoder')
             self.assertEqual(out['pool_key'], QMAX)
             self.assertFalse(out.get('routing_required'))
@@ -398,16 +398,10 @@ class TestCodebuddyPoolPriority(_PoolBase):
             self.assertNotIn(CB, elig,
                              'deepseek must stay mode-excluded from weak candidates')
             self.assertFalse(dp._max_window_blocks(CB_GLM, now))
-        # 对照（BW-WEAK-TIER-ENFORCE-20261122: 弱档纯优先级队列、无任何时段门）——PEAK
-        # 的 claude 在弱档照常在候选（高峰门已从弱档删除、恒放行）；Claude 高峰门机制
-        # 本身改在 medium 档验证（同一 PEAK 时刻 claude 不在 medium 候选）。
-        # Weak removes the Claude peak gate; medium retains it.
-        with closing(dp.connect(self.store)) as conn:
-            self.assertIn(CLAUDE, dp._eligible_main_forces(conn, False, PEAK))
-        with dispatch_mode('medium'), closing(dp.connect(self.store)) as conn:
+        with dispatch_mode('weak'), closing(dp.connect(self.store)) as conn:
             self.assertNotIn(CLAUDE, dp._eligible_main_forces(conn, False, PEAK))
-        # CN custom Max is weak-only and follows Shanghai 22:00 inclusive to
-        # 08:00 exclusive; the other weak pools have no such gate.
+        with dispatch_mode('medium'), closing(dp.connect(self.store)) as conn:
+            self.assertIn(CLAUDE, dp._eligible_main_forces(conn, False, PEAK))
         with closing(dp.connect(self.store)) as conn:
             elig_day = dp._eligible_main_forces(conn, False, DAY)
             self.assertNotIn(CN_CUSTOM_MAX, elig_day)
@@ -423,7 +417,7 @@ class TestCodebuddyPoolPriority(_PoolBase):
             self.assertNotIn(CN_CUSTOM_MAX, elig_s)
             for pk in (QMAX, CLAUDE):
                 self.assertIn(pk, elig_s)
-        with dispatch_mode('medium'), closing(dp.connect(self.store)) as conn:
+        with dispatch_mode('strong'), closing(dp.connect(self.store)) as conn:
             self.assertNotIn(CN_CUSTOM_MAX,
                              dp._eligible_main_forces(conn, False, NIGHT))
 

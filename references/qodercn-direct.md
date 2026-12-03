@@ -1,5 +1,7 @@
 # Qoder CN 本机原生直连（qodercn）
 
+**2026-12-04 档位更新**。Qwen-3.8-Max 在中档和弱档共用 1 槽，中档全天可派，弱档仅北京时间 22:00（含）至次日 08:00（不含）可新派。 现行候选和层序见 [全局派工](global-dispatch.md)。
+
 **2026-11-28 当前权威（BW-QODER-DAEMON-20261128）**：CN 入口已与国际入口共用官方 `--sdk` daemon NDJSON v2 传输，不再使用 1.1.81 起已移除的 `-p --output-format json` SDK worker。启动设置 `QODER_AGENT_SDK_DAEMON=1`，`daemon.initialize` 使用协议版本 2、`multi_session_v2` + `daemon_queries_v1` 和内联 `auth: {"type":"qodercli"}`；入口清除继承的 `QODER_SDK_AUTH_PAYLOAD_FILE` / `QODER_SDK_ACCESS_TOKEN`，不输出凭据。CN 通过 `daemon.open_session.config_dir` 指定本机 CN 配置目录；worker args 保留官方 `--session-id` 以便只读权限监视。会话初始化后必须收到 `system/init`，请求模型与实际模型不一致或缺失即失败关闭；终态 `result` 到达时保存为 `stdout.json`，优先于随后到达的初始化控制错误。
 
 **2026-11-28 历史登录后模型身份事故（非当前策略；当前派发以 2026-12-01 段为准）**：CN CLI `1.1.88` 已成功完成官方浏览器登录，随后正式入口能初始化 daemon v2 并打开会话。登录后 R1 仍返回 `authentication_failure`；R2 以请求模型 `HungerG` 初始化时 `system/init.model` 实际为 `Auto`，被身份门在发送用户帧前拒绝。证据目录 `/private/tmp/bw-qoder-cn-relogin-r2.56n3i0q2/out-r2`：零用户帧、零模型轮次、零工具事件、`protocol_success=false`、`report_bound=false`，工作区 sentinel 字节未变，容量按协议失败结算为 `success=0` 并释放。当前账号的模型目录未提供 HungerG；不得接受 Auto 或猜换其他模型，不能声称已成功派工到 HungerG。早先 `/private/tmp/bw-qoder-accept-yLLNg4/out-qodercn-r3` 的未登录认证失败仅保留为历史证据。

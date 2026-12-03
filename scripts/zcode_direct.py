@@ -38,7 +38,7 @@ import continuation_contract as cc  # noqa: E402 中断接续：baseline 冻结/
 import dispatch_pool as dp  # noqa: E402 跨会话并发容量池（同目录，标准库 sqlite3）
 import zcode_file_scope as zfs  # noqa: E402 受控逐文件读写边界契约（同目录，标准库）
 DEFAULT_PROVIDER = 'account:bigmodel-individual-coding-plan'
-DEFAULT_MODEL = 'GLM-5.3'
+DEFAULT_MODEL = 'GLM-5.4'
 REASONING_LEVELS = ('low', 'high', 'max')
 MODES = ('plan', 'edit')
 CONFIG_FILE_KEYS = ('node', 'bootstrap', 'tsx_loader',
@@ -1156,7 +1156,7 @@ def main():
                               'reasons': pool_gate['reasons']}, ensure_ascii=False))
             return 2
         claim_token = pool_gate['token']
-        # ZCode 主力 GLM-5.3 池容量 2：把已核验的容量 claim 传给额度门，允许两个不同工作区
+        # ZCode 主力 GLM-5.4 池容量 2：把已核验的容量 claim 传给额度门，允许两个不同工作区
         # 同 provider 并行（仍保持同工作区单写入、活/未知占位保护）；无 claim 时额度门维持
         # 旧的通道单在途语义。
         quota_verified_claim = {'token': claim_token, 'store': dispatch_store,
@@ -1771,7 +1771,7 @@ def main():
             source='zcode_direct terminal envelope',
             evidence_path=_oer.get('path'), evidence_sha256=_oer.get('sha256'))
         # BW-LIMIT30-20261019-S3：同一真实结构化 429 原件同时绑定到 dispatch_pool 的
-        # main_force_limits（精确池 zcode:GLM-5.3），供浮窗与新派发 1800 秒只读窗口使用。
+        # main_force_limits（精确池 zcode:GLM-5.4），供浮窗与新派发 1800 秒只读窗口使用。
         # 只在真实失败证据路径/SHA 与真实 attempt 都存在时落标；落标失败不阻断终态释放。
         if claim_token is not None and _oer.get('path') and _oer.get('sha256'):
             try:

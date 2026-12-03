@@ -83,7 +83,7 @@ def _consume_worker(store, barrier, q, worker_id, token):
     try:
         barrier.wait(timeout=BARRIER_TIMEOUT)
         out = dp.consume_for_entry(store, claim_token=token, task_id='mpk',
-                                   runtime='zcode', model='GLM-5.3',
+                                   runtime='zcode', model='GLM-5.4',
                                    workspace='C:/mp', prompt_sha256='k' * 64,
                                    stage='sk', chat_id='ck', wrapper_pid=os.getpid(),
                                    now=T0)
@@ -133,7 +133,7 @@ def _ws_claim_worker(store, barrier, q, worker_id, workspace):
     try:
         barrier.wait(timeout=BARRIER_TIMEOUT)
         out = dp.select_and_claim(store, task_id=f'ws-{worker_id}', runtime='zcode',
-                                  model='GLM-5.3', workspace=workspace,
+                                  model='GLM-5.4', workspace=workspace,
                                   stage=f'w{worker_id}', executor='zcode',
                                   prompt_sha256=f'{worker_id:x}' * 64, now=T0,
                                   _preclaim=False)
@@ -191,8 +191,8 @@ class _SpawnMixin(unittest.TestCase):
 
     def _fill_full_via_api(self):
         """真实 API 填满物理 18 槽基线。
-        weak 档 10 槽按纯优先级队列序逐一真实 claim；strong 档 zcode:GLM-5.3 1 槽与国际
-        Qwen4-Max-Preview 1 槽；禁用的历史 Sonus 1 槽与已移出所有档位的 5 个历史槽按
+        weak 档 10 槽按纯优先级队列序逐一真实 claim；strong 档 zcode:GLM-5.4 1 槽与国际
+        Qwen4-Max 1 槽；禁用的历史 Sonus 1 槽与已移出所有档位的 5 个历史槽按
         真实在途直插。返回 weak 档首个 token（opencode:deepseek-free），释放后由 weak
         domestic_reclaim 回收队首。"""
         toks = []
@@ -203,10 +203,9 @@ class _SpawnMixin(unittest.TestCase):
                      ('claude', 'deepseek-flash', 'claude'),
                      ('zcode', 'GLM-5.3-Flash', 'zcode'),
                      ('qodercn', 'Qwen-3.8-Max', 'qodercn'),
-                     ('qodercn', 'Qwen-3.8-Max', 'qodercn'),
                      ('qodercn', 'DeepSeek-Flash', 'qodercn'),
                      ('qodercn', 'DeepSeek-Flash', 'qodercn')]
-        strong_plan = [('zcode', 'GLM-5.3', 'zcode'),
+        strong_plan = [('zcode', 'GLM-5.4', 'zcode'),
                        ('qoder', dp.QMAX_MODEL, 'qoder')]
         # weak 档 10 槽按队列序先填（toks[0]=opencode:deepseek-free）。
         with dispatch_mode('weak'):
@@ -260,7 +259,7 @@ class _SpawnMixin(unittest.TestCase):
 # ------------------------------------------------------------------ 测试
 class TestConcurrentClaims(_SpawnMixin, unittest.TestCase):
     def test_cross_chat_concurrent_claims_caps_and_rotation(self):
-        # BW-WEAK-RESTRUCTURE-20261116: zcode:GLM-5.3 与两内置 Max 已移出弱档（Flash 更是
+        # BW-WEAK-RESTRUCTURE-20261116: zcode:GLM-5.4 与两内置 Max 已移出弱档（Flash 更是
         # 全档移除），并发竞争/容量/轮换语义改在 strong 档验证（三组合在 strong 均为常态池
         # 或如实档位排除）。整个用例（含 spawn 子进程的裁决窗口）都在 strong 档文件存在的
         # 上下文内完成，子进程按继承的 env 现读同一档位。
@@ -268,7 +267,7 @@ class TestConcurrentClaims(_SpawnMixin, unittest.TestCase):
             n = 12
             barrier = _CTX.Barrier(n)
             q = _CTX.Queue()
-            combos = [('zcode', 'GLM-5.3'), ('qoder', dp.QMAX_MODEL),
+            combos = [('zcode', 'GLM-5.4'), ('qoder', dp.QMAX_MODEL),
                       ('qoder', 'Qwen3.8-Flash')]
             for i in range(n):
                 rt, md = combos[i % 3]
@@ -277,7 +276,7 @@ class TestConcurrentClaims(_SpawnMixin, unittest.TestCase):
             results = self._drain(q, n)
             allowed = [r for r in results if r['allowed']]
             denied = [r for r in results if not r['allowed']]
-            # strong 只有 ZCode 与国际 Qwen4-Max-Preview 两个合法请求池，12 个竞争者必有人被拒。
+            # strong 只有 ZCode 与国际 Qwen4-Max 两个合法请求池，12 个竞争者必有人被拒。
             self.assertLessEqual(len(allowed), dp.DOMESTIC_TOTAL_CAPACITY)
             self.assertTrue(denied, f'with {n} racers on a '
                                     f'{dp.DOMESTIC_TOTAL_CAPACITY}-slot pool some must be denied')
@@ -296,9 +295,9 @@ class TestConcurrentClaims(_SpawnMixin, unittest.TestCase):
                 self.assertLessEqual(act, dp.capacity_for(pk), f'{pk} over capacity: {act}')
             for row in rows:
                 self.assertEqual(row['pool_key'], f"{row['runtime']}:{row['model']}")
-            # committed_qoder 等于当前国际 Qwen4-Max-Preview 真实 claim 数；退役 CN Max 不计入。
+            # committed_qoder 等于当前国际 Qwen4-Max 真实 claim 数；退役 CN Max 不计入。
             qq = sum(1 for r in rows if r['pool_key'] == dp.QMAX_POOL_KEY)
-            z = sum(1 for r in rows if r['pool_key'] == 'zcode:GLM-5.3')
+            z = sum(1 for r in rows if r['pool_key'] == 'zcode:GLM-5.4')
             st = dp.status(self.store, now=T0)['rotation']
             self.assertEqual(st['committed_zcode'], z)
             self.assertEqual(st['committed_qoder'], qq)
@@ -312,11 +311,11 @@ class TestConcurrentClaims(_SpawnMixin, unittest.TestCase):
 
 class TestConcurrentConsume(_SpawnMixin, unittest.TestCase):
     def test_same_reserved_token_single_winner(self):
-        # BW-WEAK-RESTRUCTURE-20261116: zcode:GLM-5.3 已移出弱档；本 CAS 单赢家语义
+        # BW-WEAK-RESTRUCTURE-20261116: zcode:GLM-5.4 已移出弱档；本 CAS 单赢家语义
         # 改在 strong 档验证（reserve 与 consume 都按当前档重新裁决，整个用例含子进程
         # 消费窗口都在 strong 档文件存在的上下文内完成）。
         with dispatch_mode('strong'):
-            res = dp.reserve(self.store, task_id='mpk', runtime='zcode', model='GLM-5.3',
+            res = dp.reserve(self.store, task_id='mpk', runtime='zcode', model='GLM-5.4',
                              workspace='C:/mp', prompt_sha256='k' * 64, stage='sk',
                              chat_id='ck', executor='zcode', now=T0, _preclaim=False)
             self.assertTrue(res['allowed'], res)
@@ -404,7 +403,7 @@ class TestPidReuseAndLateFinish(_SpawnMixin, unittest.TestCase):
                 conn.execute(
                     "INSERT INTO attempts(token, task_id, runtime, model, pool_key, "
                     "state, child_pid, child_created, wrapper_pid, wrapper_created) "
-                    "VALUES('pu','pu-task','zcode','GLM-5.3','zcode:GLM-5.3',"
+                    "VALUES('pu','pu-task','zcode','GLM-5.4','zcode:GLM-5.4',"
                     "'running', ?, 'WRONG-BIRTH', ?, ?)",
                     (child.pid, wrapper.pid, str(wrapper_created)))
             out = dp.reconcile(self.store, now=T0)
@@ -434,11 +433,11 @@ class TestPidReuseAndLateFinish(_SpawnMixin, unittest.TestCase):
                 wrapper.join(timeout=JOIN_TIMEOUT)
 
     def test_old_attempt_late_finish_never_releases_new_attempt(self):
-        # BW-WEAK-RESTRUCTURE-20261116: zcode:GLM-5.3 与两内置 Max 均已移出弱档；
+        # BW-WEAK-RESTRUCTURE-20261116: zcode:GLM-5.4 与两内置 Max 均已移出弱档；
         # 「旧 attempt 晚 finish 绝不释放新 attempt」语义改在 strong 档验证。
         with dispatch_mode('strong'):
             old = dp.select_and_claim(self.store, task_id='lat', runtime='zcode',
-                                      model='GLM-5.3', workspace='C:/mp',
+                                      model='GLM-5.4', workspace='C:/mp',
                                       prompt_sha256='o' * 64, stage='ls', chat_id='lc',
                                       executor='zcode', now=T0, _preclaim=False)
             self.assertTrue(old['allowed'], old)
@@ -465,7 +464,7 @@ class TestAdoptLegacyOffline(_SpawnMixin, unittest.TestCase):
     生产路径用真实 process_identity，本组不提供也不测试任何 fake-alive CLI 开关。"""
 
     def _receipts(self, tmp, *, pid=8787, created='real-birth', task_id='lg',
-                  runtime='zcode', model='GLM-5.3', stage='lgs', chat_id='lgc'):
+                  runtime='zcode', model='GLM-5.4', stage='lgs', chat_id='lgc'):
         rp = Path(tmp) / 'request.json'
         pp = Path(tmp) / 'process.json'
         rp.write_text(json.dumps({
@@ -479,11 +478,11 @@ class TestAdoptLegacyOffline(_SpawnMixin, unittest.TestCase):
         rp, pp = self._receipts(self._tmp.name)
         prober = lambda pid: {'pid': pid, 'state': 'alive', 'created': 'real-birth'}
         out = dp.adopt_legacy(self.store, task_id='lg', runtime='zcode',
-                              model='GLM-5.3', request_path=str(rp),
+                              model='GLM-5.4', request_path=str(rp),
                               process_path=str(pp), prober=prober, now=T0)
         self.assertTrue(out['adopted'], out)
         self.assertFalse(out['idempotent'])
-        self.assertEqual(out['pool_key'], 'zcode:GLM-5.3')
+        self.assertEqual(out['pool_key'], 'zcode:GLM-5.4')
         row = self._rows("SELECT * FROM attempts WHERE token=?", (out['token'],))[0]
         self.assertEqual(row['state'], 'running')
         self.assertEqual(row['origin'], 'adopt-legacy')
@@ -502,7 +501,7 @@ class TestAdoptLegacyOffline(_SpawnMixin, unittest.TestCase):
         self.assertNotIn('argv', json.dumps(ev))
         # 同 PID+创建身份重复 adopt：幂等不双计。
         dup = dp.adopt_legacy(self.store, task_id='lg', runtime='zcode',
-                              model='GLM-5.3', request_path=str(rp),
+                              model='GLM-5.4', request_path=str(rp),
                               process_path=str(pp), prober=prober, now=T0)
         self.assertTrue(dup['adopted'])
         self.assertTrue(dup['idempotent'])
@@ -514,7 +513,7 @@ class TestAdoptLegacyOffline(_SpawnMixin, unittest.TestCase):
     def test_identity_drift_and_unknown_and_exited_refused(self):
         rp, pp = self._receipts(self._tmp.name)
         drift = dp.adopt_legacy(self.store, task_id='lg', runtime='zcode',
-                                model='GLM-5.3', request_path=str(rp),
+                                model='GLM-5.4', request_path=str(rp),
                                 process_path=str(pp),
                                 prober=lambda pid: {'pid': pid, 'state': 'alive',
                                                     'created': 'REUSED'},
@@ -522,7 +521,7 @@ class TestAdoptLegacyOffline(_SpawnMixin, unittest.TestCase):
         self.assertFalse(drift['adopted'])
         self.assertEqual(drift['reason'], 'legacy_identity_drift')
         unknown = dp.adopt_legacy(self.store, task_id='lg', runtime='zcode',
-                                  model='GLM-5.3', request_path=str(rp),
+                                  model='GLM-5.4', request_path=str(rp),
                                   process_path=str(pp),
                                   prober=lambda pid: {'pid': pid, 'state': 'unknown',
                                                       'created': 'real-birth'},
@@ -530,7 +529,7 @@ class TestAdoptLegacyOffline(_SpawnMixin, unittest.TestCase):
         self.assertFalse(unknown['adopted'])
         self.assertEqual(unknown['reason'], 'legacy_alive_unknown')
         exited = dp.adopt_legacy(self.store, task_id='lg', runtime='zcode',
-                                 model='GLM-5.3', request_path=str(rp),
+                                 model='GLM-5.4', request_path=str(rp),
                                  process_path=str(pp),
                                  prober=lambda pid: {'pid': pid, 'state': 'dead',
                                                      'created': None},
@@ -541,7 +540,7 @@ class TestAdoptLegacyOffline(_SpawnMixin, unittest.TestCase):
         pp2 = Path(self._tmp.name) / 'process-noid.json'
         pp2.write_text(json.dumps({'pid': 8787}), encoding='utf-8')
         noid = dp.adopt_legacy(self.store, task_id='lg', runtime='zcode',
-                               model='GLM-5.3', request_path=str(rp),
+                               model='GLM-5.4', request_path=str(rp),
                                process_path=str(pp2),
                                prober=lambda pid: {'pid': pid, 'state': 'alive',
                                                    'created': 'real-birth'}, now=T0)
@@ -563,23 +562,23 @@ class TestAdoptLegacyOffline(_SpawnMixin, unittest.TestCase):
         self.assertEqual(dp.status(self.store, now=T0)['rotation']['committed_zcode'], 0)
 
     def test_over_cap_honest_accounting_blocks_new_dispatch(self):
-        # BW-WEAK-RESTRUCTURE-20261116: zcode:GLM-5.3 与两内置 Max 均已移出弱档；
+        # BW-WEAK-RESTRUCTURE-20261116: zcode:GLM-5.4 与两内置 Max 均已移出弱档；
         # 「旧债务如实计数、不丢老 worker」语义改在 strong 档验证（adopt-legacy 本身
         # 不做档位裁决，两个 select 都在 strong 档现读）。
         with closing(dp.connect(self.store)) as conn:
             for i in range(2):
                 conn.execute(
                     "INSERT INTO attempts(token, task_id, runtime, model, pool_key, "
-                    "state) VALUES(?,?, 'zcode','GLM-5.3','zcode:GLM-5.3','running')",
+                    "state) VALUES(?,?, 'zcode','GLM-5.4','zcode:GLM-5.4','running')",
                     (f'pre-{i}', f'pre-task-{i}'))
         rp, pp = self._receipts(self._tmp.name)
         out = dp.adopt_legacy(self.store, task_id='lg', runtime='zcode',
-                              model='GLM-5.3', request_path=str(rp),
+                              model='GLM-5.4', request_path=str(rp),
                               process_path=str(pp),
                               prober=lambda pid: {'pid': pid, 'state': 'alive',
                                                   'created': 'real-birth'}, now=T0)
         self.assertTrue(out['adopted'], out)
-        self.assertEqual(dp.status(self.store, now=T0)['pools']['zcode:GLM-5.3']
+        self.assertEqual(dp.status(self.store, now=T0)['pools']['zcode:GLM-5.4']
                          ['active'], 3)
         with dispatch_mode('strong'):
             nxt = dp.select_and_claim(self.store, task_id='after', runtime='qoder',
@@ -591,7 +590,7 @@ class TestAdoptLegacyOffline(_SpawnMixin, unittest.TestCase):
             # 已 3>2 必须被阻止（不许丢老 worker）。
             self.assertTrue(nxt['allowed'], nxt)
             z = dp.select_and_claim(self.store, task_id='after2', runtime='zcode',
-                                    model='GLM-5.3', workspace='C:/mp/after2',
+                                    model='GLM-5.4', workspace='C:/mp/after2',
                                     prompt_sha256='y' * 64, stage='as', chat_id='ac',
                                     now=T0, _preclaim=False)
         self.assertFalse(z['allowed'])
@@ -604,7 +603,7 @@ class TestWorkspaceSingleWriterZ4(_SpawnMixin, unittest.TestCase):
     """Z4-B：同真实 workspace 单写入守卫（真实 spawn 并发竞争 + normpath 别名）。"""
 
     def test_same_real_workspace_race_different_tasks_single_claim(self):
-        # BW-WEAK-RESTRUCTURE-20261116: zcode:GLM-5.3 已移出弱档；同 workspace 单写入
+        # BW-WEAK-RESTRUCTURE-20261116: zcode:GLM-5.4 已移出弱档；同 workspace 单写入
         # 并发守卫改在 strong 档验证（子进程裁决窗口都在 strong 档文件存在上下文内）。
         with dispatch_mode('strong'):
             n = 5
@@ -627,7 +626,7 @@ class TestWorkspaceSingleWriterZ4(_SpawnMixin, unittest.TestCase):
             self.assertEqual(rows[0]['state'], 'reserved')
 
     def test_normpath_alias_same_directory_rejected(self):
-        # BW-WEAK-RESTRUCTURE-20261116: zcode:GLM-5.3 已移出弱档；别名归一单写入守卫
+        # BW-WEAK-RESTRUCTURE-20261116: zcode:GLM-5.4 已移出弱档；别名归一单写入守卫
         # 改在 strong 档验证。
         with dispatch_mode('strong'):
             # 用真实临时目录 + 当前 OS 分隔符构造同目录别名：normcase(realpath()) 归一后
@@ -650,18 +649,18 @@ class TestWorkspaceSingleWriterZ4(_SpawnMixin, unittest.TestCase):
                 aliases.append(base.replace('\\', '/'))  # Windows 正斜杠表示
                 aliases.append(base.replace('/', '\\'))  # Windows 反斜杠表示
             a = dp.select_and_claim(self.store, task_id='wa', runtime='zcode',
-                                    model='GLM-5.3', workspace=base, executor='zcode',
+                                    model='GLM-5.4', workspace=base, executor='zcode',
                                     prompt_sha256='a' * 64, now=T0, _preclaim=False)
             self.assertTrue(a['allowed'], a)
             for alias in aliases:
                 b = dp.select_and_claim(self.store, task_id='wb', runtime='zcode',
-                                        model='GLM-5.3', workspace=alias, executor='zcode',
+                                        model='GLM-5.4', workspace=alias, executor='zcode',
                                         prompt_sha256='b' * 64, now=T0, _preclaim=False)
                 self.assertFalse(b['allowed'], alias)
                 self.assertEqual(b['reason'], 'workspace_in_flight', alias)
                 self.assertFalse(b['sent'])
             # reserve / claim_due 国内回收与 Luna 分支同样不绕过（Luna 票据 scope 同目录）。
-            r = dp.reserve(self.store, task_id='wc', runtime='zcode', model='GLM-5.3',
+            r = dp.reserve(self.store, task_id='wc', runtime='zcode', model='GLM-5.4',
                            workspace=base, prompt_sha256='c' * 64, executor='zcode',
                            now=T0, _preclaim=False)
             self.assertFalse(r['allowed'])
@@ -718,7 +717,7 @@ class TestAdoptLegacyRealSchemaZ4(_SpawnMixin, unittest.TestCase):
         rp.write_text(json.dumps({
             'carrier': 'zcode-sdk',
             'selection': {'providerId': 'account:bigmodel-individual-coding-plan',
-                          'modelId': 'GLM-5.3'},
+                          'modelId': 'GLM-5.4'},
             'workspace': 'C:/legacy-z', 'prompt_sha256': 'g' * 64,
             'stage': 'zs'}), encoding='utf-8')
         pp.write_text(json.dumps({'pid': 5556, 'state': 'running',
@@ -751,20 +750,20 @@ class TestAdoptLegacyRealSchemaZ4(_SpawnMixin, unittest.TestCase):
         rp, pp = self._zcode_receipts(self._tmp.name)
         prober = lambda pid: {'pid': pid, 'state': 'alive', 'created': 'vb-2'}
         out = dp.adopt_legacy(self.store, task_id='zs', runtime='zcode',
-                              model='GLM-5.3', request_path=str(rp),
+                              model='GLM-5.4', request_path=str(rp),
                               process_path=str(pp), prober=prober, now=T0,
                               child_created='vb-2')
         self.assertTrue(out['adopted'], out)
-        self.assertEqual(out['pool_key'], 'zcode:GLM-5.3')
+        self.assertEqual(out['pool_key'], 'zcode:GLM-5.4')
         row = self._rows("SELECT * FROM attempts WHERE token=?", (out['token'],))[0]
         self.assertEqual(row['task_id'], 'zs')
 
     def test_legacy_drift_and_missing_identity_refused(self):
         rp, pp = self._qoder_receipts(self._tmp.name)
         prober = lambda pid: {'pid': pid, 'state': 'alive', 'created': 'vb-1'}
-        # 调用组合漂移：原 request 是 Qwen4-Max-Preview，不能按 GLM-5.3 计入。
+        # 调用组合漂移：原 request 是 Qwen4-Max，不能按 GLM-5.4 计入。
         bad = dp.adopt_legacy(self.store, task_id='dq1', runtime='zcode',
-                              model='GLM-5.3', request_path=str(rp),
+                              model='GLM-5.4', request_path=str(rp),
                               process_path=str(pp), prober=prober, now=T0,
                               child_created='vb-1')
         self.assertFalse(bad['adopted'])
@@ -817,13 +816,13 @@ class TestAdoptLegacyRealSchemaZ4(_SpawnMixin, unittest.TestCase):
         rp2 = Path(self._tmp.name) / 'q2-request.json'
         pp2 = Path(self._tmp.name) / 'q2-process.json'
         rp2.write_text(json.dumps({
-            'task_id': 'dq2', 'runtime': 'zcode', 'model': 'GLM-5.3',
+            'task_id': 'dq2', 'runtime': 'zcode', 'model': 'GLM-5.4',
             'workspace': 'C:/legacy-q2', 'prompt_sha256': 'h' * 64,
             'stage': 'qs2', 'chat_id': 'qc2'}), encoding='utf-8')
         pp2.write_text(json.dumps({'pid': 5555, 'state': 'running'}),
                        encoding='utf-8')
         second = dp.adopt_legacy(self.store, task_id='dq2', runtime='zcode',
-                                 model='GLM-5.3', request_path=str(rp2),
+                                 model='GLM-5.4', request_path=str(rp2),
                                  process_path=str(pp2), prober=prober, now=T0,
                                  child_created='vb-1')
         self.assertFalse(second['adopted'])
@@ -847,7 +846,7 @@ class TestAdoptLegacyRealSpawnLifecycleZ4(_SpawnMixin, unittest.TestCase):
             rp = Path(self._tmp.name) / 'request.json'
             pp = Path(self._tmp.name) / 'process.json'
             req_bytes = json.dumps({
-                'task_id': 'lg-live', 'runtime': 'zcode', 'model': 'GLM-5.3',
+                'task_id': 'lg-live', 'runtime': 'zcode', 'model': 'GLM-5.4',
                 'workspace': 'C:/legacy-live', 'prompt_sha256': 'i' * 64,
                 'stage': 'ls', 'chat_id': 'lc'}).encode('utf-8')
             proc_bytes = json.dumps({'pid': child.pid, 'state': 'running'}).encode(
@@ -856,7 +855,7 @@ class TestAdoptLegacyRealSpawnLifecycleZ4(_SpawnMixin, unittest.TestCase):
             pp.write_bytes(proc_bytes)
             # 真实探针路径（不注入 prober）：alive + birth 完全一致才计入。
             out = dp.adopt_legacy(self.store, task_id='lg-live', runtime='zcode',
-                                  model='GLM-5.3', request_path=str(rp),
+                                  model='GLM-5.4', request_path=str(rp),
                                   process_path=str(pp), now=None,
                                   child_created=created)
             self.assertTrue(out['adopted'], out)
@@ -872,7 +871,7 @@ class TestAdoptLegacyRealSpawnLifecycleZ4(_SpawnMixin, unittest.TestCase):
                 self._rows("SELECT state FROM attempts WHERE token=?",
                            (out['token'],))[0]['state'], 'running')
             self.assertEqual(
-                dp.status(self.store)['pools']['zcode:GLM-5.3']['active'], 1)
+                dp.status(self.store)['pools']['zcode:GLM-5.4']['active'], 1)
             # 真实退出：BW-AVAILABILITY-20261009-B5 Gap3（安全强化，非弱化旧断言）——
             # adopt-legacy 行没有记录任何 wrapper 身份，auto/public reclaim（reconcile）
             # 缺身份一律保守 unknown 保留，绝不凭 child 已死自动释放；只有原身份齐备且
@@ -894,10 +893,10 @@ class TestAdoptLegacyRealSpawnLifecycleZ4(_SpawnMixin, unittest.TestCase):
                 self._rows("SELECT state FROM attempts WHERE token=?",
                            (out['token'],))[0]['state'], 'finished')
             self.assertEqual(
-                dp.status(self.store)['pools']['zcode:GLM-5.3']['active'], 0)
+                dp.status(self.store)['pools']['zcode:GLM-5.4']['active'], 0)
             # 退出后再 adopt 同 PID 票据 → 明确拒绝，绝不复活/双计。
             again = dp.adopt_legacy(self.store, task_id='lg-live', runtime='zcode',
-                                    model='GLM-5.3', request_path=str(rp),
+                                    model='GLM-5.4', request_path=str(rp),
                                     process_path=str(pp), now=None,
                                     child_created=created)
             self.assertFalse(again['adopted'])

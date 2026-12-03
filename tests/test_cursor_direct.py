@@ -148,6 +148,24 @@ class PureTests(unittest.TestCase):
         self.assertEqual(parsed['successful_tool_receipts'], ['c1'])
         self.assertEqual(parsed['observed_models'], ['auto'])
 
+    def test_incomplete_result_and_tool_receipts_do_not_pass(self):
+        result = ev_result(report_body('/w'))
+        del result['is_error']
+        self.assertFalse(cd.parse_events(jsonl([ev_init(), result]))['protocol_success'])
+        late = cd.parse_events(jsonl([ev_result('report'), ev_assistant('extra')]))
+        self.assertFalse(late['protocol_success'])
+        missing_tool_result = ev_tool_done()
+        missing_tool_result['tool_call']['tool']['value'].pop('result')
+        parsed = cd.parse_events(jsonl([ev_tool_started(), missing_tool_result,
+                                       ev_result('report')]))
+        self.assertFalse(parsed['execution_evidence_ok'])
+        self.assertTrue(parsed['missing_tool_receipts'])
+
+    def test_watchdog_counts_only_complete_jsonl_events(self):
+        event = jsonl([ev_init()])
+        self.assertEqual(cd._json_progress_count(b'invalid\n' + event), 0)
+        self.assertEqual(cd._json_progress_count(event + b'\n' + event), 1)
+
     def test_parse_tool_error_permission_and_missing_receipt(self):
         raw = jsonl([
             ev_init(),

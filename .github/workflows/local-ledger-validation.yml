@@ -125,6 +125,15 @@ jobs:
       - name: Task dispatch control offline regression
         run: python tests/test_execution_control.py
 
+      - name: Codex CLI offline regressions
+        run: python -m unittest discover -s tests -p "test_codex_direct.py" -v
+
+      - name: Cursor CLI offline regressions
+        run: python -m unittest discover -s tests -p "test_cursor_direct.py" -v
+
+      - name: Shared dispatch mode policy across operating systems
+        run: python -m unittest discover -s tests -p "test_dispatch_mode.py" -v
+
       # BW-GITHUB-CLOSEOUT-20261008-S6（历史 fixture：当时国内六槽；当前总容量 18）：
       # 覆盖全局并发容量池名额、1:1 轮转、Luna 救援票据裁决、跨 OS 进程并发初始化与 adopt-legacy 真实旧原件
       # schema）的离线回归，Windows/Linux 矩阵都跑。三套 test_dispatch_pool* 全部使用每

@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import signal
 import subprocess
 from pathlib import Path
@@ -20,7 +21,7 @@ else:
 RUNTIME = dp.CODEX_RUNTIME
 MODEL = dp.CODEX_MODEL
 DEFAULT_CONFIG = Path(__file__).resolve().with_name('codex-entry.json')
-DEFAULT_EXECUTABLE = '/opt/homebrew/bin/codex'
+HOMEBREW_EXECUTABLE = '/opt/homebrew/bin/codex'
 DEFAULT_TIMEOUT_SECONDS = 1800
 STOP_GRACE_SECONDS = 5
 
@@ -44,7 +45,9 @@ def load_entry_config(path=None):
 
 
 def executable_path(cfg):
-    executable = cfg.get('executable', DEFAULT_EXECUTABLE)
+    if 'executable' not in cfg:
+        return Path(shutil.which('codex') or HOMEBREW_EXECUTABLE).absolute()
+    executable = cfg['executable']
     if not isinstance(executable, str) or not Path(executable).is_absolute():
         raise ValueError('executable must be an absolute path')
     return Path(executable)
@@ -63,6 +66,7 @@ def build_argv(executable, model):
     return [
         executable, 'exec', '--model', MODEL, '--json', '--ephemeral',
         '--ignore-user-config', '--ignore-rules', '--sandbox', 'workspace-write',
+        '--skip-git-repo-check',
         '-c', 'approval_policy="never"', '-c', 'model_provider="openai"',
         '--disable', 'hooks', '--disable', 'multi_agent', '--disable', 'multi_agent_v2',
         '-',

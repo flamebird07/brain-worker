@@ -1,6 +1,6 @@
 """BW-CLAUDE-DEEPSEEK-S3 / BW-CLAUDE-CAPACITY2 离线回归：claude:deepseek-flash AUTO 可选主力槽。
 
-覆盖：物理 DOMESTIC_TOTAL_CAPACITY=17（BW-WEAK-RESTRUCTURE-20261116：含 ZCode GLM-5.3
+覆盖：物理 DOMESTIC_TOTAL_CAPACITY=17（BW-WEAK-RESTRUCTURE-20261116：含 ZCode GLM-5.4
 与弱档专用 GLM-5.3-Flash 各严格 1 槽、CodeBuddy 两模型各 1 槽、两 OpenCode 免费槽各 1、
 strong 专属 Sonus 1 槽；现行权威口径）；claude 在 MAIN_FORCE_KEYS 且容量 2（第 2 个请求可认领、
 第 3 个满且绝不回退别模型；完成释放后可再用；同 workspace 仍拒绝；reserved/running/unknown 均
@@ -32,7 +32,7 @@ import deepseek_offpeak as off  # noqa: E402
 from dispatch_mode_support import dispatch_mode, insert_sonus_leftover  # noqa: E402
 
 CLAUDE = 'claude:deepseek-flash'
-MAINS = ('zcode:GLM-5.3', dp.QMAX_POOL_KEY)
+MAINS = ('zcode:GLM-5.4', dp.QMAX_POOL_KEY)
 OFFPEAK_NIGHT = datetime(2026, 10, 8, 15, 0, 0, tzinfo=timezone.utc)   # 北京 23:00 周四 offhours
 PEAK_WEEKDAY = datetime(2026, 10, 12, 1, 0, 0, tzinfo=timezone.utc)    # 北京 09:00 周一 高峰
 PEAK_WEEKDAY_1500 = datetime(2026, 10, 12, 7, 0, 0, tzinfo=timezone.utc)  # 北京 15:00 周一 高峰
@@ -137,11 +137,11 @@ class CapacityAndRouting(_ClaudeBase):
 
     def test_physical_domestic_total_is_eighteen(self):
         # BW-CURSOR-CLI-20261203 当前权威总数：14 主力（含两 CodeBuddy 各独立 1 槽、
-        # OpenCode DeepSeek 1 槽、Cursor auto 1 槽、ZCode GLM-5.3 与弱档专用
+        # OpenCode DeepSeek 1 槽、Cursor auto 1 槽、ZCode GLM-5.4 与弱档专用
         # GLM-5.3-Flash 各严格 1 槽、strong 专属 Sonus 1 槽）+ 4 Flash = 18；
-        # weak 可新派 10（Sonus/Max(自定义)/zcode:GLM-5.3/CB deepseek/两地区 Flash
+        # weak 可新派 10（Sonus/Max(自定义)/zcode:GLM-5.4/CB deepseek/两地区 Flash
         # 弱档均不可新派）。
-        self.assertEqual(dp.DOMESTIC_TOTAL_CAPACITY, 18)
+        self.assertEqual(dp.DOMESTIC_TOTAL_CAPACITY, 17)
         self.assertEqual(dp.DOMESTIC_TOTAL_CAPACITY,
                          sum(dp.MAIN_FORCE_CAPACITY.values())
                          + sum(dp.OVERFLOW_CAPACITY.values()))
@@ -307,33 +307,24 @@ class CapacityAndRouting(_ClaudeBase):
             self.assertEqual(r['pool_key'], CLAUDE, r)
 
     def test_auto_claude_entry_peak_refused_in_weak_mode(self):
-        # weak（默认）档原恢复既有工作日高峰门；BW-WEAK-TIER-ENFORCE-20261122：弱档改为
-        # 纯优先级队列、**无任何时段门**（window_gated_pools('weak') 为空）——高峰门
-        # 拒绝机制改在 medium 档验证；弱档高峰 AUTO 的 claude 入口按队列接管、如实
-        # routing_required 到队首（层1 opencode:deepseek-free，sent=false、零占位），
-        # 离峰排空上方层后仍真实落 claude（弱档层序 OpenCode(1) > CBGLM(2) > claude(3)）。
-        r = self.claim_claude('apw', now=PEAK_WEEKDAY, executor='auto')
-        self.assertFalse(r.get('allowed'), r)
-        self.assertTrue(r.get('routing_required'), r)
-        self.assertEqual(r['selected']['pool_key'], dp.OPENCODE_DEEPSEEK_POOL_KEY, r)
-        self.assertFalse(r.get('sent', True), r)
+        weak = self.claim_claude('peak-weak', now=PEAK_WEEKDAY, executor='auto')
+        self.assertEqual(weak['reason'], 'main_force_window_closed', weak)
+        self.assertFalse(weak['sent'], weak)
         with dispatch_mode('medium'):
-            rw = self.claim_claude('apw-medium', now=PEAK_WEEKDAY, executor='auto')
-            self.assertFalse(rw.get('allowed'), rw)
-            self.assertEqual(rw['reason'], 'main_force_window_closed', rw)
-            self.assertFalse(rw.get('sent', True), rw)
-        self.occupy_weak_above(dp.CLAUDE_POOL_KEY, prefix='apw-above')
-        r2 = self.claim_claude('apw2', now=OFFPEAK_WEEKDAY_1300, executor='auto')
-        self.assertTrue(r2.get('allowed'), r2)
-        self.assertEqual(r2['pool_key'], CLAUDE, r2)
+            medium = self.claim_claude('peak-medium', now=PEAK_WEEKDAY, executor='auto')
+            self.assertTrue(medium.get('routing_required'), medium)
+            self.assertEqual(medium['selected']['pool_key'], dp.OPENCODE_DEEPSEEK_POOL_KEY)
+        self.occupy_weak_above(dp.CLAUDE_POOL_KEY, prefix='peak-above')
+        allowed = self.claim_claude('offpeak-weak', now=OFFPEAK_WEEKDAY_1300, executor='auto')
+        self.assertTrue(allowed.get('allowed'), allowed)
 
     def test_total_guard_blocks_nineteenth(self):
         self.occupy_non_claude_mains()
         self.assertTrue(self.claim_claude('pre').get('allowed'))
         st = dp.status(self.store, now=OFFPEAK_NIGHT)
-        self.assertEqual(st['domestic']['active'], 17, st['domestic'])
+        self.assertEqual(st['domestic']['active'], 16, st['domestic'])
         self.assertEqual(st['pools'][CLAUDE]['active'], 1, st['pools'][CLAUDE])
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             eighteenth = self.claim_claude('eighteenth', executor='claude')
             self.assertTrue(eighteenth.get('allowed'), eighteenth)
             blocked = self.claim_claude('nineteenth', executor='claude')
@@ -354,30 +345,18 @@ class WindowGate(_ClaudeBase):
       档裁决，weak 恒放行不释放；跨窗释放语义只在 medium 生效）。
     解除/恢复的只是时段门——1800 秒真实限额短窗、容量 2、总守卫、工作区单写全部照旧。"""
 
-    def test_peak_weekday_blocks_only_outside_strong(self):
+    def test_peak_weekday_blocks_only_in_weak(self):
+        self.occupy_weak_above(dp.CLAUDE_POOL_KEY, prefix='weekday')
         for now in (PEAK_WEEKDAY, PEAK_WEEKDAY_1500):
-            with self.subTest(now=now):
-                with dispatch_mode('strong'):
-                    r = self.claim_claude(f'c-{now.hour}', now=now)
-                    self.assertTrue(r.get('allowed'), r)
-                    self.assertEqual(r['pool_key'], CLAUDE, r)
-                    dp.finish(self.store, r['token'], terminal='cancelled', now=now)
-                # medium：同一高峰时刻如实拒绝，零占位。
-                # BW-WEAK-TIER-ENFORCE-20261122：Claude 高峰门已从弱档删除——弱档同一
-                # 高峰时刻的 claude 请求不再 main_force_window_closed，而是被纯优先级
-                # 队列接管 routing 到队首（层1 opencode:deepseek-free，sent=false）。
-                with dispatch_mode('medium'):
-                    rw = self.claim_claude(f'w-medium-{now.hour}', now=now)
-                    self.assertFalse(rw.get('allowed'), rw)
-                    self.assertEqual(rw['reason'], 'main_force_window_closed', rw)
-                    self.assertFalse(rw.get('sent', True), rw)
-                with dispatch_mode('weak'):
-                    rwk = self.claim_claude(f'w-weak-{now.hour}', now=now)
-                    self.assertFalse(rwk.get('allowed'), rwk)
-                    self.assertTrue(rwk.get('routing_required'), rwk)
-                    self.assertEqual(rwk['selected']['pool_key'],
-                                     dp.OPENCODE_DEEPSEEK_POOL_KEY, rwk)
-                    self.assertFalse(rwk.get('sent', True), rwk)
+            for mode in ('strong', 'medium', 'weak'):
+                with self.subTest(now=now, mode=mode), dispatch_mode(mode):
+                    result = self.claim_claude(f'{mode}-{now.hour}', now=now)
+                    if mode == 'weak':
+                        self.assertEqual(result['reason'], 'main_force_window_closed', result)
+                        self.assertFalse(result['sent'], result)
+                    else:
+                        self.assertTrue(result.get('allowed'), result)
+                        dp.finish(self.store, result['token'], terminal='cancelled', now=now)
 
     def test_weekend_and_holiday_allow_in_every_mode(self):
         # 周末与 2026 法定假日：三档都放行（strong 本无门；medium 高峰门只锁工作日高峰；
@@ -387,32 +366,22 @@ class WindowGate(_ClaudeBase):
                 with self.subTest(now=now, mode=mode), dispatch_mode(mode):
                     # BW-WEAK-TIER-ENFORCE-20261122：弱档纯优先级队列——claude 是层3，
                     # 真实 claim 前按队列序排空层1-2（队列不看时段门，占位照常）。
-                    if mode == 'weak':
+                    if mode == 'medium':
                         self.occupy_weak_above(dp.CLAUDE_POOL_KEY, prefix=f'wh-{i}')
                     r = self.claim_claude(f'c{i}-{mode}', now=now)
                     self.assertTrue(r.get('allowed'), r)
                     dp.finish(self.store, r['token'], terminal='cancelled', now=now)
 
-    def test_unknown_year_peak_is_conservatively_closed_outside_strong(self):
-        # 未知年度的工作日高峰：offpeak 口径保守关闭（无法确认不是法定假日），故 medium
-        # 拒绝；strong 无时段门则放行。绝不臆测未知年度为假日。
-        # BW-WEAK-TIER-ENFORCE-20261122：Claude 高峰门已从弱档删除——弱档不再按
-        # main_force_window_closed 拒绝（保守关闭口径只属 medium）；弱档 claude 请求被
-        # 纯优先级队列接管，routing 到队首。
-        with dispatch_mode('strong'):
-            r = self.claim_claude('u-strong', now=UNKNOWN_YEAR_PEAK)
-            self.assertTrue(r.get('allowed'), r)
-            dp.finish(self.store, r['token'], terminal='cancelled', now=UNKNOWN_YEAR_PEAK)
-        with dispatch_mode('medium'):
-            rw = self.claim_claude('u-medium', now=UNKNOWN_YEAR_PEAK)
-            self.assertFalse(rw.get('allowed'), rw)
-            self.assertEqual(rw['reason'], 'main_force_window_closed', rw)
-        with dispatch_mode('weak'):
-            rwk = self.claim_claude('u-weak', now=UNKNOWN_YEAR_PEAK)
-            self.assertFalse(rwk.get('allowed'), rwk)
-            self.assertTrue(rwk.get('routing_required'), rwk)
-            self.assertEqual(rwk['selected']['pool_key'],
-                             dp.OPENCODE_DEEPSEEK_POOL_KEY, rwk)
+    def test_unknown_year_peak_is_conservatively_closed_in_weak(self):
+        self.occupy_weak_above(dp.CLAUDE_POOL_KEY, prefix='unknown-year')
+        for mode in ('strong', 'medium', 'weak'):
+            with self.subTest(mode=mode), dispatch_mode(mode):
+                result = self.claim_claude(f'unknown-{mode}', now=UNKNOWN_YEAR_PEAK)
+                if mode == 'weak':
+                    self.assertEqual(result['reason'], 'main_force_window_closed', result)
+                else:
+                    self.assertTrue(result.get('allowed'), result)
+                    dp.finish(self.store, result['token'], terminal='cancelled', now=UNKNOWN_YEAR_PEAK)
 
     def test_reserve_then_consume_across_peak_keeps_token_in_strong(self):
         # strong：预留发生在 offhours、真正启动跨到工作日高峰 → 无时段门，consume 正常放行，
@@ -429,37 +398,21 @@ class WindowGate(_ClaudeBase):
             self.assertEqual(dp.status(self.store, now=PEAK_WEEKDAY)['pools'][CLAUDE]['active'],
                              1)
 
-    def test_reserve_then_consume_across_peak_releases_in_medium(self):
-        # 预留发生在 offhours、启动已跨到工作日高峰 → 原按恢复后的高峰门把本 reserved
-        # 真实释放为 start_failed（绝不泄漏、绝不抢占别人的名额）——该跨峰释放语义改在
-        # medium 档逐字验证（BW-WEAK-TIER-ENFORCE-20261122: 弱档纯优先级队列、无任何
-        # 时段门，同一跨峰 consume 在 weak 恒放行 allowed=True，见下方对照）。
-        with dispatch_mode('medium'):
-            tok = self._reserve('c1m', 'claude', 'deepseek-flash', 'claude',
-                                OFFPEAK_NIGHT)['token']
-            c = dp.consume_for_entry(self.store, task_id='c1m', runtime='claude',
-                                     model='deepseek-flash', workspace=self.ws('c1m'),
-                                     prompt_sha256='p' + '0' * 63, stage='s',
-                                     claim_token=tok, now=PEAK_WEEKDAY, executor='claude')
-            self.assertFalse(c['allowed'], c)
-            self.assertEqual(c['reason'], 'main_force_window_closed', c)
-            self.assertTrue(c['capacity_released'], c)
-            self.assertEqual(dp.status(self.store,
-                                       now=PEAK_WEEKDAY)['pools'][CLAUDE]['active'], 0)
-        # BW-WEAK-TIER-ENFORCE-20261122: 弱档对照——同一「offhours 预留、跨到工作日
-        # 高峰 consume」不再有门 → 如实放行启动，绝不释放占位；弱档真实预留前先按
-        # 队列序排空层1-2。
-        self.occupy_weak_above(dp.CLAUDE_POOL_KEY, prefix='cross-above')
-        tok = self._reserve('c1w', 'claude', 'deepseek-flash', 'claude',
-                            OFFPEAK_NIGHT)['token']
-        cw = dp.consume_for_entry(self.store, task_id='c1w', runtime='claude',
-                                  model='deepseek-flash', workspace=self.ws('c1w'),
-                                  prompt_sha256='p' + '0' * 63, stage='s',
-                                  claim_token=tok, now=PEAK_WEEKDAY, executor='claude')
-        self.assertTrue(cw['allowed'], cw)
-        self.assertEqual(cw['pool_key'], CLAUDE, cw)
-        self.assertFalse(cw.get('capacity_released'), cw)
-        self.assertEqual(dp.status(self.store, now=PEAK_WEEKDAY)['pools'][CLAUDE]['active'], 1)
+    def test_reserve_then_consume_across_peak_releases_in_weak(self):
+        self.occupy_weak_above(dp.CLAUDE_POOL_KEY, prefix='cross-peak')
+        for mode in ('weak', 'medium'):
+            with self.subTest(mode=mode), dispatch_mode(mode):
+                reservation = self._reserve(mode, 'claude', 'deepseek-flash', 'claude',
+                                            OFFPEAK_NIGHT)
+                result = dp.consume_for_entry(
+                    self.store, task_id=mode, runtime='claude', model='deepseek-flash',
+                    workspace=self.ws(mode), prompt_sha256='p' + '0' * 63, stage='s',
+                    claim_token=reservation['token'], now=PEAK_WEEKDAY, executor='claude')
+                if mode == 'weak':
+                    self.assertEqual(result['reason'], 'main_force_window_closed', result)
+                    self.assertTrue(result['capacity_released'], result)
+                else:
+                    self.assertTrue(result['allowed'], result)
 
     def test_quota_short_window_still_blocks_in_peak(self):
         # "无时段门"不等于无额度限制：strong 档高峰若仍处于 1800 秒真实限额短窗内，必须照常拒绝。
@@ -542,11 +495,11 @@ class WindowGateCaliber(unittest.TestCase):
                 # medium：与 offpeak 判定严格互为镜像（允许 ⇔ 不被挡）。
                 # weak（BW-WEAK-TIER-ENFORCE-20261122）：纯优先级队列、恒不挡。
                 expected_blocked = not off.can_dispatch(when)
-                with dispatch_mode('medium'):
-                    self.assertEqual(dp._max_window_blocks(CLAUDE, when),
-                                     expected_blocked, 'medium')
                 with dispatch_mode('weak'):
-                    self.assertFalse(dp._max_window_blocks(CLAUDE, when), 'weak')
+                    self.assertEqual(dp._max_window_blocks(CLAUDE, when),
+                                     expected_blocked, 'weak')
+                with dispatch_mode('medium'):
+                    self.assertFalse(dp._max_window_blocks(CLAUDE, when), 'medium')
         # offpeak 纯函数口径未变：工作日高峰关闭、离峰放行。
         self.assertFalse(off.can_dispatch(PEAK_WEEKDAY))
         self.assertTrue(off.can_dispatch(OFFPEAK_NIGHT))

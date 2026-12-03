@@ -6,7 +6,7 @@
 真实拒绝/待核行为。
 BW-WORKER-WIDGET-20261018-S3：两 CodeBuddy 模型各自独立 1 槽；BW-OPENCODE-20261019-S3：
 两个 OpenCode 免费模型（deepseek-v4.1-flash-free / glm-5.3-flash-free）各独立 1 槽、
-主行排两行；BW-ZCODE-RESTORE-1-20261022：zcode:GLM-5.3 恢复为可派主力恰好 1 行
+主行排两行；BW-ZCODE-RESTORE-1-20261022：zcode:GLM-5.4 恢复为可派主力恰好 1 行
 （总 15、生产 11 行，本文件追加 Luna 兼容行后 12 行）；展示层主行
 状态绝不只信 DB running——死 PID/复用/探测未知/未绑定的 running 主行必须显著待核
 （待核优先，不被同池真 running 掩盖），只有匹配活 PID 才显示运行中；reserved 无子
@@ -174,7 +174,7 @@ class TestModuleDiscipline(_WidgetBase):
         with dispatch_mode('strong'):
             strong_snap = self._snap()
         self.assertTrue(strong_snap['ok'])
-        # Sonus 从所有档位去除——strong 空闲显示国际 Qwen4-Max-Preview / Claude / ZCode。
+        # Sonus 从所有档位去除——strong 空闲显示国际 Qwen4-Max / Claude / ZCode。
         strong_rows = [r for r in strong_snap['rows']
                        if r['pool_key'] != dp.LUNA_KEY]
         self.assertNotIn(dp.SONUS_POOL_KEY, [r['pool_key'] for r in strong_rows])
@@ -193,11 +193,11 @@ class TestModuleDiscipline(_WidgetBase):
         self.assertFalse(any(pk.startswith('workbuddy') for pk in order))
         # 物理总 18；全部档位策略池并集（ALL_POOL_KEYS，12 池）合计 17，
         # 加 strong 专属 Sonus 1 槽恰为物理总 18。
-        self.assertEqual(dp.DOMESTIC_TOTAL_CAPACITY, 18)
+        self.assertEqual(dp.DOMESTIC_TOTAL_CAPACITY, 17)
         self.assertEqual((sum(dp.MAIN_FORCE_CAPACITY.values())
-                          + sum(dp.OVERFLOW_CAPACITY.values())), 18)
+                          + sum(dp.OVERFLOW_CAPACITY.values())), 17)
         self.assertEqual(dp.MAIN_FORCE_CAPACITY[dp.SONUS_POOL_KEY], 1)
-        self.assertEqual(sum(dp.capacity_for(k) for k in dm.ALL_POOL_KEYS), 17)
+        self.assertEqual(sum(dp.capacity_for(k) for k in dm.ALL_POOL_KEYS), 16)
         self.assertEqual(dp.MAIN_FORCE_CAPACITY[dp.ZCODE_POOL_KEY], 1)
         # 弱档 ZCode 专用 GLM-5.3-Flash 独立 1 槽；OpenCode Go 已退出档位（0 容量 legacy）。
         self.assertEqual(dp.MAIN_FORCE_CAPACITY[dp.ZCODE_FLASH_POOL_KEY], 1)
@@ -209,7 +209,7 @@ class TestModuleDiscipline(_WidgetBase):
         # 用户明确要求的完整 CN 名称，绝不再写「CN 内置/CN 自定义」。
         labels = dict((pk, label) for pk, label, _ in wsw.ROW_DEFS)
         self.assertNotIn(dp.CN_MAX_POOL_KEY, labels)
-        self.assertEqual(labels[dp.QMAX_POOL_KEY], 'Qoder 国际／Qwen4-Max-Preview')
+        self.assertEqual(labels[dp.QMAX_POOL_KEY], 'Qoder 国际／Qwen4-Max')
         self.assertNotIn(dp.OPENCODE_GO_POOL_KEY, labels)
         self.assertEqual(labels[dp.CN_CUSTOM_MAX_POOL_KEY],
                          'Qoder CN／Qwen-3.8-Max')
@@ -301,7 +301,7 @@ class TestSnapshotStates(_WidgetBase):
         self.assertTrue(snap['ok'])
         self.assertEqual(snap['domestic_active'], 0)
         # 弱档 7 个可新派池；默认快照为上海 23:00，CN Qwen Max 在夜间窗内。
-        self.assertEqual(snap['domestic_total_capacity'], 18)
+        self.assertEqual(snap['domestic_total_capacity'], 17)
         policy_rows = [r for r in snap['rows'] if r['pool_key'] != dp.LUNA_KEY]
         self.assertEqual(len(policy_rows), 7)
         self.assertEqual([r['pool_key'] for r in policy_rows], [
@@ -375,7 +375,7 @@ class TestSnapshotStates(_WidgetBase):
         self.assertEqual(glm['state'], 'idle')
         self.assertEqual(snap['domestic_active'], 1)
         # BW-WEAK-RESTRUCTURE-20261116：物理总 16→17（新增弱档专用 GLM-5.3-Flash 独立槽）。
-        self.assertEqual(snap['domestic_total_capacity'], 18)
+        self.assertEqual(snap['domestic_total_capacity'], 17)
         # 两模型可同时各 1 在途 → 总占用 2，绝不按共享槽压成 1。
         with closing(self._conn()) as conn:
             self._insert(conn, 'g1', dp.CODEBUDDY_GLM_POOL_KEY, 'reserved',
@@ -461,7 +461,7 @@ class TestSnapshotStates(_WidgetBase):
             self._insert(conn, 'cn1', dp.CN_CUSTOM_MAX_POOL_KEY, 'running', child_pid=4321,
                          child_created='111', started=PEAK - timedelta(seconds=600))
         # 弱档白天：CN 自定义 Qwen-3.8-Max 在弱档（层5）但受夜间门，running 行如实参与
-        # 本档；国际 Qwen4-Max-Preview 已不在弱档（空闲整行隐藏）；claude 弱档无门。
+        # 本档；国际 Qwen4-Max 已不在弱档（空闲整行隐藏）；claude 弱档无门。
         with dispatch_mode('weak'):
             snap = self._snap(now=PEAK, probe=probe)
             cn = self._row(snap, dp.CN_CUSTOM_MAX_POOL_KEY)
@@ -469,28 +469,19 @@ class TestSnapshotStates(_WidgetBase):
             self.assertTrue(cn['window_blocked'])
             self.assertEqual(cn['state'], 'running')
             self.assertEqual(cn['state_label'], '运行中')
-            # 空闲的被移出弱档池（两 Flash / zcode:GLM-5.3 / 国际 Qwen4）整行隐藏。
+            # 空闲的被移出弱档池（两 Flash / zcode:GLM-5.4 / 国际 Qwen4）整行隐藏。
             for pk in (dp.QFLASH_POOL_KEY, dp.CN_FLASH_POOL_KEY, dp.ZCODE_POOL_KEY,
                        dp.QMAX_POOL_KEY):
                 self.assertNotIn(pk, {r['pool_key'] for r in snap['rows']}, pk)
             row = self._row(snap, dp.CLAUDE_POOL_KEY)
-            # 弱档纯优先级队列——无任何时段门，claude 空闲行如实显示「空闲」
-            # （工作日高峰富标签口径移到中档，见下方 medium 分支断言）。
-            self.assertEqual(row['state'], 'idle')
-            self.assertFalse(row['window_blocked'])
-            self.assertEqual(row['state_label'], wsw.STATE_LABELS['idle'])
-            self.assertFalse(self._row(snap, dp.CODEBUDDY_GLM_POOL_KEY)['window_blocked'])
-        # 中档白天：国际 Qwen4-Max-Preview 受夜间门，空闲显示固定富标签（仅显示层）。
+            self.assertEqual(row['state'], 'window_closed')
+            self.assertTrue(row['window_blocked'])
+            self.assertEqual(row['state_label'], wsw.CLAUDE_PEAK_CLOSED_LABEL)
         with dispatch_mode('medium'):
             snap = self._snap(now=PEAK, probe=probe)
-            qm = self._row(snap, dp.QMAX_POOL_KEY)
-            self.assertEqual(qm['state'], 'window_closed')
-            self.assertTrue(qm['window_blocked'])
-            self.assertEqual(qm['state_label'], wsw.MAX_WINDOW_CLOSED_LABEL)
-            self.assertEqual(qm['state_label'], '时段外（22:00–次日08:00）')
-            # claude：工作日高峰标签，与 Qwen4 夜间窗可辨。
-            self.assertEqual(self._row(snap, dp.CLAUDE_POOL_KEY)['state_label'],
-                             wsw.CLAUDE_PEAK_CLOSED_LABEL)
+            self.assertFalse(self._row(snap, dp.CN_CUSTOM_MAX_POOL_KEY)['window_blocked'])
+            self.assertEqual(self._row(snap, dp.CLAUDE_POOL_KEY)['state'], 'idle')
+            self.assertNotIn(dp.QMAX_POOL_KEY, {row['pool_key'] for row in snap['rows']})
         # 强档白天：五个可派池全部无时段门，空闲即「空闲」，在途仍如实运行中；
         # 被本档排除且无在途的池整行隐藏（BW-WIDGET-LEGACY-VISIBILITY-20261023）。
         with dispatch_mode('strong'):
@@ -519,7 +510,7 @@ class TestSnapshotStates(_WidgetBase):
         self.assertEqual(snap['luna_active'], 1)
         self.assertEqual(snap['domestic_active'], 0)
         # BW-WEAK-RESTRUCTURE-20261116：物理总 16→17（Luna 不计入国内总占用）。
-        self.assertEqual(snap['domestic_total_capacity'], 18)
+        self.assertEqual(snap['domestic_total_capacity'], 17)
 
     def test_retired_pools_not_shown_but_real_in_flight_counted(self):
         with closing(self._conn()) as conn:
@@ -544,20 +535,20 @@ class TestModeExcludedRowVisibility(_WidgetBase):
 
     NARROW = frozenset((dp.ZCODE_POOL_KEY, dp.CLAUDE_POOL_KEY, dp.QMAX_POOL_KEY))
     # BW-WEAK-RESTRUCTURE-20261116：弱档专用 zcode:GLM-5.3-Flash 在 strong/medium 也是
-    # 排除池（strong/medium 只保留 zcode:GLM-5.3），一并纳入整行隐藏断言。
+    # 排除池（strong/medium 只保留 zcode:GLM-5.4），一并纳入整行隐藏断言。
     EXCLUDED = (dp.CODEBUDDY_POOL_KEY, dp.CODEBUDDY_GLM_POOL_KEY,
                 dp.OPENCODE_GO_POOL_KEY, dp.OPENCODE_DEEPSEEK_POOL_KEY,
                 dp.QFLASH_POOL_KEY, dp.CN_FLASH_POOL_KEY, dp.ZCODE_FLASH_POOL_KEY,
                 dp.CN_CUSTOM_MAX_POOL_KEY, 'qodercn:DeepSeek-Flash')
 
-    def test_strong_medium_hide_excluded_rows_without_in_flight(self):
+    def test_strong_hides_excluded_rows_without_in_flight(self):
         with closing(self._conn()) as conn:
             # 排除池只有终态历史（近期失败结束）：不得据此当作遗留在途保留显示。
             self._insert(conn, 'cb-old', dp.CODEBUDDY_POOL_KEY, 'finished',
                          started=T0 - timedelta(hours=2),
                          ended=T0 - timedelta(minutes=5),
                          terminal='finished', success=0)
-        for mode in ('strong', 'medium'):
+        for mode in ('strong',):
             with dispatch_mode(mode):
                 snap = self._snap()
                 self.assertTrue(snap['ok'], mode)
@@ -578,7 +569,7 @@ class TestModeExcludedRowVisibility(_WidgetBase):
                 # 汇总口径与档位允许池不受 rows 过滤影响。
                 self.assertEqual(snap['domestic_active'], 0, mode)
                 # BW-WEAK-RESTRUCTURE-20261116：物理总 16→17。
-                self.assertEqual(snap['domestic_total_capacity'], 18, mode)
+                self.assertEqual(snap['domestic_total_capacity'], 17, mode)
                 self.assertEqual(snap['retired_active'], 0, mode)
                 self.assertEqual(set(snap['dispatch_mode_allowed_pools']),
                                  allowed, mode)
@@ -605,7 +596,7 @@ class TestModeExcludedRowVisibility(_WidgetBase):
                          reserved=T0 - timedelta(seconds=300))
             self._insert(conn, 'qf1', dp.QFLASH_POOL_KEY, 'unknown',
                          started=T0 - timedelta(seconds=60))
-        for mode in ('strong', 'medium'):
+        for mode in ('strong',):
             with dispatch_mode(mode):
                 snap = self._snap(probe=probe)
                 shown = {r['pool_key'] for r in snap['rows']}
@@ -636,7 +627,7 @@ class TestModeExcludedRowVisibility(_WidgetBase):
                 # 在途汇总不因 rows 过滤改变（占位仍权威计数，绝不释放）。
                 self.assertEqual(snap['domestic_active'], 3, mode)
                 # BW-WEAK-RESTRUCTURE-20261116：物理总 16→17。
-                self.assertEqual(snap['domestic_total_capacity'], 18, mode)
+                self.assertEqual(snap['domestic_total_capacity'], 17, mode)
                 self.assertEqual(snap['retired_active'], 0, mode)
                 # 展开视图保留遗留在途行；精简视图照常列出真实运行行。
                 self.assertIn(dp.CODEBUDDY_POOL_KEY,
@@ -675,7 +666,7 @@ class TestModeExcludedRowVisibility(_WidgetBase):
             self.assertEqual(cb['mode_excluded_label'], '本档不参与')
             self.assertEqual(cb['state'], 'running')
             self.assertEqual(cb['active'], 1)
-            # 其余被移出弱档的池空闲整行隐藏（两 Flash / zcode:GLM-5.3）。
+            # 其余被移出弱档的池空闲整行隐藏（两 Flash / zcode:GLM-5.4）。
             for pk in (dp.QFLASH_POOL_KEY, dp.CN_FLASH_POOL_KEY, dp.ZCODE_POOL_KEY):
                 self.assertNotIn(pk, shown, pk)
             # 可见行 = 7 个弱档池 + 测试兼容 Luna 行 + 遗留在途排除行。
@@ -716,7 +707,7 @@ class TestModeExcludedRowVisibility(_WidgetBase):
                 self.assertIn('不接新派', detail)
                 self.assertEqual(snap['domestic_active'], 1, mode)
                 # BW-WEAK-RESTRUCTURE-20261116：物理总 16→17。
-                self.assertEqual(snap['domestic_total_capacity'], 18, mode)
+                self.assertEqual(snap['domestic_total_capacity'], 17, mode)
         # 真实终态后：三档都不再显示 Sonus 行，计数归零。
         with closing(self._conn()) as conn:
             conn.execute("UPDATE attempts SET state='finished', terminal='finished', "
@@ -735,7 +726,7 @@ class TestCustomMaxNightWindow(_WidgetBase):
         probe = _probe({4321: {'pid': 4321, 'state': 'alive', 'created': '111'}})
         with closing(self._conn()):
             pass
-        for mode in ('strong', 'medium'):
+        for mode in ('strong',):
             with dispatch_mode(mode):
                 self.assertNotIn(pk, {r['pool_key'] for r in self._snap()['rows']})
         with dispatch_mode('weak'):
@@ -757,9 +748,13 @@ class TestCustomMaxNightWindow(_WidgetBase):
                     row = self._row(snap, pk)
                     self.assertEqual(row['state'], state)
                     self.assertEqual(row['active'], 1)
-                    self.assertEqual(row['capacity'], 2)
+                    self.assertEqual(row['capacity'], 1)
                     if mode == 'weak':
                         self.assertTrue(row['window_blocked'])
+                        self.assertTrue(row['participates'])
+                        self.assertFalse(row['mode_excluded'])
+                    elif mode == 'medium':
+                        self.assertFalse(row['window_blocked'])
                         self.assertTrue(row['participates'])
                         self.assertFalse(row['mode_excluded'])
                     else:
@@ -768,7 +763,7 @@ class TestCustomMaxNightWindow(_WidgetBase):
                         self.assertTrue(row['mode_excluded'])
                         self.assertFalse(row['participates'])
                     self.assertEqual(snap['domestic_active'], 1)
-                    self.assertEqual(snap['domestic_total_capacity'], 18)
+                    self.assertEqual(snap['domestic_total_capacity'], 17)
                     self.assertEqual(snap['retired_active'], 0)
                     self.assertIn(pk, {r['pool_key'] for r in wsw.view_rows(snap, expanded=True)})
             with closing(self._conn()) as conn:
@@ -779,6 +774,8 @@ class TestCustomMaxNightWindow(_WidgetBase):
                     snap = self._snap(now=PEAK)
                     if mode == 'weak':
                         self.assertEqual(self._row(snap, pk)['state'], 'window_closed')
+                    elif mode == 'medium':
+                        self.assertEqual(self._row(snap, pk)['state'], 'idle')
                     else:
                         self.assertNotIn(pk, {r['pool_key'] for r in snap['rows']})
                     self.assertEqual(snap['domestic_active'], 0)
@@ -809,7 +806,7 @@ class TestLastResultAndLimits(_WidgetBase):
         self.assertEqual(self._row(snap, dp.ZCODE_FLASH_POOL_KEY)['last_result'], 'none')
 
     def test_prev_limit_only_when_bound_to_latest_attempt(self):
-        # BW-WEAK-RESTRUCTURE-20261116：qoder:Qwen4-Max-Preview 已移出弱档（空闲整行
+        # BW-WEAK-RESTRUCTURE-20261116：qoder:Qwen4-Max 已移出弱档（空闲整行
         # 隐藏），15 分钟短窗展示语义改在强档验证（强档该池可派、无时段门）。
         with dispatch_mode('strong'):
             with closing(self._conn()) as conn:
@@ -1107,11 +1104,11 @@ class TestQuota30Window(_WidgetBase):
 
 
 class TestWindowLimitPools(_WidgetBase):
-    """BW-LIMIT30-20261019-S3：CodeBuddy deepseek / zcode:GLM-5.3 / claude:deepseek-flash
+    """BW-LIMIT30-20261019-S3：CodeBuddy deepseek / zcode:GLM-5.4 / claude:deepseek-flash
     三个窗口限额池同口径——按绑定 attempt 的真实 ended_at_utc 计 0<=age<1800 显示；
     空闲显示“上轮限额”，真实运行中只显示“运行中”，恰好 1800 秒撤下提示且不声称恢复。
-    BW-ZCODE-RESTORE-1-20261022：zcode:GLM-5.3 恢复可派，三池全部现役，展示同口径覆盖。
-    BW-WEAK-RESTRUCTURE-20261116：zcode:GLM-5.3 移出弱档（strong/medium 保留，强档观察
+    BW-ZCODE-RESTORE-1-20261022：zcode:GLM-5.4 恢复可派，三池全部现役，展示同口径覆盖。
+    BW-WEAK-RESTRUCTURE-20261116：zcode:GLM-5.4 移出弱档（strong/medium 保留，强档观察
     空闲行）；codebuddy:deepseek-v4.1-flash 从所有档位可派集合移出（空闲整行隐藏，
     按真实形态直插遗留在途 reserved 保持该行可见后再断言）。"""
 
@@ -1293,14 +1290,14 @@ class TestGuiHelpers(_WidgetBase):
         self.assertEqual(wsw.format_duration(3720), '1时02分')
 
     def test_detail_text_window_for_four_window_pools(self):
-        """BW-LIMIT30-20261019-S3：codebuddy:deepseek-v4.1-flash / zcode:GLM-5.3 /
+        """BW-LIMIT30-20261019-S3：codebuddy:deepseek-v4.1-flash / zcode:GLM-5.4 /
         claude:deepseek-flash 三个精确池详情说“近 30 分钟/超过 30 分钟撤下”；
         其它窗口外池保留“标记绑定最新 attempt、历史非实时额度”说明，绝不冒称 30 分钟。
-        BW-ZCODE-RESTORE-1-20261022：zcode:GLM-5.3 恢复可派，三池全部现役，
+        BW-ZCODE-RESTORE-1-20261022：zcode:GLM-5.4 恢复可派，三池全部现役，
         窗口限额详情同口径覆盖。BW-QWEN-MAX-LIMIT15-20261028：两个 Qoder 内置 Max
         加入窗口表（15 分钟短窗），非窗口池改用 Flash 池表达旧 token 规则。
         BW-WEAK-RESTRUCTURE-20261116：内置 Max 改在强档观察（弱档空闲整行隐藏）；
-        zcode:GLM-5.3 移出弱档（强档观察）；codebuddy:deepseek-v4.1-flash 从所有档位
+        zcode:GLM-5.4 移出弱档（强档观察）；codebuddy:deepseek-v4.1-flash 从所有档位
         可派集合移出（直插遗留在途 reserved 保持该行可见）；非窗口池改用弱档现役
         OpenCode GLM（同样不在窗口表）。"""
         # 国际 Max：详情明确写 15 分钟短窗、绝不冒称 30 分钟。
@@ -1356,7 +1353,7 @@ class TestGuiHelpers(_WidgetBase):
                         self._insert(conn, 'cb-legacy', pk, 'reserved', reserved=T0)
                     row = self._row(self._snap(now=T0 + timedelta(seconds=30)), pk)
                 elif pk == dp.ZCODE_POOL_KEY:
-                    # BW-WEAK-RESTRUCTURE-20261116：zcode:GLM-5.3 移出弱档，强档可派、
+                    # BW-WEAK-RESTRUCTURE-20261116：zcode:GLM-5.4 移出弱档，强档可派、
                     # 无时段门，空闲行照常展示。
                     with dispatch_mode('strong'):
                         row = self._row(self._snap(now=T0 + timedelta(seconds=30)), pk)
@@ -1366,7 +1363,7 @@ class TestGuiHelpers(_WidgetBase):
                 text = wsw.detail_text(row)
                 self.assertIn('30 分钟', text)
                 self.assertIn('不代表实时余额', text)
-        # BW-WEAK-RESTRUCTURE-20261116：zcode:GLM-5.3 弱档空闲隐藏，行数断言改在强档。
+        # BW-WEAK-RESTRUCTURE-20261116：zcode:GLM-5.4 弱档空闲隐藏，行数断言改在强档。
         with dispatch_mode('strong'):
             snap = self._snap(now=T0 + timedelta(seconds=30))
         # 恢复后的 ZCode 行含且只含一行，且其限额展示走 30 分钟窗口口径。
@@ -1866,8 +1863,7 @@ class TestWindowClosedLabels(unittest.TestCase):
     中/弱档三个 Max 走夜间窗标签、claude 走工作日高峰标签；强档五个池全部无时段门。"""
 
     def test_max_pools_fixed_window_label_independent_of_now(self):
-        for pk, mode in ((dp.QMAX_POOL_KEY, 'medium'),
-                         (dp.CN_CUSTOM_MAX_POOL_KEY, 'weak')):
+        for pk, mode in ((dp.CN_CUSTOM_MAX_POOL_KEY, 'weak'),):
             for now in (datetime(2026, 10, 8, 15, 0, tzinfo=timezone.utc),
                         datetime(2026, 10, 8, 0, 0, tzinfo=timezone.utc)):
                 self.assertEqual(wsw.window_closed_display_label(pk, now, mode),
@@ -1881,14 +1877,13 @@ class TestWindowClosedLabels(unittest.TestCase):
         # 不含 → 窗口关，挡下。中/弱档三个 Max 同门；强档全部放行。
         utc22 = datetime(2026, 10, 7, 14, 0, tzinfo=timezone.utc)
         utc08 = datetime(2026, 10, 8, 0, 0, tzinfo=timezone.utc)
-        for pk, mode in ((dp.QMAX_POOL_KEY, 'medium'),
-                         (dp.CN_CUSTOM_MAX_POOL_KEY, 'weak')):
+        for pk, mode in ((dp.CN_CUSTOM_MAX_POOL_KEY, 'weak'),):
             self.assertFalse(dp._max_window_blocks(pk, utc22, mode), (pk, mode))
             self.assertTrue(dp._max_window_blocks(pk, utc08, mode), (pk, mode))
             self.assertFalse(dp._max_window_blocks(pk, utc22, 'strong'), pk)
             self.assertFalse(dp._max_window_blocks(pk, utc08, 'strong'), pk)
 
-    def test_claude_peak_label_only_outside_strong_mode(self):
+    def test_claude_peak_label_only_in_weak_mode(self):
         # 中/弱档：工作日高峰（周四 10:00 / 15:00）与未知年度工作日挡下 claude；周末、
         # 法定假日与离峰放行。强档：任何时刻都不挡，标签也绝不出现"时段外"。
         peak_times = (datetime(2026, 10, 8, 2, 0, tzinfo=timezone.utc),    # 北京周四 10:00
@@ -1899,42 +1894,43 @@ class TestWindowClosedLabels(unittest.TestCase):
                       datetime(2026, 10, 8, 5, 0, tzinfo=timezone.utc),    # 北京周四 13:00
                       datetime(2026, 10, 8, 15, 0, tzinfo=timezone.utc))   # 北京 23:00
         for now in peak_times:
-            self.assertTrue(dp._max_window_blocks(dp.CLAUDE_POOL_KEY, now, 'medium'),
-                            ('medium', now))
+            self.assertTrue(dp._max_window_blocks(dp.CLAUDE_POOL_KEY, now, 'weak'),
+                            ('weak', now))
         for now in open_times:
-            self.assertFalse(dp._max_window_blocks(dp.CLAUDE_POOL_KEY, now, 'medium'),
-                             ('medium', now))
-        # BW-WEAK-TIER-ENFORCE-20261122: weak 纯优先级队列无任何时段门——恒 False。
-        for now in peak_times + open_times:
             self.assertFalse(dp._max_window_blocks(dp.CLAUDE_POOL_KEY, now, 'weak'),
                              ('weak', now))
+        # BW-WEAK-TIER-ENFORCE-20261122: weak 纯优先级队列无任何时段门——恒 False。
+        for now in peak_times + open_times:
+            self.assertFalse(dp._max_window_blocks(dp.CLAUDE_POOL_KEY, now, 'medium'),
+                             ('medium', now))
         # BW-WEAK-TIER-ENFORCE-20261122: 弱档纯优先级队列——无任何时段门，weak 不再声明
-        # 受门池（window_gated_pools_for_mode('weak')==()），claude 的「工作日高峰」富
+        # 受门池（window_gated_pools_for_mode('medium')==()），claude 的「工作日高峰」富
         # 标签口径移到 medium；weak 显示层恒为通用「时段外」（标签函数只对已判时段外的
         # 行调用，open_times 仅验证纯函数确定性，不改判定语义）。
         for now in peak_times + open_times:
             self.assertEqual(
-                wsw.window_closed_display_label(dp.CLAUDE_POOL_KEY, now, 'weak'),
+                wsw.window_closed_display_label(dp.CLAUDE_POOL_KEY, now, 'medium'),
                 wsw.STATE_LABELS['window_closed'], now)
             self.assertEqual(
-                wsw.window_closed_display_label(dp.CLAUDE_POOL_KEY, now, 'medium'),
+                wsw.window_closed_display_label(dp.CLAUDE_POOL_KEY, now, 'weak'),
                 wsw.CLAUDE_PEAK_CLOSED_LABEL, now)
         for now in peak_times + open_times:
             self.assertFalse(dp._max_window_blocks(dp.CLAUDE_POOL_KEY, now, 'strong'), now)
         # BW-WEAK-TIER-ENFORCE-20261122: claude 的受门声明移到 medium；weak 口径常量为空。
-        self.assertNotIn(dp.CLAUDE_POOL_KEY, dp.WINDOW_GATED_MAIN_FORCES)
-        self.assertEqual(tuple(dp.WINDOW_GATED_MAIN_FORCES), (dp.CN_CUSTOM_MAX_POOL_KEY,))
-        self.assertIn(dp.CLAUDE_POOL_KEY, dp.window_gated_pools('medium'))
+        self.assertIn(dp.CLAUDE_POOL_KEY, dp.WINDOW_GATED_MAIN_FORCES)
+        self.assertEqual(dp.WINDOW_GATED_MAIN_FORCES,
+                         (dp.CLAUDE_POOL_KEY, dp.CN_CUSTOM_MAX_POOL_KEY))
+        self.assertIn(dp.CLAUDE_POOL_KEY, dp.window_gated_pools('weak'))
         self.assertNotIn(dp.CLAUDE_POOL_KEY, dp.window_gated_pools('strong'))
 
     def test_display_only_no_state_gate_mutation(self):
         # 标签富化绝不改变时段门判定本身（同一 now 下 blocked 结果与原语义一致）。
         now = datetime(2026, 10, 8, 2, 0, tzinfo=timezone.utc)  # 北京周四 10:00
-        gated = (dp.CLAUDE_POOL_KEY, dp.QMAX_POOL_KEY)
+        gated = (dp.CLAUDE_POOL_KEY, dp.CN_CUSTOM_MAX_POOL_KEY)
         for pk in gated:
-            self.assertTrue(dp._max_window_blocks(pk, now, 'medium'), (pk, 'medium'))
+            self.assertTrue(dp._max_window_blocks(pk, now, 'weak'), (pk, 'weak'))
         self.assertTrue(dp._max_window_blocks(dp.CN_CUSTOM_MAX_POOL_KEY, now, 'weak'))
-        self.assertFalse(dp._max_window_blocks(dp.CODEBUDDY_POOL_KEY, now, 'medium'))
+        self.assertFalse(dp._max_window_blocks(dp.CODEBUDDY_POOL_KEY, now, 'weak'))
         for pk in gated + (dp.CODEBUDDY_POOL_KEY, dp.CN_CUSTOM_MAX_POOL_KEY):
             self.assertFalse(dp._max_window_blocks(pk, now, 'strong'), pk)
         # 纯函数只读：取标签不改变任何判定。
@@ -2518,7 +2514,7 @@ class TestClickExpandToggle(_ProductionGuiDriveMixin, _WidgetBase):
         def exercise(tick, frames, cards, poller, pending):
             tick(running)
             card = cards[dp.CN_CUSTOM_MAX_POOL_KEY]
-            # BW-WEAK-RESTRUCTURE-20261116：弱档空闲只显示 5 个可派池——zcode:GLM-5.3
+            # BW-WEAK-RESTRUCTURE-20261116：弱档空闲只显示 5 个可派池——zcode:GLM-5.4
             # 已移出弱档（空闲整行隐藏，行卡不进 pack），改用弱档现役的
             # zcode:GLM-5.3-Flash 空闲行验证「展开后全部可见行在场/点行只选中」。
             zcode = cards[dp.ZCODE_FLASH_POOL_KEY]

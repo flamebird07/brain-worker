@@ -133,7 +133,7 @@ def main() -> int:
         env['BRAIN_WORKER_QUOTA_STORE'] = str(RUN_DIR / 'quota-store' / 'state.sqlite3')
         env['BRAIN_WORKER_QUOTA_ROUTES'] = str(RUN_DIR / 'quota-routes-absent.json')
         # 跨会话并发容量池隔离：每次回放用各自全新的临时 store（按调用序号唯一），绝不
-        # 读写真实 ~/.brain-worker 池；空池下主力 GLM-5.3 直接放行，不受轮换历史影响。
+        # 读写真实 ~/.brain-worker 池；空池下主力 GLM-5.4 直接放行，不受轮换历史影响。
         env['BRAIN_WORKER_DISPATCH_STORE'] = str(
             RUN_DIR / ('dispatch-%d.sqlite3' % counter['n']))
         env['STUB_MODE'] = mode
@@ -249,7 +249,7 @@ def main() -> int:
           all(facts), json.dumps({'rc': proc.returncode, 'facts': facts}, ensure_ascii=False))
     check('request.json carries the resolved selection and no credential values',
           req['selection'] == {'providerId': 'account:bigmodel-individual-coding-plan',
-                               'modelId': 'GLM-5.3',
+                               'modelId': 'GLM-5.4',
                                'options': {'reasoningLevel': 'low'}}
           and req['environment_keys'] == ['HTTPS_PROXY'] and 'environment' not in req,
           json.dumps({k: req.get(k) for k in ('selection', 'environment_keys')},
@@ -641,7 +641,7 @@ class TaskToolRouteEntryTests(unittest.TestCase):
         env['STUB_REPORT_FILE'] = str(self.report)
         env.pop('STUB_EVENTS_FILE', None)
         # 本组是真实派发链路的入口回归；显式 weak 档下 ZCode 只认
-        # GLM-5.3-Flash（GLM-5.3 会 mode_excluded、退出码 2），显式指
+        # GLM-5.3-Flash（GLM-5.4 会 mode_excluded、退出码 2），显式指
         # GLM-5.3-Flash 保持「edit 路由/严格路由」的本意。
         # 显式 weak 纯优先级队列：先占满 ZCode GLM-5.3-Flash 之前的 6 槽，
         # 使它成为队首、入口才能真实派发。

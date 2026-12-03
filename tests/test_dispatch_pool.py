@@ -177,7 +177,6 @@ class _PoolBase(unittest.TestCase):
         ('claude', dp.CLAUDE_MODEL),
         ('zcode', 'GLM-5.3-Flash'),
         ('qodercn', 'Qwen-3.8-Max'),
-        ('qodercn', 'Qwen-3.8-Max'),
         ('qodercn', 'DeepSeek-Flash'),
         ('qodercn', 'DeepSeek-Flash'),
     )
@@ -213,40 +212,40 @@ class _PoolBase(unittest.TestCase):
         真实 claim（层1 opencode:deepseek-free 1 → 层2 cursor:auto 1 → 层3 codebuddy:glm 1 →
         层4 claude 2 → 层5 zcode:GLM-5.3-Flash 1 → 层6 CN Qwen Max 2 → 层7 CN DeepSeek 2；
         显式 executor 请求同样由队列接管，队首组合才被 claim）。其余填法：
-        - medium 档 zcode:GLM-5.3=1 与国际 Qwen4-Max-Preview=1 经真实 claim 填入；
+        - medium 档 zcode:GLM-5.4=1 与国际 Qwen4-Max=1 经真实 claim 填入；
         - 现行无任何档位可新派的 qoder:Qwen3.8-Flash=2、qodercn:Qwen3.8-Flash=2
           按真实在途形态直插；
         - Sonus 弱档不可新派，用 strong 遗留在途补足最后一个物理名额。
         """
         weak_tasks = ['fglm', 'fcur', 'f12', 'f6', 'f7', 'fzflash',
-                      'fcu', 'fcv', 'fds1', 'fds2']
+                      'fcu', 'fds1', 'fds2']
         weak_toks = {}
         with dispatch_mode('weak'):
             for task, (rt, md) in zip(weak_tasks, self.WEAK_QUEUE_COMBOS):
                 weak_toks[task] = self.reserve_exec(task, rt, md, rt)
-        with dispatch_mode('medium'):
-            zcode_tok = self.reserve_exec('fz', 'zcode', 'GLM-5.3', 'zcode')
+        with dispatch_mode('strong'):
+            zcode_tok = self.reserve_exec('fz', 'zcode', 'GLM-5.4', 'zcode')
             qmax_tok = self.reserve_exec('fq', 'qoder', dp.QMAX_MODEL, 'qoder')
         self.seed_attempt('f8', 'f8-task', 'qoder:Qwen3.8-Flash')
         self.seed_attempt('f9', 'f9-task', 'qoder:Qwen3.8-Flash')
         self.seed_attempt('f10', 'f10-task', 'qodercn:Qwen3.8-Flash')
         self.seed_attempt('f11', 'f11-task', 'qodercn:Qwen3.8-Flash')
         toks = [weak_toks['fglm'], zcode_tok, qmax_tok,
-                weak_toks['fcu'], weak_toks['fcv'], weak_toks['f6'], weak_toks['f7'],
+                weak_toks['fcu'], weak_toks['f6'], weak_toks['f7'],
                 'f8', 'f9', 'f10', 'f11',
                 weak_toks['fds1'], weak_toks['fds2'], weak_toks['fcur']]
         insert_sonus_leftover(self.store, reserved_at_utc=dp._iso(T0))
         st = dp.status(self.store, now=T0)
         self.assertEqual(st['domestic']['active'], dp.DOMESTIC_TOTAL_CAPACITY)
-        self.assertEqual(st['domestic']['active'], 18)
+        self.assertEqual(st['domestic']['active'], 17)
         self.assertTrue(st['domestic']['full'])
         self.assertEqual(st['pools'][dp.SONUS_POOL_KEY]['active'], 1)
         self.assertEqual(st['pools']['codebuddy:glm-5.3-flash']['active'], 1)
-        self.assertEqual(st['pools']['qoder:Qwen4-Max-Preview']['active'], 1)
+        self.assertEqual(st['pools']['qoder:Qwen4-Max']['active'], 1)
         self.assertEqual(st['pools']['qoder:HungerG']['active'], 0)
         self.assertEqual(st['pools']['qodercn:HungerG']['active'], 0)
         self.assertEqual(st['pools']['qodercn:HungerG']['capacity'], 0)
-        self.assertEqual(st['pools']['qodercn:Qwen-3.8-Max']['active'], 2)
+        self.assertEqual(st['pools']['qodercn:Qwen-3.8-Max']['active'], 1)
         self.assertEqual(st['pools']['qodercn:DeepSeek-Flash']['active'], 2)
         self.assertEqual(st['pools']['claude:deepseek-flash']['active'], 2)
         self.assertEqual(st['pools']['opencode:deepseek-v4.1-flash-free']['active'], 1)
@@ -254,28 +253,28 @@ class _PoolBase(unittest.TestCase):
         self.assertEqual(st['pools']['opencode:glm-5.3-flash-free']['active'], 0)
         self.assertEqual(st['pools']['qoder:Qwen3.8-Flash']['active'], 2)
         self.assertEqual(st['pools']['qodercn:Qwen3.8-Flash']['active'], 2)
-        self.assertEqual(st['pools']['zcode:GLM-5.3']['active'], 1)
+        self.assertEqual(st['pools']['zcode:GLM-5.4']['active'], 1)
         self.assertEqual(st['pools']['zcode:GLM-5.3-Flash']['active'], 1)
         return toks
 
 
 class CapacityAndKnownPoolTests(_PoolBase):
     def test_capacity_table_matches_allocation_decision(self):
-        # BW-CURSOR-CLI-20261203（当前权威）：国际 Qoder 槽为 qoder:Qwen4-Max-Preview（容量1）。
-        # 物理总 18：zcode:GLM-5.3=1、zcode:GLM-5.3-Flash=1（弱档层5 独立 1 槽）、
-        # qoder:Qwen4-Max-Preview=1、CN 自定义 Max=2、claude:deepseek-flash=2、
+        # BW-CURSOR-CLI-20261203（当前权威）：国际 Qoder 槽为 qoder:Qwen4-Max（容量1）。
+        # 物理总 18：zcode:GLM-5.4=1、zcode:GLM-5.3-Flash=1（弱档层5 独立 1 槽）、
+        # qoder:Qwen4-Max=1、CN 自定义 Max=2、claude:deepseek-flash=2、
         # codebuddy:deepseek-v4.1-flash=1、codebuddy:glm-5.3-flash=1、
         # opencode:deepseek-v4.1-flash-free=1、cursor:auto=1、qoder:Sonus=1（strong 专属）、
         # 两地区 Flash 各 2；弱档可新派 7 池/10 槽。
         # 退役键仍保留池名但 capacity=0（在途排干用）。
-        self.assertEqual(dp.capacity_for('zcode:GLM-5.3'), 1)
+        self.assertEqual(dp.capacity_for('zcode:GLM-5.4'), 1)
         self.assertEqual(dp.capacity_for('zcode:GLM-5.3-Flash'), 1)
-        self.assertEqual(dp.capacity_for('qoder:Qwen4-Max-Preview'), 1)
+        self.assertEqual(dp.capacity_for('qoder:Qwen4-Max'), 1)
         self.assertEqual(dp.capacity_for('qoder:HungerG'), 0)
         self.assertIn('qoder:HungerG', dp.LEGACY_RETIRED_POOL_KEYS)
         self.assertEqual(dp.capacity_for(dp.CN_MAX_POOL_KEY), 0)
         self.assertIn(dp.CN_MAX_POOL_KEY, dp.LEGACY_RETIRED_POOL_KEYS)
-        self.assertEqual(dp.capacity_for('qodercn:Qwen-3.8-Max'), 2)
+        self.assertEqual(dp.capacity_for('qodercn:Qwen-3.8-Max'), 1)
         self.assertEqual(dp.capacity_for('claude:deepseek-flash'), 2)
         self.assertEqual(dp.capacity_for('qoder:Qwen3.8-Flash'), 2)
         self.assertEqual(dp.capacity_for('qodercn:Qwen3.8-Flash'), 2)
@@ -290,14 +289,14 @@ class CapacityAndKnownPoolTests(_PoolBase):
         self.assertEqual(dp.capacity_for(dp.OPENCODE_GO_POOL_KEY), 0)
         self.assertEqual(dp.capacity_for('opencode:glm-5.3-flash-free'), 0)
         self.assertEqual(dp.capacity_for('qoder:Sonus'), 1)
-        self.assertEqual(dp.DOMESTIC_TOTAL_CAPACITY, 18)
-        self.assertEqual(weak_new_dispatch_capacity(), 10)
+        self.assertEqual(dp.DOMESTIC_TOTAL_CAPACITY, 17)
+        self.assertEqual(weak_new_dispatch_capacity(), 9)
 
     def test_is_known_pool(self):
-        for pk in ('zcode:GLM-5.3', 'qoder:HungerG',
+        for pk in ('zcode:GLM-5.4', 'qoder:HungerG',
                    'qoder:Qwen3.8-Flash', 'qodercn:DeepSeek-Flash', 'luna:native'):
             self.assertTrue(dp.is_known_pool(pk), pk)
-        self.assertFalse(dp.is_known_pool('qoder:GLM-5.3'))
+        self.assertFalse(dp.is_known_pool('qoder:GLM-5.4'))
         self.assertFalse(dp.is_known_pool('zcode:HungerG'))
 
     def test_unknown_pool_refused_on_reserve_and_select(self):
@@ -305,7 +304,7 @@ class CapacityAndKnownPoolTests(_PoolBase):
         # routing_required 到队首（不查池合法性）——与 _domestic_policy 文档字符串
         # 「完全未知的组合仍走下方 unknown_pool」矛盾，疑似引擎回归、已单独报告；
         # unknown_pool 拒绝机制本身与档位无关，改在 medium 档验证原意。
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             r = dp.reserve(self.store, task_id='u1', runtime='qoder', model='Bogus',
                            workspace=str(self._ws_for('u1')), prompt_sha256='p',
                            now=T0, _preclaim=False)
@@ -328,7 +327,7 @@ class CapacityAndKnownPoolTests(_PoolBase):
         # 1:1 轮转下不能连续预留同一主力；合法填满全部 18 物理槽后新派一律 capacity_full。
         # 两个地区 Flash 已无任何档位可新派，只作为历史在途计入物理总容量。
         self.fill_domestic()
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             over = dp.reserve(self.store, task_id='c2', runtime='qoder',
                               model=dp.QMAX_MODEL,
                               workspace=str(self._ws_for('c2')), prompt_sha256='p',
@@ -354,18 +353,18 @@ class CapacityAndKnownPoolTests(_PoolBase):
 class MainForceRotationTests(_PoolBase):
     def test_select_prefers_max_then_claude_then_opencode(self):
         # BW-HUNGERG-REMOVE-20261201：AUTO 层序按档取自 dispatch_mode——medium 档层序为
-        # 国际 Qwen4-Max-Preview(1) > claude(2) > zcode:GLM-5.3(3)；两 OpenCode/CBGLM
+        # 国际 Qwen4-Max(1) > claude(2) > zcode:GLM-5.4(3)；两 OpenCode/CBGLM
         # 已不在该档集合，Max 全满且 Flash 兜底不在档时如实 mode_excluded。两 OpenCode
         # 免费模型改由 weak 档独立验证（弱档最高层=1）。本用例先在 medium 档验证
         # Max→claude 走位，再回 weak 档验证 OpenCode 免费槽真实 claim。
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             r1 = self.select('t1', 'qoder', dp.QMAX_MODEL)
-            # 层1 请求组合优先命中国际 Qwen4-Max-Preview。
+            # 层1 请求组合优先命中国际 Qwen4-Max。
             self.assertClaimed(r1, dp.QMAX_POOL_KEY)
             r2 = self.select('t2', 'qoder', dp.QMAX_MODEL)
             self.assertRouting(r2, 'claude:deepseek-flash')
             self.assertFalse(r2.get('sent', True))
-            self.reserve_exec('z0', 'zcode', 'GLM-5.3', 'zcode')
+            self.reserve_exec('z0', 'zcode', 'GLM-5.4', 'zcode')
             r2b = self.select('t2b', 'qoder', dp.QMAX_MODEL)
             self.assertRouting(r2b, 'claude:deepseek-flash')
             self.assertFalse(r2b.get('sent', True))
@@ -383,8 +382,8 @@ class MainForceRotationTests(_PoolBase):
     def test_select_prefers_requested_combo_on_tie(self):
         # BW-HUNGERG-REMOVE-20261201：弱档是纯优先级队列，层1 opencode:deepseek-free
         # 为队首——请求组合恰为队首时直接真实 claim；排空层1 后 CBGLM（层2）真实 claim。
-        with dispatch_mode('medium'):
-            self.reserve_exec('t0', 'zcode', 'GLM-5.3', 'zcode')
+        with dispatch_mode('strong'):
+            self.reserve_exec('t0', 'zcode', 'GLM-5.4', 'zcode')
             self.reserve_exec('t4', 'qoder', dp.QMAX_MODEL, 'qoder')
             self.reserve_exec('t5', 'claude', 'deepseek-flash', 'claude')
             self.reserve_exec('t6', 'claude', 'deepseek-flash', 'claude')
@@ -427,7 +426,7 @@ class MainForceRotationTests(_PoolBase):
         r = self.select('full-weak', 'claude', 'deepseek-flash')
         self.assertRejected(r, 'capacity_full')
         self.assertTrue(r.get('domestic_full'))
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             over = dp.select_and_claim(self.store, task_id='full', runtime='qoder',
                                        model=dp.QMAX_MODEL,
                                        workspace=str(self._ws_for('full')),
@@ -454,7 +453,7 @@ class OverflowRoutingTests(_PoolBase):
         # BW-WEAK-RESTRUCTURE-20261116：原「主力全满 → Flash 即 claim」路径随溢出池从
         # 所有档位移除而消失。改验：即便全部主力占满（strong/medium 专属池按真实形态
         # 直插占位），AUTO/显式请求 Flash 仍一律 mode_excluded，绝不落库占槽。
-        for i, pool in enumerate(['zcode:GLM-5.3', 'qoder:Qwen4-Max-Preview',
+        for i, pool in enumerate(['zcode:GLM-5.4', 'qoder:Qwen4-Max',
                                   'qodercn:Qwen-3.8-Max', 'qodercn:Qwen-3.8-Max',
                                   dp.CLAUDE_POOL_KEY, dp.CLAUDE_POOL_KEY,
                                   dp.OPENCODE_DEEPSEEK_POOL_KEY,
@@ -508,8 +507,8 @@ class SameWorkspaceGuardTests(_PoolBase):
                         now=T0, _preclaim=False)
         self.assertClaimed(r1, dp.OPENCODE_DEEPSEEK_POOL_KEY)
         # 跨 runtime/档位的单写入守卫仍与档位无关——第二个写入者经 medium 档
-        # qoder:Qwen4-Max-Preview（medium 可派、T0 北京 23:00 无夜间门）。
-        with dispatch_mode('medium'):
+        # qoder:Qwen4-Max（medium 可派、T0 北京 23:00 无夜间门）。
+        with dispatch_mode('strong'):
             r2 = dp.reserve(self.store, task_id='w2', runtime='qoder',
                             model=dp.QMAX_MODEL,
                             workspace=str(shared), prompt_sha256='p', executor='qoder',
@@ -530,7 +529,7 @@ class ValidateClaimTests(_PoolBase):
         # BW-ZCODE-RETIRE-20261020：原 zcode 夹具组合已退役，改用现役 qoder Max。
         # BW-WEAK-RESTRUCTURE-20261116：qoder Max 已移出弱档，占位准备在 medium 档完成
         # （validate/finish 生命周期本身与档位无关）。
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             tok = self.reserve('v', 'qoder', dp.QMAX_MODEL, prompt='abc123')
         chk = dp.validate_claim(self.store, tok, task_id='v', runtime='qoder',
                                 model=dp.QMAX_MODEL, workspace=str(self._ws_for('v')),
@@ -539,7 +538,7 @@ class ValidateClaimTests(_PoolBase):
         self.assertFalse(chk['drift'])
 
     def test_validate_detects_each_drift(self):
-        with dispatch_mode('medium'):  # BW-WEAK-RESTRUCTURE-20261116：占位经 medium 档。
+        with dispatch_mode('strong'):  # BW-WEAK-RESTRUCTURE-20261116：占位经 strong 档。
             tok = self.reserve('v', 'qoder', dp.QMAX_MODEL, prompt='abc123')
         ws = str(self._ws_for('v'))
         self.assertTrue(dp.validate_claim(self.store, tok, model='Qwen3.8-Flash')['drift'])
@@ -555,7 +554,7 @@ class ValidateClaimTests(_PoolBase):
         self.assertTrue(chk['drift'])
 
     def test_validate_terminal_claim_cannot_consume(self):
-        with dispatch_mode('medium'):  # BW-WEAK-RESTRUCTURE-20261116：占位经 medium 档。
+        with dispatch_mode('strong'):  # BW-WEAK-RESTRUCTURE-20261116：占位经 strong 档。
             tok = self.reserve('v', 'qoder', dp.QMAX_MODEL)
         # reserved 无 child：只有 cancelled/start_failed 合法释放（finished 需 child 证据）。
         dp.finish(self.store, tok, terminal='cancelled', now=T0)
@@ -568,7 +567,7 @@ class ConsumeForEntryTests(_PoolBase):
     def test_consume_with_valid_claim_token_marks_running(self):
         # BW-WEAK-RESTRUCTURE-20261116：qoder Max 已移出弱档，reserve/consume 全程在
         # medium 档进行（T0 北京 23:00 无夜间门）。
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             tok = self.reserve('e', 'qoder', dp.QMAX_MODEL, prompt='pp')
             r = dp.consume_for_entry(self.store, task_id='e', runtime='qoder',
                                      model=dp.QMAX_MODEL,
@@ -579,11 +578,11 @@ class ConsumeForEntryTests(_PoolBase):
         self.assertTrue(r['claimed'])
         self.assertEqual(r['token'], tok)
         self.assertEqual(self._state(tok), 'running')
-        st = dp.status(self.store, now=T0)['pools']['qoder:Qwen4-Max-Preview']
+        st = dp.status(self.store, now=T0)['pools']['qoder:Qwen4-Max']
         self.assertEqual(st['active'], 1)
 
     def test_consume_with_drifted_claim_refused(self):
-        with dispatch_mode('medium'):  # BW-WEAK-RESTRUCTURE-20261116：占位经 medium 档。
+        with dispatch_mode('strong'):  # BW-WEAK-RESTRUCTURE-20261116：占位经 strong 档。
             tok = self.reserve('e', 'qoder', dp.QMAX_MODEL, prompt='pp')
             r = dp.consume_for_entry(self.store, task_id='e', runtime='qoder',
                                      model='Qwen3.8-Flash', workspace=str(self._ws_for('e')),
@@ -598,9 +597,9 @@ class ConsumeForEntryTests(_PoolBase):
 
     def test_consume_without_token_routes(self):
         # 无 token → 走 select_and_claim：空池请求层1 组合即被 AUTO 选中并直接 claim
-        # （无需改派）。BW-HUNGERG-REMOVE-20261201：medium 档层1 国际 Qwen4-Max-Preview
+        # （无需改派）。BW-HUNGERG-REMOVE-20261201：medium 档层1 国际 Qwen4-Max
         # （同层请求组合优先）承载。
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             r = dp.consume_for_entry(self.store, task_id='n', runtime='qoder',
                                      model=dp.QMAX_MODEL,
                                      workspace=str(self._ws_for('n')),
@@ -614,7 +613,7 @@ class ConsumeForEntryTests(_PoolBase):
         # BW-ZCODE-RETIRE-20261020：原 zcode 请求组合已退役（会先撞 unknown_pool），
         # 改用现役 qoder Max：占满其唯一槽后，无 token 的同组合消费必须 routing 改道。
         # BW-WEAK-RESTRUCTURE-20261116：qoder Max 移出弱档，机制改在 medium 档验证。
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             self.reserve('q0', 'qoder', dp.QMAX_MODEL)
             r = dp.consume_for_entry(self.store, task_id='n2', runtime='qoder',
                                      model=dp.QMAX_MODEL,
@@ -629,14 +628,14 @@ class ConsumeForEntryTests(_PoolBase):
         # exact_combo 已废弃：无 token 的自动消费仍严格受容量与防重约束，不得绕过 1:1。
         self.fill_domestic()
         # 无 token 自动消费使用 medium 合法池验证 18 槽物理总守卫。
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             over = dp.consume_for_entry(self.store, task_id='new', runtime='qoder',
                                         model=dp.QMAX_MODEL,
                                         workspace=str(self._ws_for('new')),
                                         prompt_sha256='p', wrapper_pid=4321,
                                         wrapper_created='w1', now=T0)
         self.assertRejected(over, 'capacity_full')
-        # 防重断言用在途的 fq（qoder Qwen4-Max-Preview，fill 的第三个 token）。
+        # 防重断言用在途的 fq（qoder Qwen4-Max，fill 的第三个 token）。
         dup = dp.consume_for_entry(self.store, task_id='fq', runtime='qoder',
                                    model=dp.QMAX_MODEL, workspace=str(self._ws_for('fq')),
                                    prompt_sha256='p', wrapper_pid=4321,
@@ -645,11 +644,11 @@ class ConsumeForEntryTests(_PoolBase):
 
 
 class ReleaseAndUnknownTests(_PoolBase):
-    # BW-HUNGERG-REMOVE-20261201：qoder:Qwen4-Max-Preview 是 medium 现役池——本类全部
+    # BW-HUNGERG-REMOVE-20261201：qoder:Qwen4-Max 是 medium 现役池——本类全部
     # 生命周期用例的占位准备统一在 medium 档完成（T0 北京 23:00 无夜间门）；
     # finish/mark_unknown/reconcile 生命周期语义本身与档位无关。
     def test_cancel_releases_reserved_capacity_immediately(self):
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             tok = self.reserve('r', 'qoder', dp.QMAX_MODEL)
         self.assertEqual(dp.status(self.store, now=T0)['pools'][dp.QMAX_POOL_KEY]['active'], 1)
         res = dp.finish(self.store, tok, terminal='cancelled', now=T0)
@@ -658,7 +657,7 @@ class ReleaseAndUnknownTests(_PoolBase):
 
     def test_finished_on_reserved_no_child_refused(self):
         # finished 需要 child 真实退出证据；reserved 无 child 用 finished → 拒绝，不释放。
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             tok = self.reserve('r', 'qoder', dp.QMAX_MODEL)
         res = dp.finish(self.store, tok, terminal='finished', now=T0)
         self.assertFalse(res['released'], res)
@@ -667,7 +666,7 @@ class ReleaseAndUnknownTests(_PoolBase):
 
     def test_start_failed_and_cancelled_release(self):
         t1 = self.reserve('a', 'qodercn', 'Qwen-3.8-Max')
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             t2 = self.reserve('b', 'qoder', dp.QMAX_MODEL)
         dp.finish(self.store, t1, terminal='start_failed', now=T0)
         dp.finish(self.store, t2, terminal='cancelled', now=T0)
@@ -676,19 +675,19 @@ class ReleaseAndUnknownTests(_PoolBase):
         self.assertEqual(st[dp.QMAX_POOL_KEY]['active'], 0)
 
     def test_finish_rejects_non_release_terminal(self):
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             tok = self.reserve('r', 'qoder', dp.QMAX_MODEL)
         with self.assertRaises(ValueError):
             dp.finish(self.store, tok, terminal='unknown')
 
     def test_double_finish_second_is_noop(self):
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             tok = self.reserve('r', 'qoder', dp.QMAX_MODEL)
         self.assertTrue(dp.finish(self.store, tok, terminal='cancelled', now=T0)['released'])
         self.assertFalse(dp.finish(self.store, tok, terminal='cancelled', now=T0)['released'])
 
     def test_mark_unknown_holds_capacity(self):
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             tok = self.reserve('u', 'qoder', dp.QMAX_MODEL)
         res = dp.mark_unknown(self.store, tok, now=T0)
         self.assertTrue(res['capacity_held'])
@@ -698,7 +697,7 @@ class ReleaseAndUnknownTests(_PoolBase):
     def test_finish_unknown_no_child_requires_owner(self):
         # 进入 Popen-bind 窗口（有 wrapper）后 mark_unknown：无 owner 身份绝不释放；
         # 记录的真实 owner 亲证取消才释放（绝不凭一个终态参数假定未启动）。
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             tok = self.reserve('u', 'qoder', dp.QMAX_MODEL)
         dp.mark_running(self.store, tok, wrapper_pid=7000, wrapper_created='c7000', now=T0)
         dp.mark_unknown(self.store, tok, now=T0)
@@ -714,7 +713,7 @@ class ReleaseAndUnknownTests(_PoolBase):
     def test_real_child_death_releases_before_report(self):
         # 绑定真实 child 后其死亡（真实 Windows 死 PID created=None）→ finish 释放容量。
         # BW-ZCODE-RETIRE-20261020：原 zcode 夹具已退役，改用现役 qoder Max。
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             tok = self.reserve('d', 'qoder', dp.QMAX_MODEL)
         dp.mark_running(self.store, tok, wrapper_pid=8000, wrapper_created='c8000', now=T0)
         dp.bind_child(self.store, tok, 8001, child_created='c8001',
@@ -735,9 +734,9 @@ def _fake_prober(live_map):
 
 class ReconcileTests(_PoolBase):
     def setUp(self):
-        # BW-HUNGERG-REMOVE-20261201：本类占位组合 qoder:Qwen4-Max-Preview 属 medium
+        # BW-HUNGERG-REMOVE-20261201：本类占位组合 qoder:Qwen4-Max 属 medium
         # 现役池；reconcile/释放语义本身与档位无关，断言原样保留。
-        ctx = dispatch_mode('medium')
+        ctx = dispatch_mode('strong')
         ctx.__enter__()
         self.addCleanup(ctx.__exit__, None, None, None)
         super().setUp()
@@ -834,10 +833,10 @@ class NeverConsumedReservationTests(_PoolBase):
     """item-2 第二缺陷：合法未消费预留必须保持可合法取消，且与 consume 单赢家结算。"""
 
     def setUp(self):
-        # BW-HUNGERG-REMOVE-20261201：本类占位/消费组合 qoder:Qwen4-Max-Preview 属
+        # BW-HUNGERG-REMOVE-20261201：本类占位/消费组合 qoder:Qwen4-Max 属
         # medium 现役池，整类用例统一在 medium 档执行；reserve/consume/cancel 单赢家
         # 语义与档位无关，断言原样保留。
-        ctx = dispatch_mode('medium')
+        ctx = dispatch_mode('strong')
         ctx.__enter__()
         self.addCleanup(ctx.__exit__, None, None, None)
         super().setUp()
@@ -971,7 +970,7 @@ class LunaTicketTests(_PoolBase):
         # 的国内回收候选=弱档可派主力 claude(层3)/zcode:GLM-5.3-Flash(层4)，改释放
         # claude 槽——fill 顺序 toks[6]=claude:deepseek-flash，弱档无任何时段门，释放即
         # 空位）→ claim_due 竞争发现空位 → 同事务原子回收，不双派、不丢槽。
-        dp.finish(self.store, toks[6], terminal='cancelled', now=T0)
+        dp.finish(self.store, toks[5], terminal='cancelled', now=T0)
         r = dp.claim_due(self.store, task_id='L', now=T0 + timedelta(seconds=400),
                          _preclaim=False)
         self.assertTrue(r['claimed'], r)
@@ -1055,13 +1054,13 @@ class StatusTests(_PoolBase):
     def test_status_shape_and_domestic_total(self):
         # 物理总量 18（ALL_POOL_KEYS 登记 17 槽，另有禁用的历史 Sonus 1 槽）。
         self.reserve('z', 'qodercn', 'Qwen-3.8-Max')
-        with dispatch_mode('medium'):  # BW-WEAK-RESTRUCTURE-20261116：qoder Max 经 medium。
+        with dispatch_mode('strong'):  # BW-WEAK-RESTRUCTURE-20261116：qoder Max 经 medium。
             self.reserve('q', 'qoder', dp.QMAX_MODEL)
         st = dp.status(self.store, now=T0)
         self.assertEqual(set(st['pools']), set(dp.CAPACITY))
-        self.assertEqual(st['domestic']['capacity'], 18)
+        self.assertEqual(st['domestic']['capacity'], 17)
         self.assertEqual(st['domestic']['active'], 3)   # 2 本次 + 1 CodeBuddy 基线占位
-        self.assertEqual(st['domestic']['free'], 15)
+        self.assertEqual(st['domestic']['free'], 14)
         self.assertFalse(st['domestic']['full'])
         self.assertEqual(st['rotation']['committed_zcode'], 0)
         self.assertEqual(st['rotation']['committed_qoder'], 1)
@@ -1074,7 +1073,7 @@ class StatusTests(_PoolBase):
                      _preclaim=False)
         st = dp.status(self.store, now=T0)
         # Luna 在途不占国内名额口径（国内仍为 18/18，Luna 单列且无上限）。
-        self.assertEqual(st['domestic']['active'], 18)
+        self.assertEqual(st['domestic']['active'], 17)
         self.assertEqual(st['pools'][dp.LUNA_KEY]['active'], 1)
 
 
@@ -1088,17 +1087,17 @@ class CliSmokeTests(_PoolBase):
 
     def test_cli_reserve_then_status(self):
         # CLI 冒烟：仍真实跑 parser+main+reserve+status 全链路（拒绝路径 rc 恒 0，由
-        # JSON 决策）。BW-ZCODE-RESTORE-1-20261022：zcode:GLM-5.3 恢复为正常可派主力
+        # JSON 决策）。BW-ZCODE-RESTORE-1-20261022：zcode:GLM-5.4 恢复为正常可派主力
         # （容量 1）——显式 --executor zcode 的同组合真实 claim 成功并占其唯一槽。
-        # BW-WEAK-RESTRUCTURE-20261116：zcode:GLM-5.3 已移出弱档，链路在 medium 档跑。
-        with dispatch_mode('medium'):
+        # BW-WEAK-RESTRUCTURE-20261116：zcode:GLM-5.4 已移出弱档，链路在 medium 档跑。
+        with dispatch_mode('strong'):
             self.assertEqual(dp.main(['--store', self.store, 'reserve', '--task-id', 'cli',
-                                      '--runtime', 'zcode', '--model', 'GLM-5.3',
+                                      '--runtime', 'zcode', '--model', 'GLM-5.4',
                                       '--workspace', str(self._ws_for('cli')),
                                       '--prompt-sha256', 'deadbeef',
                                       '--executor', 'zcode']), 0)
         st = dp.status(self.store)
-        self.assertEqual(st['pools']['zcode:GLM-5.3']['active'], 1)
+        self.assertEqual(st['pools']['zcode:GLM-5.4']['active'], 1)
 
 
 # ============================================================================
@@ -1115,10 +1114,10 @@ class MainForceLimitTests(_PoolBase):
 
     def setUp(self):
         # BW-HUNGERG-REMOVE-20261201：本类占位组合改用 medium 现役的
-        # qoder:Qwen4-Max-Preview，reserve/consume 统一在 medium 档执行
+        # qoder:Qwen4-Max，reserve/consume 统一在 medium 档执行
         # （T0 北京 23:00 无夜间门）；限额标记 record/read/release 机制与档位无关，
         # 断言原样保留。
-        ctx = dispatch_mode('medium')
+        ctx = dispatch_mode('strong')
         ctx.__enter__()
         self.addCleanup(ctx.__exit__, None, None, None)
         super().setUp()
@@ -1177,7 +1176,7 @@ class MainForceLimitTests(_PoolBase):
                 self.assertFalse(dp.main_force_limited(self.store, pk, now=T0))
 
     def test_zcode_can_carry_real_limit_marker(self):
-        """BW-LIMIT30-20261019-S3：ZCode/GLM-5.3 真实结构化 429 可绑定真实 attempt 与
+        """BW-LIMIT30-20261019-S3：ZCode/GLM-5.4 真实结构化 429 可绑定真实 attempt 与
         错误证据落标；30 分钟窗口由 `_quota_limit_window_active` 只读判定。
         BW-ZCODE-RETIRE-20261020：ZCode 已全局退役、不再可经 reserve claim 新在途，
         历史在途 attempt 由 SQL 直接构造（与 setUp 的 CodeBuddy 占位同款），仅验证
@@ -1185,19 +1184,19 @@ class MainForceLimitTests(_PoolBase):
         with closing(dp.connect(self.store)) as conn:
             conn.execute('INSERT INTO attempts(token, task_id, runtime, model, pool_key, '
                          "state, reserved_at_utc) VALUES(?,?,?,?,?,?,?)",
-                         ('zmark', 'zmark', 'zcode', 'GLM-5.3',
-                          'zcode:GLM-5.3', 'reserved', dp._iso(T0)))
+                         ('zmark', 'zmark', 'zcode', 'GLM-5.4',
+                          'zcode:GLM-5.4', 'reserved', dp._iso(T0)))
         ev_path, ev_sha = self._evidence('zcode-limit.json')
-        rec = dp.record_main_force_limit(self.store, 'zcode:GLM-5.3', task_id='zmark',
+        rec = dp.record_main_force_limit(self.store, 'zcode:GLM-5.4', task_id='zmark',
                                          attempt_token='zmark', evidence_path=ev_path,
                                          evidence_sha256=ev_sha, now=T0)
         self.assertTrue(rec['recorded'], rec)
-        self.assertTrue(dp.main_force_limited(self.store, 'zcode:GLM-5.3', now=T0))
+        self.assertTrue(dp.main_force_limited(self.store, 'zcode:GLM-5.4', now=T0))
         with closing(dp.connect(self.store)) as conn:
             self.assertTrue(dp._quota_limit_window_active(
-                conn, 'zcode:GLM-5.3', T0 + timedelta(seconds=1799)))
+                conn, 'zcode:GLM-5.4', T0 + timedelta(seconds=1799)))
             self.assertFalse(dp._quota_limit_window_active(
-                conn, 'zcode:GLM-5.3', T0 + timedelta(seconds=1800)))
+                conn, 'zcode:GLM-5.4', T0 + timedelta(seconds=1800)))
 
     def test_record_rejects_missing_attempt(self):
         ev_path, ev_sha = self._evidence()
@@ -1462,14 +1461,14 @@ class MainForceLimitTests(_PoolBase):
 
 
 class QuotaLimitWindowTests(_PoolBase):
-    """BW-LIMIT30-20261019-S3/BW-PRIORITY-REPAIR-20261019：zcode:GLM-5.3 与
+    """BW-LIMIT30-20261019-S3/BW-PRIORITY-REPAIR-20261019：zcode:GLM-5.4 与
     claude:deepseek-flash / codebuddy:deepseek-v4.1-flash 的真实失败（Claude 402 余额不足
     或明确配额 429）落 main_force_limits 后，新派发在该池 1800 秒内跳过；恰好 1800 秒后按
     原优先级恢复可选，原错误证据不清、不声称额度恢复、无需手动重置。已运行 attempt 不受
     影响；其它池独立。BW-ZCODE-RESTORE-1-20261022：ZCode 恢复可派后其 1800 秒短窗语义
     完整生效（1799 拒 / 1800 放）。"""
 
-    ZC = 'zcode:GLM-5.3'
+    ZC = 'zcode:GLM-5.4'
     CL = 'claude:deepseek-flash'
     CB = 'codebuddy:deepseek-v4.1-flash'
 
@@ -1492,26 +1491,26 @@ class QuotaLimitWindowTests(_PoolBase):
         # BW-ZCODE-RESTORE-1-20261022：ZCode 恢复可派后，最近一次真实结构化限额的
         # 1800 秒短窗对 executor=zcode 新 claim 完整生效：1799 秒内零 Popen 如实拒绝
         # （main_force_limited），恰满 1800 秒按原优先级重新可选（不删原标记、不宣称恢复）。
-        # BW-WEAK-RESTRUCTURE-20261116：zcode:GLM-5.3 已移出弱档，整条链路在 medium 档跑
+        # BW-WEAK-RESTRUCTURE-20261116：zcode:GLM-5.4 已移出弱档，整条链路在 medium 档跑
         # （medium 档 ZCode 无时段门）。
-        with dispatch_mode('medium'):
-            tok = self.reserve_exec('zw0', 'zcode', 'GLM-5.3', 'zcode')
+        with dispatch_mode('strong'):
+            tok = self.reserve_exec('zw0', 'zcode', 'GLM-5.4', 'zcode')
             self._mark(self.ZC, 'zw0', tok)
             # 释放 zw0 的占位（容量 1）：本用例验证的是新派发限额窗口，不是容量满。
             dp.finish(self.store, tok, terminal='cancelled', now=T0)
-            limited = self._claim('zw1799', 'zcode', 'GLM-5.3',
+            limited = self._claim('zw1799', 'zcode', 'GLM-5.4',
                                   T0 + timedelta(seconds=1799))
             self.assertFalse(limited.get('allowed'), limited)
             self.assertEqual(limited['reason'], 'main_force_limited', limited)
-            ok = self._claim('zw1800', 'zcode', 'GLM-5.3',
+            ok = self._claim('zw1800', 'zcode', 'GLM-5.4',
                              T0 + timedelta(seconds=1800))
             self.assertTrue(ok.get('allowed'), ok)
             self.assertEqual(ok['pool_key'], self.ZC)
 
     def test_claude_1799_refuses_1800_allows(self):
-        # BW-WEAK-RESTRUCTURE-20261116：ZCode 连带断言需 zcode:GLM-5.3 可派，整条链路在
+        # BW-WEAK-RESTRUCTURE-20261116：ZCode 连带断言需 zcode:GLM-5.4 可派，整条链路在
         # medium 档跑（claude 在 T0 北京 23:00 离峰、无高峰门）。
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             tok = self.reserve_exec('cw', 'claude', 'deepseek-flash', 'claude')
             self._mark(self.CL, 'cw', tok)
             r = self._claim('cw2', 'claude', 'deepseek-flash',
@@ -1524,7 +1523,7 @@ class QuotaLimitWindowTests(_PoolBase):
             self.assertEqual(ok['pool_key'], self.CL)
             # 两池互相独立：Claude 限额绝不连带 ZCode——ZCode 无标记时按自身容量照常可选
             # （BW-ZCODE-RESTORE-1-20261022 恢复可派、容量 1）。
-            z = self._claim('cw4', 'zcode', 'GLM-5.3', T0 + timedelta(seconds=60))
+            z = self._claim('cw4', 'zcode', 'GLM-5.4', T0 + timedelta(seconds=60))
             self.assertTrue(z.get('allowed'), z)
             self.assertEqual(z['pool_key'], self.ZC, z)
 
@@ -1587,20 +1586,23 @@ class QuotaLimitWindowTests(_PoolBase):
         self.assertEqual(nxt['pool_key'], 'zcode:GLM-5.3-Flash', nxt)
 
     def test_auto_zcode_combo_restored_selectable(self):
-        # BW-WEAK-RESTRUCTURE-20261116：zcode:GLM-5.3 只属 strong/medium；弱档 ZCode 只用
+        # BW-WEAK-RESTRUCTURE-20261116：zcode:GLM-5.4 只属 strong/medium；弱档 ZCode 只用
         # zcode:GLM-5.3-Flash。medium 档工作日高峰（北京周一 10:00）Claude 高峰门与 Max
-        # 夜间门都关 → AUTO 请求 zcode 组合直接 claim zcode:GLM-5.3 本池（恢复可派语义
+        # 夜间门都关 → AUTO 请求 zcode 组合直接 claim zcode:GLM-5.4 本池（恢复可派语义
         # 保留）；弱档同一请求如实 mode_excluded，GLM-5.3-Flash 则可 AUTO 真实 claim。
         WEEKDAY_PEAK = datetime(2026, 10, 12, 2, 0, 0, tzinfo=timezone.utc)
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
+            for i, pool in enumerate((dp.QMAX_POOL_KEY, dp.CLAUDE_POOL_KEY,
+                                      dp.CLAUDE_POOL_KEY)):
+                self.seed_attempt(f'strong-above-{i}', f'strong-above-task-{i}', pool)
             r = dp.select_and_claim(
-                self.store, task_id='aauto', runtime='zcode', model='GLM-5.3',
+                self.store, task_id='aauto', runtime='zcode', model='GLM-5.4',
                 workspace=str(self._ws_for('aauto')), prompt_sha256='p',
                 now=WEEKDAY_PEAK, executor='auto', _preclaim=False)
             self.assertTrue(r.get('allowed'), r)
             self.assertEqual(r['pool_key'], self.ZC, r)
         rw = dp.select_and_claim(
-            self.store, task_id='aauto-weak', runtime='zcode', model='GLM-5.3',
+            self.store, task_id='aauto-weak', runtime='zcode', model='GLM-5.4',
             workspace=str(self._ws_for('aauto-weak')), prompt_sha256='p',
             now=WEEKDAY_PEAK, executor='auto', _preclaim=False)
         self.assertFalse(rw.get('allowed'), rw)
@@ -1647,7 +1649,7 @@ class BeijingMainForceWindowTests(_PoolBase):
     """BW-MAX-WINDOW-20261010-S1 + BW-CUSTOM-MAX-NIGHT-20261010-S1 + BW-HUNGERG-REMOVE-
     20261201（当前权威）：qodercn:HungerG 是 0 容量退役历史键，不能新派；现役
     qodercn:Qwen-3.8-Max 仅 weak 可派，并按上海 22:00（含）–08:00（不含）过滤。
-    qoder:Qwen4-Max-Preview 在 strong 全天可派，medium 仍按北京夜间门裁决。
+    qoder:Qwen4-Max 在 strong 全天可派，medium 仍按北京夜间门裁决。
     全部使用确定性时间夹具，绝不依赖宿主墙钟；跨午夜/08:00 边界、AUTO 白天口径、
     显式 Max 白天如实拒绝、reserved 跨 08 点真实释放、running/unknown 不假释放、
     claim_due 同一时段候选过滤都覆盖。
@@ -1686,56 +1688,27 @@ class BeijingMainForceWindowTests(_PoolBase):
         # naive 按 UTC 理解。
         self.assertEqual(dp._beijing_hour(datetime(2026, 10, 8, 14, 0, 0)), 22)
 
-    def test_two_max_window_gated_only_in_medium(self):
-        # 当前仅国际 qoder:Qwen4-Max-Preview（medium）与 CN 自定义 Qwen Max（weak）
-        # 受夜间门。退役 qodercn:HungerG 不参与新派，也不再作为活动窗口候选。
-        for pk in self.ALL_QMAX:
-            with dispatch_mode('medium'):
-                self.assertEqual(dp._max_window_blocks(pk, self.NOON),
-                                 pk != self.CXMAX, pk)
-                self.assertTrue(dp._max_window_blocks(pk, self.OUT_0800)
-                                if pk != self.CXMAX else
-                                not dp.dm.pool_allowed(pk, 'medium'), pk)
-                self.assertFalse(dp._max_window_blocks(pk, self.IN_2200), pk)
-            with dispatch_mode('weak'):
-                self.assertEqual(dp._max_window_blocks(pk, self.NOON),
-                                 pk == self.CXMAX, pk)
-                self.assertEqual(dp._max_window_blocks(pk, self.OUT_0800),
-                                 pk == self.CXMAX, pk)
-                self.assertFalse(dp._max_window_blocks(pk, self.IN_2200), pk)
+    def test_only_custom_max_has_night_window(self):
+        for mode in ('strong', 'medium', 'weak'):
+            for pk in self.ALL_QMAX:
+                with self.subTest(mode=mode, pk=pk), dispatch_mode(mode):
+                    blocked = mode == 'weak' and pk == self.CXMAX
+                    self.assertEqual(dp._max_window_blocks(pk, self.NOON), blocked)
+                    self.assertEqual(dp._max_window_blocks(pk, self.OUT_0800), blocked)
+                    self.assertFalse(dp._max_window_blocks(pk, self.IN_2200))
 
-    def test_intl_max_gate_is_mode_specific(self):
-        # strong：三个可派池均无时段门；medium：国际 Max 受北京夜间门、Claude 受工作日
-        # 高峰门；weak：纯优先级队列，仅 CN 自定义 Qwen Max 应用上海夜间门。
-        # 被 weak 排除的国际 Max 先由档位硬策略拒绝，不进入队列路由。
-        for now in (self.OUT_0800, self.BJ_1000, self.OUT_2159, self.NOON, self.LATE,
-                    self.IN_2200, self.IN_0759, T0):
-            with dispatch_mode('strong'):
-                self.assertFalse(dp._max_window_blocks(self.QMAX, now), now)
-            with dispatch_mode('medium'):
-                self.assertEqual(dp._max_window_blocks(self.QMAX, now),
-                                 not dp._main_force_window_open(now), now)
-            # weak 不应用国际 Max/Claude 的一般时段门；国际 Max 本身由档位硬策略排除，
-            # CN 自定义 Qwen Max 的上海夜窗在下方单独断言。
-            with dispatch_mode('weak'):
-                self.assertFalse(dp._max_window_blocks(self.QMAX, now), now)
-        # strong 无时段门；medium = 国际 Max + Claude；weak 仅 CN 自定义 Qwen Max。
-        self.assertEqual(tuple(dp.window_gated_pools('strong')), ())
-        self.assertEqual(set(dp.window_gated_pools('medium')),
-                         {self.QMAX, dp.CLAUDE_POOL_KEY})
-        self.assertEqual(tuple(dp.window_gated_pools('weak')), (self.CXMAX,))
-        self.assertEqual(tuple(dp.WINDOW_GATED_MAIN_FORCES),
-                         tuple(dp.window_gated_pools('weak')))
-        # ZCode 主力、两地区 Flash 兜底、Luna、retired DeepSeek 一律不受时段门约束。
-        for pk in ('zcode:GLM-5.3',
-                   'qoder:Qwen3.8-Flash', 'qodercn:Qwen3.8-Flash',
-                   'qodercn:DeepSeek-Flash', dp.LUNA_KEY):
-            self.assertFalse(dp._max_window_blocks(pk, self.NOON), pk)
+    def test_intl_max_has_no_window_and_weak_gates_are_explicit(self):
+        for mode in ('strong', 'medium', 'weak'):
+            self.assertFalse(dp._max_window_blocks(self.QMAX, self.NOON, mode))
+        self.assertEqual(dp.window_gated_pools('strong'), ())
+        self.assertEqual(dp.window_gated_pools('medium'), ())
+        self.assertEqual(dp.window_gated_pools('weak'), (dp.CLAUDE_POOL_KEY, self.CXMAX))
+        self.assertEqual(dp.WINDOW_GATED_MAIN_FORCES, dp.window_gated_pools('weak'))
 
     def test_auto_daytime_claims_intl_max_in_strong_mode(self):
         # BW-MANUAL-THREE-MODE-20261023：strong 档三个可派池均无时段门——白天（北京
-        # 12:00）AUTO 请求国际 Qwen4-Max-Preview 直接 claim 该池，绝不因时段门改派到别池。
-        # strong 层序 Qwen4-Max-Preview(1) > claude(2) > ZCode(3)。Sonus 仍强制禁用，
+        # 12:00）AUTO 请求国际 Qwen4-Max 直接 claim 该池，绝不因时段门改派到别池。
+        # strong 层序 Qwen4-Max(1) > claude(2) > ZCode(3)。Sonus 仍强制禁用，
         # 显式 reserve 一律 mode_excluded、零占位。
         with dispatch_mode('strong'):
             sonus_refused = dp.reserve(self.store, task_id='s0x', runtime='qoder',
@@ -1744,7 +1717,7 @@ class BeijingMainForceWindowTests(_PoolBase):
                                        _preclaim=False)
             self.assertFalse(sonus_refused['allowed'], sonus_refused)
             self.assertEqual(sonus_refused['reason'], 'mode_excluded', sonus_refused)
-            self.reserve_exec('z0', 'zcode', 'GLM-5.3', 'zcode', pk='zcode:GLM-5.3')
+            self.reserve_exec('z0', 'zcode', 'GLM-5.4', 'zcode', pk='zcode:GLM-5.4')
             self.reserve_exec('c1', 'claude', 'deepseek-flash', 'claude',
                               pk=dp.CLAUDE_POOL_KEY)
             self.reserve_exec('c2', 'claude', 'deepseek-flash', 'claude',
@@ -1755,7 +1728,7 @@ class BeijingMainForceWindowTests(_PoolBase):
             self.assertTrue(r.get('allowed'), r)
             self.assertFalse(r.get('routing_required'), r)
             self.assertEqual(r['pool_key'], self.QMAX, r)
-        # weak（默认）同一白天时刻：国际 Qwen4-Max-Preview 已整体移出弱档 →
+        # weak（默认）同一白天时刻：国际 Qwen4-Max 已整体移出弱档 →
         # 任何请求一律 mode_excluded（零新占位、绝不 routing 到别池）。
         r2 = dp.select_and_claim(self.store, task_id='a1w', runtime='qoder',
                                  model=dp.QMAX_MODEL, workspace=str(self._ws_for('a1w')),
@@ -1764,39 +1737,19 @@ class BeijingMainForceWindowTests(_PoolBase):
         self.assertRejected(r2, 'mode_excluded')
         self.assertFalse(r2.get('routing_required'), r2)
 
-    def test_auto_daytime_falls_to_claude_then_refuses_cross_mode_fallback(self):
-        # BW-WEAK-RESTRUCTURE-20261116：Qoder Max 与两 OpenCode/CBGLM 不在同一档
-        # 集合——「白天 Max 被挡 → routing claude」机制改在 medium 档验证（北京周一
-        # 13:00 离峰：Qwen4-Max-Preview 夜间门外被 eligible 剔除、claude 不在高峰门内）
-        # → AUTO 请求国际 Qwen4-Max-Preview 应 routing 到 claude。再把 claude 两槽与
-        # zcode 占满 → 主力全满且两 Flash 不在该档 → 如实 mode_excluded
-        # （绝不跨档兜底、绝不落退役 CN Max）。
-        WEEKDAY_OFFPEAK = datetime(2026, 10, 12, 5, 0, 0, tzinfo=timezone.utc)  # 北京 13:00 周一
-        with dispatch_mode('medium'):
-            self.reserve_exec('z0', 'zcode', 'GLM-5.3', 'zcode',
-                              pk='zcode:GLM-5.3')
-            r = dp.select_and_claim(self.store, task_id='a2', runtime='qoder',
-                                    model=dp.QMAX_MODEL,
-                                    workspace=str(self._ws_for('a2')),
-                                    prompt_sha256='p', now=WEEKDAY_OFFPEAK,
-                                    _preclaim=False)
-            self.assertTrue(r['routing_required'], r)
-            self.assertEqual(r['selected']['pool_key'], dp.CLAUDE_POOL_KEY, r)
-            # claude 两槽占满后才无主力可派。
-            self.reserve_exec('c1', 'claude', 'deepseek-flash', 'claude',
-                              pk=dp.CLAUDE_POOL_KEY)
-            self.reserve_exec('c2', 'claude', 'deepseek-flash', 'claude',
-                              pk=dp.CLAUDE_POOL_KEY)
-            r2 = dp.select_and_claim(self.store, task_id='a3', runtime='qoder',
-                                     model=dp.QMAX_MODEL,
-                                     workspace=str(self._ws_for('a3')),
-                                     prompt_sha256='p', now=WEEKDAY_OFFPEAK,
-                                     _preclaim=False)
-            self.assertFalse(r2.get('allowed'), r2)
-            self.assertRejected(r2, 'mode_excluded')
+    def test_strong_falls_to_claude_when_qwen_full(self):
+        with dispatch_mode('strong'):
+            self.reserve_exec('q0', 'qoder', dp.QMAX_MODEL, 'qoder', pk=self.QMAX)
+            self.reserve_exec('z0', 'zcode', 'GLM-5.4', 'zcode', pk=dp.ZCODE_POOL_KEY)
+            result = dp.select_and_claim(
+                self.store, task_id='a2', runtime='qoder', model=dp.QMAX_MODEL,
+                workspace=str(self._ws_for('a2')), prompt_sha256='p', now=self.NOON,
+                _preclaim=False)
+            self.assertTrue(result['routing_required'], result)
+            self.assertEqual(result['selected']['pool_key'], dp.CLAUDE_POOL_KEY)
 
     def test_auto_daytime_never_falls_to_cn_max_in_strong_mode(self):
-        # strong 档只允许 ZCode、Claude 与国际 Qwen4-Max-Preview；占满 ZCode 与 Claude 后，
+        # strong 档只允许 ZCode、Claude 与国际 Qwen4-Max；占满 ZCode 与 Claude 后，
         # AUTO 请求国际 Max 时由「请求组合优先」命中国际 Max，绝不落到 CN 自定义或退役
         # CN HungerG。Sonus 仍强制禁用（mode_excluded、零占位）。
         with dispatch_mode('strong'):
@@ -1806,7 +1759,7 @@ class BeijingMainForceWindowTests(_PoolBase):
                             _preclaim=False)
             self.assertFalse(r0['allowed'], r0)
             self.assertEqual(r0['reason'], 'mode_excluded', r0)
-            self.reserve_exec('z0', 'zcode', 'GLM-5.3', 'zcode', pk='zcode:GLM-5.3')
+            self.reserve_exec('z0', 'zcode', 'GLM-5.4', 'zcode', pk='zcode:GLM-5.4')
             self.reserve_exec('c1', 'claude', 'deepseek-flash', 'claude',
                               pk=dp.CLAUDE_POOL_KEY)
             self.reserve_exec('c2', 'claude', 'deepseek-flash', 'claude',
@@ -1842,6 +1795,7 @@ class BeijingMainForceWindowTests(_PoolBase):
                                _preclaim=False)
                 self.assertTrue(r['allowed'], r)
                 self.assertEqual(r['pool_key'], self.CXMAX, r)
+                dp.finish(self.store, r['token'], terminal='cancelled', now=now)
 
     def test_retired_cn_hungerg_rejected_before_claim(self):
         for mode in ('strong', 'medium', 'weak'):
@@ -1856,7 +1810,7 @@ class BeijingMainForceWindowTests(_PoolBase):
             self.assertIsNone(r.get('token'), r)
 
     def test_explicit_reserve_intl_max_daytime_allowed_in_strong_mode(self):
-        # strong 档：国际 Qwen4-Max-Preview 无夜间门，白天显式 executor='qoder' 真实
+        # strong 档：国际 Qwen4-Max 无夜间门，白天显式 executor='qoder' 真实
         # claim 本池（绝不 main_force_window_closed、绝不改派 Flash）。
         # medium 档同一时刻如实 main_force_window_closed（夜间门对照，见下方）；
         # BW-HUNGERG-REMOVE-20261201：weak（默认）档国际 Max 已整体移出 → mode_excluded。
@@ -1878,8 +1832,8 @@ class BeijingMainForceWindowTests(_PoolBase):
                                 prompt_sha256='p', now=now, executor='qoder',
                                 _preclaim=False)
             self.assertFalse(rw['allowed'], rw)
-            self.assertEqual(rw['reason'], 'main_force_window_closed', rw)
-        # weak（默认）档：国际 Qwen4-Max-Preview 已整体移出弱档 → mode_excluded
+            self.assertEqual(rw['reason'], 'mode_excluded', rw)
+        # weak（默认）档：国际 Qwen4-Max 已整体移出弱档 → mode_excluded
         # （零新占位、绝不 routing 到别池）。
         with dispatch_mode('weak'):
             rwk = dp.reserve(self.store, task_id='rw-weak', runtime='qoder',
@@ -1906,7 +1860,7 @@ class BeijingMainForceWindowTests(_PoolBase):
     def test_reserve_in_window_builtin_max_allowed(self):
         # BW-WEAK-RESTRUCTURE-20261116：qoder Max 移出弱档，窗口内 claim 机制改在
         # medium 档验证（北京 22:00 含夜间门开启）。
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             r = dp.reserve(self.store, task_id='ok', runtime='qoder',
                            model=dp.QMAX_MODEL,
                            workspace=str(self._ws_for('ok')), prompt_sha256='p',
@@ -1950,26 +1904,22 @@ class BeijingMainForceWindowTests(_PoolBase):
             self.assertEqual(dp.status(self.store, now=self.LATE)['pools'][self.QMAX]['active'],
                              1)
 
-    def test_reserved_intl_max_crossing_08_is_really_released_in_medium_mode(self):
-        # medium 档：国际 Max 受北京 22:00–08:00 夜间门——22:00 预留、08:30 启动必须
-        # 真实释放本 reserved 占位为 start_failed（绝不泄漏、绝不抢占别人），且不冒充
-        # 时段外改派。weak 中国际 Max 由档位硬策略拒绝，不能作为新派候选。
+    def test_reserved_intl_max_released_if_mode_switches_to_medium(self):
+        with dispatch_mode('strong'):
+            result = dp.reserve(self.store, task_id='wi08', runtime='qoder',
+                                model=dp.QMAX_MODEL, workspace=str(self._ws_for('wi08')),
+                                prompt_sha256='p', now=self.IN_2200, executor='qoder',
+                                _preclaim=False)
+            token = self.assertClaimed(result, self.QMAX)
         with dispatch_mode('medium'):
-            r = dp.reserve(self.store, task_id='wi08', runtime='qoder',
-                           model=dp.QMAX_MODEL,
-                           workspace=str(self._ws_for('wi08')), prompt_sha256='p',
-                           now=self.IN_2200, executor='qoder', _preclaim=False)
-            tok = self.assertClaimed(r, self.QMAX)
-            out = dp.consume_for_entry(self.store, task_id='wi08', runtime='qoder',
-                                       model=dp.QMAX_MODEL,
-                                       workspace=str(self._ws_for('wi08')),
-                                       prompt_sha256='p', claim_token=tok,
-                                       wrapper_pid=4321, wrapper_created='w1',
-                                       now=self.LATE)
+            out = dp.consume_for_entry(
+                self.store, task_id='wi08', runtime='qoder', model=dp.QMAX_MODEL,
+                workspace=str(self._ws_for('wi08')), prompt_sha256='p',
+                claim_token=token, wrapper_pid=4321, wrapper_created='w1', now=self.LATE)
         self.assertFalse(out['allowed'], out)
-        self.assertEqual(out['reason'], 'main_force_window_closed', out)
+        self.assertEqual(out['reason'], 'mode_excluded', out)
         self.assertTrue(out['capacity_released'], out)
-        self.assertEqual(self._state(tok), 'start_failed')
+        self.assertEqual(self._state(token), 'start_failed')
 
     def test_running_cn_builtin_max_crossing_08_not_falsely_released(self):
         # 历史 running attempt 不因退役或跨窗被假释放；重复 consume 仍拒绝，占位保持。
@@ -2032,28 +1982,24 @@ class BeijingMainForceWindowTests(_PoolBase):
         self.assertEqual(self._state(tok), 'running')
         self.assertEqual(dp.status(self.store, now=self.LATE)['pools'][self.CXMAX]['active'], 1)
 
-    def test_custom_max_night_two_slots_then_full(self):
-        # 夜间自定义 Max 容量 2：两槽填满后 active=2；第三个显式自定义请求绝不落第 3 个
-        # 自定义槽（改道同区 CN Flash 兜底，capacity/锁/限额口径不弱化）。
+    def test_custom_max_single_slot_in_both_queue_modes(self):
         self.occupy_weak_above(self.CXMAX)
-        with dispatch_mode('weak'):
-            for tid in ('cn0', 'cn1'):
-                r = dp.reserve(self.store, task_id=tid, runtime='qodercn',
-                               model='Qwen-3.8-Max', workspace=str(self._ws_for(tid)),
-                               prompt_sha256='p', now=self.IN_2200, executor='qodercn',
-                               _preclaim=False)
-                self.assertTrue(r['allowed'], r)
-        self.assertEqual(dp.status(self.store, now=self.IN_2200)['pools'][self.CXMAX]['active'], 2)
-        r3 = dp.reserve(self.store, task_id='cn2', runtime='qodercn',
-                        model='Qwen-3.8-Max', workspace=str(self._ws_for('cn2')),
-                        prompt_sha256='p', now=self.IN_2200, executor='qodercn',
-                        _preclaim=False)
-        # 第三个自定义绝不落第 3 个自定义槽：allowed=False、改道同区 CN Flash（selected），
-        # 自定义 active 仍为 2（不弱化 capacity/锁/限额）。
-        self.assertFalse(r3['allowed'], r3)
-        self.assertTrue(r3['routing_required'], r3)
-        self.assertEqual(r3['selected']['pool_key'], 'qodercn:DeepSeek-Flash', r3)
-        self.assertEqual(dp.status(self.store, now=self.IN_2200)['pools'][self.CXMAX]['active'], 2)
+        for mode, now in (('weak', self.IN_2200), ('medium', self.NOON)):
+            with self.subTest(mode=mode), dispatch_mode(mode):
+                first = dp.reserve(
+                    self.store, task_id='first', runtime='qodercn', model='Qwen-3.8-Max',
+                    workspace=str(self._ws_for('first')), prompt_sha256='p', now=now,
+                    executor='qodercn', _preclaim=False)
+                self.assertClaimed(first, self.CXMAX)
+                second = dp.reserve(
+                    self.store, task_id='second', runtime='qodercn', model='Qwen-3.8-Max',
+                    workspace=str(self._ws_for('second')), prompt_sha256='p', now=now,
+                    executor='qodercn', _preclaim=False)
+                self.assertFalse(second['allowed'])
+                self.assertEqual(second['selected']['pool_key'], dp.CN_DEEPSEEK_POOL_KEY)
+                self.assertEqual(dp.status(self.store, now=now)['pools'][self.CXMAX],
+                                 {'capacity': 1, 'active': 1, 'free': 0, 'limited': False})
+                dp.finish(self.store, first['token'], terminal='cancelled', now=now)
 
     def test_claim_due_degradation_uses_same_window_filter(self):
         # 白天降级 claim_due：scope 钉住当前合法的 CN 自定义 Max，释放其一个夜间
@@ -2076,7 +2022,7 @@ class BeijingMainForceWindowTests(_PoolBase):
         self.assertTrue(out.get('main_force_window_closed'), out)
         self.assertTrue(out.get('model_unavailable'), out)
         self.assertNotIn('token', out)
-        self.assertEqual(dp.status(self.store, now=self.NOON)['pools'][self.CXMAX]['active'], 1)
+        self.assertEqual(dp.status(self.store, now=self.NOON)['pools'][self.CXMAX]['active'], 0)
 
 
 class LunaDisabledTests(_PoolBase):

@@ -172,10 +172,13 @@ def _probe_codex() -> str:
     status, cfg = _load_status(codex_direct.load_entry_config)
     if status != PRESENT:
         return status
-    path = codex_direct.executable_path(cfg)
     try:
         codex_direct.resolve_executable(cfg)
     except ValueError:
+        try:
+            path = codex_direct.executable_path(cfg)
+        except ValueError:
+            return UNKNOWN
         if path.exists():
             return UNKNOWN
         return MISSING if 'executable' in cfg else UNCONFIGURED

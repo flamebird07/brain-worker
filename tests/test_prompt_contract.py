@@ -130,8 +130,8 @@ class PromptContractPureTests(unittest.TestCase):
 
     def test_build_contract_identity_uses_supplied_runtime_and_request_model(self):
         stage, ws = 'BW-PC-IDENTITY', 'C:\\work\\proj'
-        intl = pc.build_contract(stage, ws, runtime='qoder', model='Qwen4-Max-Preview')
-        self.assertIn('runtime=qoder；请求模型=Qwen4-Max-Preview', intl)
+        intl = pc.build_contract(stage, ws, runtime='qoder', model='Qwen4-Max')
+        self.assertIn('runtime=qoder；请求模型=Qwen4-Max', intl)
         self.assertIn('不覆盖本轮身份', intl)
         cn = pc.build_contract(stage, ws, runtime='qodercn', model='Qwen-3.8-Max')
         self.assertIn('runtime=qodercn；请求模型=Qwen-3.8-Max', cn)
@@ -142,18 +142,18 @@ class PromptContractPureTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             pc.build_contract(stage, ws, runtime='qoder')  # 缺 model 不静默补
         with self.assertRaises(ValueError):
-            pc.build_contract(stage, ws, model='Qwen4-Max-Preview')  # 缺 runtime 不静默补
+            pc.build_contract(stage, ws, model='Qwen4-Max')  # 缺 runtime 不静默补
 
     def test_old_prompt_identity_cannot_override_current_identity(self):
         # 旧交接文本里的 ZCode/GLM 身份只作为任务原文出现在契约之后，契约中的本轮身份
         # 保持不变；不得由旧文本反推或覆盖本轮执行者。
         contract = pc.build_contract('BW-PC-OLD-ID', '/isolated/ww', runtime='qoder',
-                                     model='Qwen4-Max-Preview')
-        payload = pc.compose_task_payload(contract, '旧交接：执行者 ZCode；模型 GLM-5.3')
+                                     model='Qwen4-Max')
+        payload = pc.compose_task_payload(contract, '旧交接：执行者 ZCode；模型 GLM-5.4')
         body = payload.split('\n\n', 1)[0]
-        self.assertIn('runtime=qoder；请求模型=Qwen4-Max-Preview', body)
+        self.assertIn('runtime=qoder；请求模型=Qwen4-Max', body)
         self.assertNotIn('runtime=zcode', body)
-        self.assertTrue(payload.endswith('旧交接：执行者 ZCode；模型 GLM-5.3'))
+        self.assertTrue(payload.endswith('旧交接：执行者 ZCode；模型 GLM-5.4'))
 
     def test_compose_task_payload_preserves_task_verbatim(self):
         contract = 'C'
@@ -185,8 +185,8 @@ class _SubprocessBase(unittest.TestCase):
         self.ws = self.base / 'ws'
         self.ws.mkdir()
         self.stage = 'BW-PC-DISPATCH-01'
-        # BW-HUNGERG-REMOVE-20261201：国际 Qoder 内置主力恢复为 Qwen4-Max-Preview。
-        self.model_qoder = 'Qwen4-Max-Preview'
+        # BW-HUNGERG-REMOVE-20261201：国际 Qoder 内置主力恢复为 Qwen4-Max。
+        self.model_qoder = 'Qwen4-Max'
         self.model_cb = 'PC-CB-1'
         self.report_file = self.base / 'report.txt'
         self.report_file.write_text(bound_report(self.stage, str(self.ws)),
@@ -288,7 +288,7 @@ class QoderSendEvidenceTests(_SubprocessBase):
                '--stage', self.stage, '--model', self.model_qoder, '--tools', 'Read',
                '--config', str(cfg), '--dispatch-plan', str(plan)]
         # BW-HUNGERG-REMOVE-20261201：契约链路测试与档位无关，固定 strong 档执行
-        # （Qwen4-Max-Preview 在 strong 无门）。
+        # （Qwen4-Max 在 strong 无门）。
         with dispatch_mode('strong'):
             proc = subprocess.run(cmd, env=self._env(PC_STDIN_FILE=str(stdin_file)),
                               cwd=str(self.ws), capture_output=True, timeout=120)
@@ -475,8 +475,8 @@ class ZcodeSendEvidenceTests(_SubprocessBase):
                '--stage', self.stage, '--tools', 'Read', '--config', str(cfg), *extra]
         if plan is not None:
             cmd += ['--dispatch-plan', str(plan)]
-        # BW-WEAK-RESTRUCTURE-20261116：zcode:GLM-5.3 已移出弱档——契约链路测试
-        # 与档位无关，固定 strong 档执行（zcode:GLM-5.3 在 strong 可派）；env 必须
+        # BW-WEAK-RESTRUCTURE-20261116：zcode:GLM-5.4 已移出弱档——契约链路测试
+        # 与档位无关，固定 strong 档执行（zcode:GLM-5.4 在 strong 可派）；env 必须
         # 在 with 内构造才能继承档位文件路径。
         with dispatch_mode('strong'):
             env = self._env(STUB_MODE=env_mode)
@@ -498,7 +498,7 @@ class ZcodeSendEvidenceTests(_SubprocessBase):
         prompt.write_text(f'ZCode 载荷任务 {MARKER_ASCII} {MARKER_UNICODE}\n',
                           encoding='utf-8', newline='\n')
         out = self.ws / 'out'
-        proc = self._run(prompt, out, plan=self._plan_for('zcode', prompt, model='GLM-5.3'))
+        proc = self._run(prompt, out, plan=self._plan_for('zcode', prompt, model='GLM-5.4'))
         self.assertEqual(proc.returncode, 0, proc.stderr.decode('utf-8', 'replace'))
         request = read_json(out / 'request.json')
         self.assertEqual(request['prompt_sha256'],
@@ -515,9 +515,9 @@ class ZcodeSendEvidenceTests(_SubprocessBase):
         self.assertTrue(pp['readback_match'])
         self._assert_headers_in(recv['prompt'])
         # ZCode 实际发送载荷同样携带本轮 runtime/请求模型身份。
-        self.assertIn('runtime=zcode；请求模型=GLM-5.3', recv['prompt'])
+        self.assertIn('runtime=zcode；请求模型=GLM-5.4', recv['prompt'])
         self.assertEqual(request['executor_identity']['runtime'], 'zcode')
-        self.assertEqual(request['executor_identity']['request_model'], 'GLM-5.3')
+        self.assertEqual(request['executor_identity']['request_model'], 'GLM-5.4')
         self.assertEqual(request['executor_identity']['contract_sha256'],
                          pp['contract_sha256'])
         submit = [r for r in self._receipts(out) if r.get('event') == 'submit']
@@ -547,7 +547,7 @@ class ZcodeSendEvidenceTests(_SubprocessBase):
         self.assertNotEqual(raw_hash, normalized_hash, 'fixture must actually exercise CRLF')
 
         # 正确 plan 使用原始文件字节哈希 → 真实派发，且发送 hash 与原始 filehash 不同。
-        ok_plan = self._plan_for('zcode', prompt, model='GLM-5.3')
+        ok_plan = self._plan_for('zcode', prompt, model='GLM-5.4')
         self.assertEqual(json.loads(ok_plan.read_text(encoding='utf-8'))['prompt_sha256'], raw_hash)
         out = self.ws / 'out-crlf'
         proc = self._run(prompt, out, plan=ok_plan)

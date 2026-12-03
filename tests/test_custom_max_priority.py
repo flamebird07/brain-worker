@@ -22,12 +22,12 @@ import stage_selection as ss  # noqa: E402
 import install_desktop_skill as installer  # noqa: E402
 
 CODEBUDDY = 'codebuddy:glm-5.3-flash'
-QMAX = 'qoder:Qwen4-Max-Preview'
+QMAX = 'qoder:Qwen4-Max'
 CN_MAX = 'qodercn:Qwen-3.8-Max'
 CN_CUSTOM_MAX = 'qodercn:Qwen-3.8-Max'
 CN_DS = 'qodercn:DeepSeek-Flash'
 CLAUDE = 'claude:deepseek-flash'
-ZCODE = 'zcode:GLM-5.3'
+ZCODE = 'zcode:GLM-5.4'
 OPENCODE_DS = 'opencode:deepseek-v4.1-flash-free'
 NIGHT = datetime(2026, 10, 8, 15, 0, 0, tzinfo=timezone.utc)
 DAY = datetime(2026, 10, 8, 2, 0, 0, tzinfo=timezone.utc)
@@ -123,15 +123,17 @@ class _Base(unittest.TestCase):
 
 
 class CustomMaxPriorityTests(_Base):
-    def test_qwen_only_in_weak_after_all_other_pools(self):
+    def test_qwen_after_other_runtimes_in_both_queue_modes(self):
         self.assertNotIn(CN_CUSTOM_MAX, dm.USER_DISABLED_POOL_KEYS)
-        for mode in ('strong', 'medium'):
+        for mode in ('strong',):
             self.assertNotIn(CN_CUSTOM_MAX, dm.allowed_pools_for_mode(mode))
             with dispatch_mode(mode):
                 self.assertEqual(self.reserve('m', 'qodercn', 'Qwen-3.8-Max',
                                               executor='qodercn')['reason'],
                                  'mode_excluded')
-        self.assertEqual(dm.priority_for_pool(CN_CUSTOM_MAX, 'weak'), 6)
+        for mode in ('weak', 'medium'):
+            self.assertIn(CN_CUSTOM_MAX, dm.allowed_pools_for_mode(mode))
+            self.assertEqual(dm.priority_for_pool(CN_CUSTOM_MAX, mode), 6)
         self.assertEqual(dm.priority_for_pool(CN_DS, 'weak'), 7)
         self.assertEqual(dp.capacity_for('qodercn:HungerG'), 0)
         self.assertNotIn('qodercn:HungerG', dm.WEAK_PRIORITY)
@@ -174,9 +176,9 @@ class CustomMaxPriorityTests(_Base):
             self.assertTrue(claimed['allowed'], claimed)
 
     def test_cn_tail_capacities_and_fallbacks(self):
-        self.assertEqual(dp.capacity_for(CN_CUSTOM_MAX), 2)
+        self.assertEqual(dp.capacity_for(CN_CUSTOM_MAX), 1)
         self.assertEqual(dp.capacity_for(CN_DS), 2)
-        self.assertEqual(dp.capacity_for(CN_CUSTOM_MAX), 2)
+        self.assertEqual(dp.capacity_for(CN_CUSTOM_MAX), 1)
         self.fill_above(CN_CUSTOM_MAX)
         with dispatch_mode('weak'):
             retired = self.claim('retired', 'qodercn', 'HungerG', executor='qodercn')
@@ -185,8 +187,6 @@ class CustomMaxPriorityTests(_Base):
             self.assertIsNone(retired.get('token'), retired)
             cn = self.claim('cn1', 'qodercn', 'Qwen-3.8-Max', executor='qodercn')
             self.assertTrue(cn['allowed'], cn)
-            cn2 = self.claim('cn2', 'qodercn', 'Qwen-3.8-Max', executor='qodercn')
-            self.assertTrue(cn2['allowed'], cn2)
             ds = self.claim('ds1', 'qodercn', 'DeepSeek-Flash', executor='qodercn')
             self.assertTrue(ds['allowed'], ds)
             self.assertEqual(ds['pool_key'], CN_DS)
@@ -196,18 +196,20 @@ class CustomMaxPriorityTests(_Base):
                                         executor='qodercn')['reason'], 'capacity_full')
             self.assertEqual(self.claim('cn3', 'qodercn', 'Qwen-3.8-Max',
                                         executor='qodercn')['reason'], 'capacity_full')
-        for mode in ('strong', 'medium'):
+        for mode in ('strong',):
             with dispatch_mode(mode):
                 out = self.claim('ds-excluded', 'qodercn', 'DeepSeek-Flash', executor='qodercn')
                 self.assertEqual(out['reason'], 'mode_excluded', out)
 
-    def test_strong_medium_unchanged_without_qwen(self):
+    def test_strong_and_medium_use_their_own_queues(self):
         with dispatch_mode('strong'):
-            self.assertEqual(self.claim('s', 'zcode', 'GLM-5.3', executor='auto')['selected']
-                             ['pool_key'], QMAX)
+            result = self.claim('s', 'zcode', 'GLM-5.4', executor='auto')
+            self.assertEqual(result['selected']['pool_key'], QMAX)
+        self.fill_above(CN_CUSTOM_MAX)
         with dispatch_mode('medium'):
-            self.assertEqual(self.claim('m', 'zcode', 'GLM-5.3', executor='auto')['selected']
-                             ['pool_key'], QMAX)
+            result = self.claim('m', 'qodercn', 'Qwen-3.8-Max', executor='qodercn', now=DAY)
+            self.assertTrue(result['allowed'], result)
+            self.assertEqual(result['pool_key'], CN_CUSTOM_MAX)
 
 
 class SameOrderAndGuardsTests(_Base):
@@ -222,13 +224,13 @@ class SameOrderAndGuardsTests(_Base):
                                            'model': dp.OPENCODE_DEEPSEEK_MODEL}, out)
 
     def test_capacity_eighteen_authority(self):
-        self.assertEqual(dp.DOMESTIC_TOTAL_CAPACITY, 18)
+        self.assertEqual(dp.DOMESTIC_TOTAL_CAPACITY, 17)
         self.assertEqual(sum(dp.MAIN_FORCE_CAPACITY.values())
-                         + sum(dp.OVERFLOW_CAPACITY.values()), 18)
-        self.assertEqual(sum(dp.capacity_for(k) for k in dm.ALL_POOL_KEYS), 17)
+                         + sum(dp.OVERFLOW_CAPACITY.values()), 17)
+        self.assertEqual(sum(dp.capacity_for(k) for k in dm.ALL_POOL_KEYS), 16)
         self.assertEqual(sum(dp.capacity_for(k)
-                             for k in dm.allowed_pools_for_mode('weak')), 10)
-        for mode, count, slots in (('strong', 3, 4), ('medium', 3, 4), ('weak', 7, 10)):
+                             for k in dm.allowed_pools_for_mode('weak')), 9)
+        for mode, count, slots in (('strong', 3, 4), ('medium', 7, 9), ('weak', 7, 9)):
             pools = dm.allowed_pools_for_mode(mode)
             self.assertEqual((len(pools), sum(dp.capacity_for(pk) for pk in pools)),
                              (count, slots), mode)
@@ -341,7 +343,6 @@ class LegacyAndTicketTests(_Base):
         prompt.write_text('offline refusal', encoding='utf-8')
         missing_cfg = str(self.base / 'no-such-cn-config.json')
         for mode, now, reason in (('strong', NIGHT, 'mode_excluded'),
-                                  ('medium', NIGHT, 'mode_excluded'),
                                   ('weak', DAY, 'main_force_window_closed')):
             output = self.base / f'output-{mode}'
             argv = ['qoder_direct.py', '--runtime', 'qodercn', '--model', 'Qwen-3.8-Max',

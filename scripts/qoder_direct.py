@@ -93,14 +93,14 @@ def discover_entry_config(explicit, repo_default: Path, installed_fn):
 # 运行时名称（报告/池/预检共用口径）：国际 Node-bundle = 'qoder'；本机原生 CN = 'qodercn'。
 RUNTIME_INTERNATIONAL = 'qoder'
 RUNTIME_CN = 'qodercn'
-# BW-HUNGERG-REMOVE-20261201：国际 Qoder 主模型恢复为 Qwen4-Max-Preview；HungerG
+# BW-HUNGERG-REMOVE-20261201：国际 Qoder 主模型恢复为 Qwen4-Max；HungerG
 # 已退出所有档位，不再有 transport 映射，也不再作为 CN 缺省/白名单。
 # 带短横线的 qodercn:Qwen-3.8-Max 是独立自定义池。
 # CN 内置官方模型白名单：argv `--model` 直接使用这些字面串（不查 model_ids、
 # 绝不猜 UUID、也不把自定义名当成内置）。任何其它 CN 名字必须走 config.model_ids 映射，
 # 映射缺失即拒绝启动（零 Popen）。
 CN_BUILTIN_MODELS = ('Qwen4-Max-Preview', 'Qwen3.8-Flash', 'QoDuck')
-DEFAULT_MODEL = 'Qwen4-Max-Preview'
+DEFAULT_MODEL = 'Qwen4-Max'
 # 国际/CN 当前均按 CLI 官方模型名直传；HungerG 的 hmodel 映射已随档位移除。
 QODER_TRANSPORT_MODEL_IDS = {}
 # 契约单点定义在 prompt_contract；此处再导出同名常量，保持既有引用（analyze_report、
@@ -693,11 +693,11 @@ _QUOTA_HARD_LIMIT_MARKERS = (
 
 
 def _qoder_max_pool_key(runtime, model):
-    """只有国际 Qwen4-Max-Preview 与 CN 自定义 Qwen-3.8-Max 可承载明确限额标记。
+    """只有国际 Qwen4-Max 与 CN 自定义 Qwen-3.8-Max 可承载明确限额标记。
     其它 runtime/model（含任一 HungerG、任一 Flash、ZCode、国际自定义名）一律 None。
     绝不偷偷给 Flash/ZCode 落标，也绝不把已退役的 HungerG 池当作可派主力。"""
-    if model == 'Qwen4-Max-Preview' and runtime == RUNTIME_INTERNATIONAL:
-        return 'qoder:Qwen4-Max-Preview'
+    if model == 'Qwen4-Max' and runtime == RUNTIME_INTERNATIONAL:
+        return 'qoder:Qwen4-Max'
     if model == 'Qwen-3.8-Max' and runtime == RUNTIME_CN:
         return 'qodercn:Qwen-3.8-Max'
     return None
@@ -1098,7 +1098,7 @@ def main():
     # 参数释放本 owner 尚未启动/未知的名额。全程复用同一身份，绝不伪造。
     wrapper_pid = os.getpid()
     wrapper_created = dp.process_identity(wrapper_pid).get('created')
-    # executor='qoder'：可信主脑显式指定 Qoder 入口——有空位的 Qwen4-Max-Preview 一律直接 claim，
+    # executor='qoder'：可信主脑显式指定 Qoder 入口——有空位的 Qwen4-Max 一律直接 claim，
     # 绝不因历史 committed 计数被 1:1 改派到 ZCode；同一持久 ZCode availability 状态只用于
     # 保证不会被绕回不可用的 ZCode。
     pool_gate = dp.consume_for_entry(

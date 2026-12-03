@@ -109,7 +109,7 @@ if request['preflight_only']:
     finish(0)
 
 if mode == 'model_mismatch':
-    refuse('selection mismatch after setModel: {"providerId":"account:other","modelId":"GLM-5.3"}')
+    refuse('selection mismatch after setModel: {"providerId":"account:other","modelId":"GLM-5.4"}')
 if mode == 'absent_model':
     refuse('target provider/model is absent from App.listModels()')
 if mode == 'disabled_model':

@@ -56,10 +56,10 @@ CB = 'codebuddy:deepseek-v4.1-flash'
 GLM = 'codebuddy:glm-5.3-flash'
 CB_MODEL = 'deepseek-v4.1-flash'
 GLM_MODEL = 'glm-5.3-flash'
-QMAX = 'qoder:Qwen4-Max-Preview'
+QMAX = 'qoder:Qwen4-Max'
 CN_CUSTOM_MAX = 'qodercn:Qwen-3.8-Max'
 CLAUDE = 'claude:deepseek-flash'
-ZCODE = 'zcode:GLM-5.3'
+ZCODE = 'zcode:GLM-5.4'
 QFLASH = 'qoder:Qwen3.8-Flash'
 CN_FLASH = 'qodercn:Qwen3.8-Flash'
 MAXES = (QMAX, CN_CUSTOM_MAX)
@@ -323,7 +323,7 @@ class TestPlannerGlmCondition(_Base):
                       dp.OPENCODE_POOL_KEYS,
                       receipt)
         self.assertNotEqual(receipt['selected']['pool_key'], GLM)
-        # CodeBuddy deepseek 与 zcode:GLM-5.3 不在弱档；国际 Qwen4 也不在弱档。
+        # CodeBuddy deepseek 与 zcode:GLM-5.4 不在弱档；国际 Qwen4 也不在弱档。
         for removed in (CB, ZCODE, QMAX):
             self.assertEqual(receipt['candidate_filters'][removed],
                              'mode_excluded', receipt)
@@ -618,8 +618,8 @@ class TestIndependentModelSlots(_Base):
     def test_total_physical_capacity_eighteen_and_status_independent_counts(self):
         # ALL_POOL_KEYS accounts for 17 slots; disabled-but-registered Sonus
         # contributes the eighteenth physical slot. Retired pools stay at zero.
-        self.assertEqual(dp.DOMESTIC_TOTAL_CAPACITY, 18)
-        self.assertEqual(sum(dp.CAPACITY[k] for k in dm.ALL_POOL_KEYS), 17)
+        self.assertEqual(dp.DOMESTIC_TOTAL_CAPACITY, 17)
+        self.assertEqual(sum(dp.CAPACITY[k] for k in dm.ALL_POOL_KEYS), 16)
         self.assertEqual(dp.CAPACITY[GLM], 1)
         self.assertEqual(dp.MAIN_FORCE_CAPACITY[GLM], 1)
         self.seed(ZCODE, 1)
@@ -636,7 +636,7 @@ class TestIndependentModelSlots(_Base):
         self.seed(CN_FLASH, 2)
         self.seed(dp.SONUS_POOL_KEY, 1)
         st = dp.status(self.store, now=T_NIGHT)
-        self.assertEqual(st['domestic']['capacity'], 18)
+        self.assertEqual(st['domestic']['capacity'], 17)
         self.assertEqual(st['domestic']['active'], 18)
         self.assertEqual(st['pools'][CB]['active'], 1)
         self.assertEqual(st['pools'][CB]['free'], 0)

@@ -5,7 +5,7 @@
 Windows CRLF 让 Qoder/ZCode 的 read_text→encode 哈希与 read_bytes 计划绑定不符）：
 
 - 一 CodeBuddy 结构化 429/6004（errors_info status=429, code=6004，含 reset 提示）；
-- 一 ZCode 恢复后的合法成功腿（BW-ZCODE-RESTORE-1-20261022：zcode:GLM-5.3 容量 1，经
+- 一 ZCode 恢复后的合法成功腿（BW-ZCODE-RESTORE-1-20261022：zcode:GLM-5.4 容量 1，经
   预 reserve 的 claim 精确消费，rc=0、九节报告完整绑定、进 barrier、终态释放容量）；
 - 两 Qoder 成功完整绑定报告（九节、阶段 token、路径一致、session 非空、回读哈希一致），
   三个成功任务各自独立 workspace；CodeBuddy 失败腿零代码产出；
@@ -42,7 +42,7 @@ import execution_control as ec  # noqa: E402
 import qoder_direct as qd  # noqa: E402  复用九节头做绑定报告，不改其文件
 import zcode_direct as zd
 import dispatch_pool as dp  # noqa: E402  真实容量池：并发入口 Popen 前必须消费 claim
-# BW-WEAK-RESTRUCTURE-20261116: qoder:Qwen3.8-Flash 与 zcode:GLM-5.3/两 HungerG 的旧弱档
+# BW-WEAK-RESTRUCTURE-20261116: qoder:Qwen3.8-Flash 与 zcode:GLM-5.4/两 HungerG 的旧弱档
 # 并行场景改在 strong 档演练；不可新派的 Flash 腿改用 CN 内置 Max / zcode 接管腿。
 from dispatch_mode_support import dispatch_mode  # noqa: E402
 
@@ -120,7 +120,7 @@ req = json.loads(Path(_req_path).read_text(encoding='utf-8'))
 out = Path(req['output_dir'])
 _barrier()
 # events.jsonl 用真实 ZCode 事件形状复现一条干净成功腿（BW-ZCODE-RESTORE-1-20261022 后
-# zcode:GLM-5.3 为正常可派池）：只有 turn 生命周期事件，无权限拒绝、无错误帧，使
+# zcode:GLM-5.4 为正常可派池）：只有 turn 生命周期事件，无权限拒绝、无错误帧，使
 # diagnostics.failure_types 必须为空；正文里的历史 429 文案仍不得被分类器扫描。
 events = [
     {'type': 'turn_started', 'payload': {'turnId': 't1'}},
@@ -406,17 +406,17 @@ class ParallelRehearsalTests(unittest.TestCase):
                '--prompt-file', str(prompt), '--output-dir', str(out), '--stage', stage,
                '--model', model, '--tools', 'Read', '--config', str(cfg),
                '--dispatch-plan', str(plan), '--dispatch-store', str(self.dispatch_store)]
-        # BW-ZCODE-RESTORE-1-20261022：zcode:GLM-5.3 已恢复为正常可派池，成功腿必须带
+        # BW-ZCODE-RESTORE-1-20261022：zcode:GLM-5.4 已恢复为正常可派池，成功腿必须带
         # 预 reserve 的 claim token 精确消费；claim=None 仅保留给拒绝路径自证零派发。
         if claim is not None:
             cmd += ['--dispatch-claim', claim]
         return cmd
 
     def test_four_task_parallel_rehearsal(self):
-        # zcode:GLM-5.3 在 strong/medium，国际 Qwen4-Max-Preview 与 Claude 在 medium，
+        # zcode:GLM-5.4 在 strong/medium，国际 Qwen4-Max 与 Claude 在 medium，
         # 故本演练父进程用 medium，子进程 wrapper 固定 weak 后消费已预留 claim（不重新派发）。
         # 第二个 Qoder 家族并行腿使用 CN 自定义 Max（weak 专属夜间池），与国际 Qwen4 各自独立容量。
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             specs = []
             # 1) CodeBuddy 结构化 429/6004
             ws = self._mk_workspace('cb429')
@@ -426,25 +426,25 @@ class ParallelRehearsalTests(unittest.TestCase):
             specs.append(('cb429', self._codebuddy_cmd(ws, prompt, ws / 'out',
                                                        'BW-PARR-CB429', plan),
                           self._base_env('cb429', ws, barrier_total=4), ws, 'BW-PARR-CB429'))
-            # 2) ZCode 恢复后的合法成功腿（BW-ZCODE-RESTORE-1-20261022）：zcode:GLM-5.3 容量 1，
+            # 2) ZCode 恢复后的合法成功腿（BW-ZCODE-RESTORE-1-20261022）：zcode:GLM-5.4 容量 1，
             #    先按确切组合 reserve 出 claim，入口再精确消费；必须 rc=0、报告绑定、进 barrier、
             #    终态释放容量。绝不再保留退役期“rc=2/不进 barrier”的旧断言。
             ws = self._mk_workspace('zcok')
             prompt = self._write('prompt-zcok.txt', 'ZCode 并行演练任务，原样汇报。\n')
-            plan = self._plan('T-ZC', 'BW-PARR-ZCOK', 'zcode', 'GLM-5.3', ws,
+            plan = self._plan('T-ZC', 'BW-PARR-ZCOK', 'zcode', 'GLM-5.4', ws,
                               prompt, ['Read'])
-            claim = self._reserve('T-ZC', 'zcode', 'GLM-5.3', ws, prompt, 'BW-PARR-ZCOK')
+            claim = self._reserve('T-ZC', 'zcode', 'GLM-5.4', ws, prompt, 'BW-PARR-ZCOK')
             report = self._write('report-zcok.txt',
                                  build_bound_report('BW-PARR-ZCOK', str(ws)))
             specs.append(('zcok', self._zcode_cmd(ws, prompt, ws / 'out',
-                                                  'BW-PARR-ZCOK', plan, 'GLM-5.3', claim),
+                                                  'BW-PARR-ZCOK', plan, 'GLM-5.4', claim),
                           self._base_env('zcok', ws, report, barrier_total=4), ws,
                           'BW-PARR-ZCOK'))
             # 3 & 4) 两个 Qoder 家族成功完整绑定报告（独立 workspace，同名 output.py）。
-            #    国际 Qwen4-Max-Preview 只有 1 槽，第二个 qoder 家族并行任务走 CN 自定义
+            #    国际 Qwen4-Max 只有 1 槽，第二个 qoder 家族并行任务走 CN 自定义
             #    Max（qodercn:Qwen-3.8-Max，weak 专属夜间池，独立 2 槽），二者共存。
             for tag, stage, runtime, qmodel, cmd_builder in (
-                    ('qa', 'BW-PARR-QA', 'qoder', 'Qwen4-Max-Preview', self._qoder_cmd),
+                    ('qa', 'BW-PARR-QA', 'qoder', 'Qwen4-Max', self._qoder_cmd),
                     ('qb', 'BW-PARR-QB', 'qodercn', 'Qwen-3.8-Max',
                      self._qodercn_cmd)):
                 ws = self._mk_workspace(tag)
@@ -458,7 +458,7 @@ class ParallelRehearsalTests(unittest.TestCase):
                 specs.append((tag, cmd_builder(ws, prompt, ws / 'out', stage, plan,
                                                qmodel, claim),
                               self._base_env(tag, ws, report, barrier_total=4,
-                                             mode='medium' if runtime == 'qoder' else 'weak'),
+                                             mode='strong' if runtime == 'qoder' else 'weak'),
                               ws, stage))
 
             # 并发启动四适配器子进程（真实重叠由 barrier 门控完成证明）。
@@ -534,14 +534,14 @@ class ParallelRehearsalTests(unittest.TestCase):
             self.assertTrue(szc['report_bound'], szc)
             self.assertEqual(szc['diagnostics']['failure_types'], [],
                              'a clean ZCode success must not be misreported as failure')
-            self.assertEqual(szc['model_requested'], 'GLM-5.3')
+            self.assertEqual(szc['model_requested'], 'GLM-5.4')
             self.assertTrue((self.barrier / 'started-zcok').exists(),
                             'restored zcode leg must reach the barrier')
             self.assertTrue((self.barrier / 'finished-zcok').exists(),
                             'restored zcode leg must finish the barrier')
             st = dp.status(self.dispatch_store, now=WINDOW_T0)
-            self.assertEqual(st['pools']['zcode:GLM-5.3']['active'], 0, st)
-            self.assertEqual(st['pools']['zcode:GLM-5.3']['free'], 1, st)
+            self.assertEqual(st['pools']['zcode:GLM-5.4']['active'], 0, st)
+            self.assertEqual(st['pools']['zcode:GLM-5.4']['free'], 1, st)
 
             # 若主脑给出 BRAIN_WORKER_EXERCISE_EVIDENCE_DIR，把全部 request/summary/process/
             # stdout/stderr/失败证据复制过去，便于真实回读；默认 temp 即可，不提交进业务仓。
@@ -577,9 +577,9 @@ class ParallelRehearsalTests(unittest.TestCase):
         return sha
 
     def test_fallback_after_429_keeps_other_tasks_unchanged(self):
-        # 在途两腿为国际 Qwen4-Max-Preview（ia）+ CN 自定义 Max（ib），父进程在 medium 预留；
-        # 子进程消费已预留 claim。接管腿为 zcode:GLM-5.3——「另一入口接管」本意不变。
-        with dispatch_mode('medium'):
+        # 在途两腿为国际 Qwen4-Max（ia）+ CN 自定义 Max（ib），父进程在 medium 预留；
+        # 子进程消费已预留 claim。接管腿为 zcode:GLM-5.4——「另一入口接管」本意不变。
+        with dispatch_mode('strong'):
             # 1) 先跑一个 CodeBuddy 429 任务并保存失败 summary + hash（fallback 前留证）。
             ws = self._mk_workspace('fb429')
             prompt = self._write('prompt-fb429.txt', 'CodeBuddy 失败演练任务。\n')
@@ -599,11 +599,11 @@ class ParallelRehearsalTests(unittest.TestCase):
             self.barrier.mkdir()
 
             # 2) 起两个 Qoder 家族成功任务（barrier_total=3），此刻它们仍卡在 barrier 内。
-            #    国际 Qwen4-Max-Preview 与 CN 自定义 Max 各自独立容量，ia 走国际、ib 走 CN
+            #    国际 Qwen4-Max 与 CN 自定义 Max 各自独立容量，ia 走国际、ib 走 CN
             #    （弱档夜间池由 helper 在弱档预留）。各腿本就显式 claim，绝不突破任一池上限。
             inflight = {}
             for tag, stage, runtime, qmodel, cmd_builder in (
-                    ('ia', 'BW-FB-IA', 'qoder', 'Qwen4-Max-Preview', self._qoder_cmd),
+                    ('ia', 'BW-FB-IA', 'qoder', 'Qwen4-Max', self._qoder_cmd),
                     ('ib', 'BW-FB-IB', 'qodercn', 'Qwen-3.8-Max',
                      self._qodercn_cmd)):
                 wsi = self._mk_workspace(tag)
@@ -620,7 +620,7 @@ class ParallelRehearsalTests(unittest.TestCase):
                                                                      build_bound_report(
                                                                          stage, str(wsi))),
                                                          barrier_total=3,
-                                                         mode='medium' if runtime == 'qoder' else 'weak'),
+                                                         mode='strong' if runtime == 'qoder' else 'weak'),
                                       cwd=str(wsi), stdout=subprocess.PIPE,
                                       stderr=subprocess.PIPE)
                 self._live_procs.append(pr)
@@ -651,18 +651,18 @@ class ParallelRehearsalTests(unittest.TestCase):
             # 3) 客户已准许的 fallback：以另一入口接管失败任务，用新 task_id
             #    （不与失败的 T-FB429 同 id 重发），第三个 barrier 成员放行全部在途任务。
             #    BW-WEAK-RESTRUCTURE-20261116：接管腿从国际 Flash（已全档不可新派）改为
-            #    zcode:GLM-5.3（strong 常态池；zcode 入口同样是与失败 CB 不同的另一入口）。
+            #    zcode:GLM-5.4（strong 常态池；zcode 入口同样是与失败 CB 不同的另一入口）。
             wsfb = self._mk_workspace('fbtake')
             pfb = self._write('prompt-fbtake.txt', 'ZCode 接管 fallback 任务。\n')
-            plfb = self._plan('T-FB-TAKE', 'BW-FB-TAKE', 'zcode', 'GLM-5.3', wsfb,
+            plfb = self._plan('T-FB-TAKE', 'BW-FB-TAKE', 'zcode', 'GLM-5.4', wsfb,
                               pfb, ['Read'])
-            # 主力两槽已被 ia/ib 占满，接管任务显式预留 zcode:GLM-5.3 名额（另一入口）。
-            fb_claim = self._reserve('T-FB-TAKE', 'zcode', 'GLM-5.3', wsfb, pfb,
+            # 主力两槽已被 ia/ib 占满，接管任务显式预留 zcode:GLM-5.4 名额（另一入口）。
+            fb_claim = self._reserve('T-FB-TAKE', 'zcode', 'GLM-5.4', wsfb, pfb,
                                      'BW-FB-TAKE')
             fb_report = self._write('report-fbtake.txt',
                                     build_bound_report('BW-FB-TAKE', str(wsfb)))
             fb_proc = subprocess.run(self._zcode_cmd(wsfb, pfb, wsfb / 'out',
-                                                     'BW-FB-TAKE', plfb, 'GLM-5.3',
+                                                     'BW-FB-TAKE', plfb, 'GLM-5.4',
                                                      fb_claim),
                                      env=self._base_env('fbtake', wsfb, fb_report,
                                                         barrier_total=3),
@@ -810,21 +810,21 @@ class ParallelRehearsalTests(unittest.TestCase):
         # Popen 前被容量门拒绝（claim_invalid），零输出目录、零子进程，原预留仍 reserved
         # （漂移拒绝绝不消费/释放名额，也绝不改派绕过）。这同时证明 --chat-id 确实被
         # 透传进 consume_for_entry 并参与精确绑定校验。
-        # BW-HUNGERG-REMOVE-20261201：国际主力恢复 Qwen4-Max-Preview，在 medium 档验证
+        # BW-HUNGERG-REMOVE-20261201：国际主力恢复 Qwen4-Max，在 medium 档验证
         # （子进程消费窗口内档位文件持续存在）。
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             ws = self._mk_workspace('chatdrift')
             prompt = self._write('prompt-chatdrift.txt', 'Qoder chat 漂移演练任务。\n')
             stage = 'BW-FB-CHATDRIFT'
-            plan = self._plan('T-CHAT', stage, 'qoder', 'Qwen4-Max-Preview', ws, prompt,
+            plan = self._plan('T-CHAT', stage, 'qoder', 'Qwen4-Max', ws, prompt,
                               ['Read'])
             res = dp.reserve(self.dispatch_store, task_id='T-CHAT', runtime='qoder',
-                             model='Qwen4-Max-Preview', workspace=str(ws),
+                             model='Qwen4-Max', workspace=str(ws),
                              prompt_sha256=hashlib.sha256(prompt.read_bytes()).hexdigest(),
                              stage=stage, chat_id='C-ORIG', executor='qoder', now=WINDOW_T0)
             self.assertTrue(res['allowed'], res)
             out = ws / 'out'
-            cmd = self._qoder_cmd(ws, prompt, out, stage, plan, 'Qwen4-Max-Preview',
+            cmd = self._qoder_cmd(ws, prompt, out, stage, plan, 'Qwen4-Max',
                                   res['token'])
             cmd += ['--chat-id', 'C-WRONG']
             proc = subprocess.run(cmd, env=self._base_env('chatdrift', ws), cwd=str(ws),
@@ -840,7 +840,7 @@ class ParallelRehearsalTests(unittest.TestCase):
                                    (res['token'],)).fetchone()
             self.assertEqual(row['state'], 'reserved')
             self.assertEqual(
-                dp.status(self.dispatch_store)['pools']['qoder:Qwen4-Max-Preview']['active'], 1)
+                dp.status(self.dispatch_store)['pools']['qoder:Qwen4-Max']['active'], 1)
 
 
 if __name__ == '__main__':

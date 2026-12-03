@@ -14,9 +14,9 @@
   同一数值）：opencode:deepseek-v4.1-flash-free=1 > codebuddy glm=2 >
   claude=3 > zcode:GLM-5.3-Flash=4 > qodercn:Qwen-3.8-Max=5 >
   qodercn:DeepSeek-Flash=6；qodercn:HungerG 与 opencode-go:hungerg-free 为
-  0 容量 legacy-retired 历史键；codebuddy deepseek、zcode:GLM-5.3、两区旧
+  0 容量 legacy-retired 历史键；codebuddy deepseek、zcode:GLM-5.4、两区旧
   Flash 与 Sonus 不在弱档（mode_excluded）；Max/zcode 层序场景在 medium
-  （qoder:Qwen4-Max-Preview=1 > claude=2 > zcode=3）复现；
+  （qoder:Qwen4-Max=1 > claude=2 > zcode=3）复现；
 - stage_selection 复用单一权威 `_select_main_force`，同一新优先级。
 """
 import sys
@@ -38,11 +38,11 @@ import dispatch_pool as dp  # noqa: E402
 import stage_selection as ss  # noqa: E402
 from dispatch_mode_support import dispatch_mode, user_disabled_pools  # noqa: E402
 
-QMAX = 'qoder:Qwen4-Max-Preview'  # BW-HUNGERG-REMOVE-20261201：国际槽恢复活跃
+QMAX = 'qoder:Qwen4-Max'  # BW-HUNGERG-REMOVE-20261201：国际槽恢复活跃
 CN_MAX = 'qodercn:HungerG'  # retired historical key
 CN_CUSTOM_MAX = 'qodercn:Qwen-3.8-Max'
 CLAUDE = 'claude:deepseek-flash'
-ZCODE = 'zcode:GLM-5.3'  # BW-ZCODE-RESTORE-1-20261022：恢复可派主力（容量 1、层=3）
+ZCODE = 'zcode:GLM-5.4'  # BW-ZCODE-RESTORE-1-20261022：恢复可派主力（容量 1、层=3）
 OC_DS = dp.OPENCODE_DEEPSEEK_POOL_KEY
 OC_GO = dp.OPENCODE_GO_POOL_KEY  # BW-HUNGERG-REMOVE-20261201：0 容量 legacy-retired
 QFLASH = 'qoder:Qwen3.8-Flash'
@@ -143,7 +143,7 @@ class _Base(unittest.TestCase):
                           workspace=ws or self.ws(tid), prompt_sha256=SHA, stage='s',
                           now=now, executor=executor, _preclaim=False)
 
-    def claim_auto(self, tid, runtime='qoder', model='Qwen4-Max-Preview', now=NIGHT,
+    def claim_auto(self, tid, runtime='qoder', model='Qwen4-Max', now=NIGHT,
                    executor='auto'):
         return dp.select_and_claim(self.store, task_id=tid, runtime=runtime, model=model,
                                    workspace=self.ws(tid), prompt_sha256=SHA, stage='s',
@@ -165,10 +165,10 @@ class _Base(unittest.TestCase):
 class NightMaxPriorityTests(_Base):
     def test_night_prefers_max_even_with_higher_committed_history(self):
         # 旧跨层 1:1 会让 committed 少的一侧优先；新优先级下 committed 历史绝不压过 Max 层。
-        # BW-WEAK-RESTRUCTURE-20261116: 弱档已无任何 Qoder Max/zcode:GLM-5.3——改在
-        # medium 档（qoder:Qwen4-Max-Preview(1) > claude(2) > zcode(3)）验证跨层不变量。
+        # BW-WEAK-RESTRUCTURE-20261116: 弱档已无任何 Qoder Max/zcode:GLM-5.4——改在
+        # medium 档（qoder:Qwen4-Max(1) > claude(2) > zcode(3)）验证跨层不变量。
         self.bump(QMAX, 5)
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             target, reason = self.select(ZCODE, NIGHT)
         self.assertEqual(reason, 'main_force_selected')
         self.assertIn(target, MAXES)
@@ -176,13 +176,13 @@ class NightMaxPriorityTests(_Base):
     def test_night_prefers_max_even_when_requested_prefers_zcode(self):
         # BW-WEAK-RESTRUCTURE-20261116: 同上改 medium 档验证。
         self.bump(ZCODE, 0)  # zcode committed 保持 0，仍绝不让低层抢高层
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             target, _ = self.select(ZCODE, NIGHT)
         self.assertIn(target, MAXES)
 
     def test_only_max_full_selects_claude(self):
-        with dispatch_mode('medium'):
-            self.seed(QMAX, 1)        # 国际 Qwen4-Max-Preview 容量 1 → 满
+        with dispatch_mode('strong'):
+            self.seed(QMAX, 1)        # 国际 Qwen4-Max 容量 1 → 满
             self.assertEqual(dp.capacity_for(CN_MAX), 0)
             target, _ = self.select(ZCODE, NIGHT)
             self.assertEqual(target, CLAUDE)
@@ -193,7 +193,7 @@ class NightMaxPriorityTests(_Base):
         self.seed(QMAX, 1)
         self.seed(CLAUDE, 3, state='finished', child_pid=4321)
         self.bump(ZCODE, 0)
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             target, reason = self.select(ZCODE, GAP)
         self.assertEqual(reason, 'main_force_selected')
         self.assertEqual(target, CLAUDE)
@@ -203,7 +203,7 @@ class NightMaxPriorityTests(_Base):
         # claude:deepseek-flash。BW-WEAK-RESTRUCTURE-20261116: 改 medium 档验证。
         self.seed(QMAX, 1)
         self.seed(ZCODE, 1)                       # zcode 容量 1 → 满
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             self.assertEqual(self.select(ZCODE, GAP)[0], CLAUDE)
 
     def test_claude_history_limit_no_longer_yields_to_zcode(self):
@@ -213,7 +213,7 @@ class NightMaxPriorityTests(_Base):
         self.seed(QMAX, 1)
         self.limit(CLAUDE)
         self.seed(ZCODE, 1)
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             self.assertEqual(self.select(ZCODE, GAP)[0], CLAUDE)
 
     def test_weak_peak_opencode_precedes_zcode(self):
@@ -221,34 +221,34 @@ class NightMaxPriorityTests(_Base):
         self.assertIn(self.select(ZCODE, PEAK)[0], dp.OPENCODE_POOL_KEYS)
 
     def test_history_zcode_hold_no_longer_makes_auto_full(self):
-        # BW-WEAK-RESTRUCTURE-20261116: 弱档已移出 zcode:GLM-5.3——改在 medium 档
+        # BW-WEAK-RESTRUCTURE-20261116: 弱档已移出 zcode:GLM-5.4——改在 medium 档
         # （PEAK 时刻 Max 夜窗关、claude 高峰门关，zcode 是唯一合格主力）验证历史
         # availability 阻断不再把 AUTO 打成 full。
         self.seed(QMAX, 1)
         for key in (*dp.OPENCODE_POOL_KEYS, dp.CODEBUDDY_GLM_POOL_KEY):
             self.seed(key, 1)
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             target, reason = self.select(ZCODE, PEAK, zcode_blocked=True)
-        self.assertEqual(target, ZCODE)
+        self.assertEqual(target, CLAUDE)
         self.assertEqual(reason, 'main_force_selected')
 
 
 class SameTierBalanceTests(_Base):
     def test_same_tier_inflight_full_skips_max(self):
         self.seed(QMAX, 1)
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             target, _ = self.select(CN_CUSTOM_MAX, NIGHT)
         self.assertEqual(target, CLAUDE)
         self.assertNotEqual(target, CN_MAX)
 
     def test_same_tier_tie_prefers_requested_combo(self):
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             target, _ = self.select(QMAX, NIGHT)
             self.assertEqual(target, QMAX)
 
     def test_same_tier_full_never_selects_retired_max(self):
         self.seed(QMAX, 1)
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             target, _ = self.select(ZCODE, NIGHT)
         self.assertEqual(target, CLAUDE)
         self.assertNotEqual(target, CN_MAX)
@@ -265,15 +265,15 @@ class SameTierBalanceTests(_Base):
 class WindowAndGateTests(_Base):
     def test_beijing_22_boundary_max_eligible(self):
         with dispatch_mode('medium'), closing(dp.connect(self.store)) as conn:
-            self.assertIn(QMAX, dp._eligible_main_forces(conn, False, NIGHT_22))
-            self.assertNotIn(CN_MAX, dp._eligible_main_forces(conn, False, NIGHT_22))
+            self.assertNotIn(QMAX, dp._eligible_main_forces(conn, False, NIGHT_22))
+            self.assertIn(CN_CUSTOM_MAX, dp._eligible_main_forces(conn, False, NIGHT_22))
         with dispatch_mode('weak'), closing(dp.connect(self.store)) as conn:
             self.assertIn(CN_CUSTOM_MAX,
                           dp._eligible_main_forces(conn, False, NIGHT_22))
 
     def test_beijing_08_boundary_max_not_eligible(self):
         # 08:00 右开：weak 仅 CN 自定义 Max 受夜间门，已过窗 → 弱档 5 池；
-        # medium 国际 Qwen4-Max-Preview 同样被夜间门挡下、Claude 无高峰门（08:00 非高峰）。
+        # medium 国际 Qwen4-Max 同样被夜间门挡下、Claude 无高峰门（08:00 非高峰）。
         with dispatch_mode('weak'), closing(dp.connect(self.store)) as conn:
             elig = dp._eligible_main_forces(conn, False, DAY_08)
         self.assertIn(CN_DS, elig)
@@ -286,11 +286,11 @@ class WindowAndGateTests(_Base):
                                 CLAUDE, dp.ZCODE_FLASH_POOL_KEY, CN_DS})
         with dispatch_mode('medium'), closing(dp.connect(self.store)) as conn:
             elig_m = dp._eligible_main_forces(conn, False, DAY_08)
-        self.assertIn(ZCODE, elig_m)
+        self.assertIn(dp.ZCODE_FLASH_POOL_KEY, elig_m)
         self.assertIn(CLAUDE, elig_m)
         for pk in MAXES:
             self.assertNotIn(pk, elig_m)
-        self.assertNotIn(CN_CUSTOM_MAX, elig_m)
+        self.assertIn(CN_CUSTOM_MAX, elig_m)
         with dispatch_mode('strong'), closing(dp.connect(self.store)) as conn:
             elig_s = dp._eligible_main_forces(conn, False, DAY_08)
         for pk in MAXES:
@@ -298,34 +298,24 @@ class WindowAndGateTests(_Base):
         self.assertNotIn(CN_CUSTOM_MAX, elig_s)
 
     def test_claude_gate_is_mode_specific(self):
-        # BW-MANUAL-THREE-MODE-20261023：strong 档 claude 全天可派（工作日高峰/午间/夜间/
-        # 08:00 全部在候选里）；medium 恢复工作日高峰门 → PEAK 被挡、GAP/NIGHT 保留。
-        # BW-WEAK-TIER-ENFORCE-20261122: weak 纯优先级队列无任何时段门——claude 高峰
-        # 全候在资格集合（队列接管排序）。
-        with dispatch_mode('strong'), closing(dp.connect(self.store)) as conn:
-            for now in (PEAK, GAP, NIGHT, DAY_08):
-                self.assertIn(CLAUDE, dp._eligible_main_forces(conn, False, now), now)
-        with dispatch_mode('weak'), closing(dp.connect(self.store)) as conn:
-            for now in (PEAK, GAP, NIGHT, DAY_08):
-                self.assertIn(CLAUDE, dp._eligible_main_forces(conn, False, now), 'weak')
-        with dispatch_mode('medium'), closing(dp.connect(self.store)) as conn:
-            self.assertNotIn(CLAUDE, dp._eligible_main_forces(conn, False, PEAK), 'medium')
-            for now in (GAP, NIGHT, DAY_08):
-                self.assertIn(CLAUDE, dp._eligible_main_forces(conn, False, now),
-                              ('medium', now))
-        # weak 仅 Qwen Max 受上海夜间门；Claude 高峰门只在 medium。
-        self.assertEqual(tuple(dp.WINDOW_GATED_MAIN_FORCES), (CN_CUSTOM_MAX,))
-        self.assertIn(CLAUDE, tuple(dp.window_gated_pools('medium')))
-        self.assertEqual(tuple(dp.window_gated_pools('strong')), ())
+        with closing(dp.connect(self.store)) as conn:
+            for mode in ('strong', 'medium', 'weak'):
+                with self.subTest(mode=mode), dispatch_mode(mode):
+                    self.assertEqual(CLAUDE in dp._eligible_main_forces(conn, False, PEAK),
+                                     mode != 'weak')
+                    for now in (GAP, NIGHT, DAY_08):
+                        self.assertIn(CLAUDE, dp._eligible_main_forces(conn, False, now))
+        self.assertEqual(dp.WINDOW_GATED_MAIN_FORCES, (CLAUDE, CN_CUSTOM_MAX))
+        self.assertEqual(dp.window_gated_pools('medium'), ())
 
-    def test_restored_deepseek_is_weak_only_and_never_window_gated(self):
+    def test_restored_deepseek_is_in_both_queue_modes_and_never_window_gated(self):
         self.assertIn(CN_DS, ALL_MAINS)
         self.assertNotIn(CN_DS, ALL_FLASH)
         self.assertFalse(dp._max_window_blocks(CN_DS, PEAK, 'weak'))
         self.assertIn(CN_DS, dp._scope_allowed_candidates({}, False))
         self.assertIn(CN_DS, dm.allowed_pools_for_mode('weak'))
         self.assertNotIn(CN_DS, dm.allowed_pools_for_mode('strong'))
-        self.assertNotIn(CN_DS, dm.allowed_pools_for_mode('medium'))
+        self.assertIn(CN_DS, dm.allowed_pools_for_mode('medium'))
         self.assertEqual(dm.priority_for_pool(CN_DS, 'weak'), 7)
 
 
@@ -341,7 +331,6 @@ class HighLevelDispatchTests(_Base):
             ('cl1', 'claude', 'deepseek-flash'),
             ('zf1', 'zcode', 'GLM-5.3-Flash'),
             ('qm1', 'qodercn', 'Qwen-3.8-Max'),
-            ('qm2', 'qodercn', 'Qwen-3.8-Max'),
             ('ds1', 'qodercn', 'DeepSeek-Flash'),
             ('ds2', 'qodercn', 'DeepSeek-Flash'))
         for tid, runtime, model in slots:
@@ -367,16 +356,16 @@ class HighLevelDispatchTests(_Base):
         # BW-ZCODE-RESTORE-1-20261022：显式 executor=zcode 恢复为权威原子门——有空位
         # （容量 1）直接 claim 自己，绝不强制改派 Max、绝不改派别池；第二个同组合在
         # 容量满时如实拒绝（full，绝不回落 Flash）。
-        # BW-WEAK-RESTRUCTURE-20261116: zcode:GLM-5.3 已移出弱档——改在 medium 档验证。
-        with dispatch_mode('medium'):
+        # BW-WEAK-RESTRUCTURE-20261116: zcode:GLM-5.4 已移出弱档——改在 medium 档验证。
+        with dispatch_mode('strong'):
             r = dp.select_and_claim(self.store, task_id='zonly', runtime='zcode',
-                                    model='GLM-5.3', workspace=self.ws('zonly'),
+                                    model='GLM-5.4', workspace=self.ws('zonly'),
                                     prompt_sha256=SHA, stage='s', now=NIGHT,
                                     executor='zcode', _preclaim=False)
             self.assertTrue(r.get('allowed'), r)
             self.assertEqual(r['pool_key'], ZCODE, r)
             second = dp.select_and_claim(self.store, task_id='zonly2', runtime='zcode',
-                                         model='GLM-5.3', workspace=self.ws('zonly2'),
+                                         model='GLM-5.4', workspace=self.ws('zonly2'),
                                          prompt_sha256=SHA, stage='s', now=NIGHT,
                                          executor='zcode', _preclaim=False)
         self.assertFalse(second.get('allowed'), second)
@@ -394,7 +383,7 @@ class HighLevelDispatchTests(_Base):
         self.seed(QMAX, 1, state='unknown')
         with closing(dp.connect(self.store)) as conn:
             self.assertEqual(dp._count_active(conn, QMAX), 1)
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             target, _ = self.select(QMAX, NIGHT)
         self.assertNotEqual(target, QMAX)   # unknown 在途占容量 → 不选满池
         self.assertEqual(target, CLAUDE)
@@ -417,14 +406,14 @@ class HighLevelDispatchTests(_Base):
         self.assertEqual(r2['reason'], 'workspace_in_flight')
 
     def test_total_capacity_and_slots(self):
-        self.assertEqual(dp.DOMESTIC_TOTAL_CAPACITY, 18)
+        self.assertEqual(dp.DOMESTIC_TOTAL_CAPACITY, 17)
         self.assertEqual(dp.capacity_for(dp.SONUS_POOL_KEY), 1)
         self.assertEqual(dp.capacity_for(dp.CURSOR_POOL_KEY), 1)
         self.assertEqual(dp.capacity_for(dp.ZCODE_FLASH_POOL_KEY), 1)
         self.assertEqual(dp.capacity_for(dp.OPENCODE_GO_POOL_KEY), 0)
         self.assertIn(dp.OPENCODE_GO_POOL_KEY, dp.LEGACY_RETIRED_POOL_KEYS)
-        self.assertEqual(sum(dp.capacity_for(k) for k in dm.ALL_POOL_KEYS), 17)
-        self.assertEqual(sum(dp.capacity_for(k) for k in dm.WEAK_POOL_KEYS), 10)
+        self.assertEqual(sum(dp.capacity_for(k) for k in dm.ALL_POOL_KEYS), 16)
+        self.assertEqual(sum(dp.capacity_for(k) for k in dm.WEAK_POOL_KEYS), 9)
         self.assertEqual(dp.capacity_for(CODEBUDDY), 1)
         self.assertEqual(dp.capacity_for('codebuddy:glm-5.3-flash'), 1)
         self.assertEqual(dp.capacity_for(dp.OPENCODE_DEEPSEEK_POOL_KEY), 1)
@@ -449,7 +438,7 @@ class HighLevelDispatchTests(_Base):
         self.assertEqual(dp.capacity_for(QMAX), 1)
         self.assertEqual(dp.capacity_for(CN_MAX), 0)
         self.assertIn(CN_MAX, dp.LEGACY_RETIRED_POOL_KEYS)
-        self.assertEqual(dp.capacity_for(CN_CUSTOM_MAX), 2)
+        self.assertEqual(dp.capacity_for(CN_CUSTOM_MAX), 1)
         self.assertEqual(dp.capacity_for(CN_DS), 2)
         self.assertEqual(dp.capacity_for(CLAUDE), 2)
         self.assertEqual(dp.capacity_for(QFLASH), 2)
@@ -461,7 +450,7 @@ class StageSelectionPriorityTests(_Base):
         # BW-WEAK-RESTRUCTURE-20261116: 弱档已无任何 Max——改在 medium 档（Max 夜窗内）
         # 验证 stage_selection 复用单一权威选择器与层序。
         auth = self.auth('auto', 'T', 's2', ALL_MAINS + ALL_FLASH)
-        with dispatch_mode('medium'), \
+        with dispatch_mode('strong'), \
                 mock.patch.object(dp, '_select_main_force',
                                   wraps=dp._select_main_force) as m:
             r = self.plan(auth)
@@ -473,18 +462,18 @@ class StageSelectionPriorityTests(_Base):
         # BW-WEAK-RESTRUCTURE-20261116: 同上改 medium 档验证。
         self.bump(QMAX, 5)
         auth = self.auth('auto', 'T', 's2', ALL_MAINS + ALL_FLASH)
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             r = self.plan(auth)
         self.assertEqual(r['refused'], None, r)
         self.assertEqual(r['selected_reason'], 'main_force_selected')
         self.assertIn(r['selected']['pool_key'], MAXES)
 
-    def test_stage_selection_claude_when_max_window_closed(self):
+    def test_stage_selection_claude_when_strong_max_full(self):
         # BW-WEAK-RESTRUCTURE-20261116: Max 夜窗关的层序回落属 medium 档——改 medium
         # 验证（GAP：Max 窗外、claude 午休开）。
         self.seed(QMAX, 1)
         auth = self.auth('auto', 'T', 's2', ALL_MAINS + ALL_FLASH)
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             r = self.plan(auth, now=GAP)
         self.assertEqual(r['refused'], None, r)
         self.assertEqual(r['selected']['pool_key'], CLAUDE)
@@ -495,23 +484,24 @@ class StageSelectionPriorityTests(_Base):
         self.seed(QMAX, 1)
         self.seed(ZCODE, 1)
         auth = self.auth('auto', 'T', 's2', ALL_MAINS + ALL_FLASH)
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             r = self.plan(auth, now=GAP)
         self.assertEqual(r['refused'], None, r)
         self.assertEqual(r['selected']['pool_key'], CLAUDE)
 
     def test_stage_selection_keeps_zcode_eligible_at_lowest_priority(self):
-        # BW-WEAK-RESTRUCTURE-20261116: 弱档不再有 zcode:GLM-5.3（mode_excluded），弱档
+        # BW-WEAK-RESTRUCTURE-20261116: 弱档不再有 zcode:GLM-5.4（mode_excluded），弱档
         # 高峰时刻先落两 OpenCode；「zcode 最低层仍合格」的层序语义改在 medium 档验证
         # （PEAK：Max 夜窗关、claude 高峰门关，zcode 是唯一合格主力）。
         self.seed(QMAX, 1)
+        self.seed(CLAUDE, dp.CLAUDE_CAPACITY)
         auth = self.auth('auto', 'T', 's2', ALL_MAINS + ALL_FLASH)
         r = self.plan(auth, now=PEAK)
         self.assertEqual(r['refused'], None, r)
         self.assertIn(r['selected']['pool_key'], dp.OPENCODE_POOL_KEYS)
-        # 弱档 zcode:GLM-5.3 已移出——如实 mode_excluded，绝不冒充 not_authorized。
+        # 弱档 zcode:GLM-5.4 已移出——如实 mode_excluded，绝不冒充 not_authorized。
         self.assertEqual(r['candidate_filters'].get(ZCODE), 'mode_excluded', r)
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             r_m = self.plan(auth, now=PEAK)
         self.assertEqual(r_m['refused'], None, r_m)
         self.assertEqual(r_m['selected']['pool_key'], ZCODE, r_m)
@@ -582,22 +572,21 @@ class ClaudeThenIntlMaxOrderTests(_Base):
                 self.assertEqual(r['candidate_filters'][CLAUDE], 'eligible', r)
 
     def test_weak_peak_claude_is_window_closed(self):
-        # BW-WEAK-TIER-ENFORCE-20261122: weak 纯优先级队列无时段门——工作日高峰不再
-        # window_closed；授权范围只有 claude 时，规划器在授权范围内按队列选中 claude
-        # （refused=None）；正式 claim 的队列接管发生在 dispatch_pool 池层。
         for now in (self.DAY_1000, self.DAY_1500):
             with self.subTest(now=now):
                 auth = self.auth('auto', 'T', 's2', [CLAUDE])
-                r = self.plan(auth, now=now)
-                self.assertIsNone(r['refused'], r)
-                self.assertEqual(r['candidate_filters'][CLAUDE], 'eligible', r)
-                self.assertEqual(r['selected']['pool_key'], CLAUDE, r)
+                weak = self.plan(auth, now=now)
+                self.assertIsNone(weak['selected'], weak)
+                self.assertEqual(weak['candidate_filters'][CLAUDE], 'window_closed', weak)
+                with dispatch_mode('medium'):
+                    medium = self.plan(auth, now=now)
+                self.assertEqual(medium['selected']['pool_key'], CLAUDE, medium)
 
     def test_auto_authorized_both_picks_qmax(self):
         # BW-HUNGERG-REMOVE-20261201: 弱档已无国际 Max——两者同授权的层序在 medium 档
-        # 验证：层1 的国际 Qwen4-Max-Preview 先于层2 的 claude 当选；下一候选如实是 claude。
+        # 验证：层1 的国际 Qwen4-Max 先于层2 的 claude 当选；下一候选如实是 claude。
         auth = self.auth('auto', 'T', 's2', [CLAUDE, QMAX])
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             r = self.plan(auth, now=NIGHT)
         self.assertEqual(r['refused'], None, r)
         self.assertEqual(r['selected']['pool_key'], QMAX, r)
@@ -611,7 +600,7 @@ class ClaudeThenIntlMaxOrderTests(_Base):
         # （claude(2) 容量 2 占满 → 层内更高优先的国际 Max(1) 当选，绝不静默换模型）。
         self.seed(CLAUDE, 2)
         auth = self.auth('auto', 'T', 's2', [CLAUDE, QMAX])
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             r = self.plan(auth, now=NIGHT)
         self.assertEqual(r['refused'], None, r)
         self.assertEqual(r['selected']['pool_key'], QMAX, r)
@@ -623,7 +612,7 @@ class ClaudeThenIntlMaxOrderTests(_Base):
         # 验证（Max(1) 满 → Claude(2) 当选；满池如实 capacity_full，绝不冒充排除）。
         self.seed(QMAX, 1)
         auth = self.auth('auto', 'T', 's2', [CLAUDE, QMAX])
-        with dispatch_mode('medium'):
+        with dispatch_mode('strong'):
             r = self.plan(auth, now=NIGHT)
         self.assertEqual(r['refused'], None, r)
         self.assertEqual(r['selected']['pool_key'], CLAUDE, r)

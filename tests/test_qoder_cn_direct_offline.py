@@ -155,7 +155,7 @@ class ResolveModelIdTests(_NoPopen):
             {'cli': 'x', 'config_dir': 'y', 'model_ids': {}}, 'Qwen-3.8-Max'))
         # 未映射的非内置名仍拒绝（None → 调用方零 Popen），绝不猜同名内建/Qwen。
         self.assertIsNone(qd.resolve_cn_model_id(cfg, 'Bogus-Not-Mapped'))
-        self.assertIsNone(qd.resolve_cn_model_id(cfg, 'GLM-5.3'))
+        self.assertIsNone(qd.resolve_cn_model_id(cfg, 'GLM-5.4'))
 
 
 class CnMainRefusalTests(_NoPopen):
@@ -651,12 +651,12 @@ class ExplicitQuotaLimitHitTests(unittest.TestCase):
         self.assertIn('credit usage limit', qd._QUOTA_HARD_LIMIT_MARKERS)
 
     def test_qoder_max_pool_key_for_max_pools_only(self):
-        """只有国际 Qwen4-Max-Preview 与 CN 自定义 Qwen-3.8-Max 可承载限额标记；非 Max
+        """只有国际 Qwen4-Max 与 CN 自定义 Qwen-3.8-Max 可承载限额标记；非 Max
         模型 / 未知 runtime / 任一 HungerG / 国际自定义名一律 None，绝不偷偷给 Flash/ZCode
         落标、也不把已退役的 HungerG 池当可派主力。"""
         self.assertEqual(
-            qd._qoder_max_pool_key(qd.RUNTIME_INTERNATIONAL, 'Qwen4-Max-Preview'),
-            'qoder:Qwen4-Max-Preview')
+            qd._qoder_max_pool_key(qd.RUNTIME_INTERNATIONAL, 'Qwen4-Max'),
+            'qoder:Qwen4-Max')
         self.assertIsNone(qd._qoder_max_pool_key(qd.RUNTIME_INTERNATIONAL, 'HungerG'))
         self.assertIsNone(qd._qoder_max_pool_key(qd.RUNTIME_CN, 'HungerG'))
         # CN 自定义友好名（短横线）→ CN 自定义 Max 池，独立于内置池。
@@ -664,7 +664,7 @@ class ExplicitQuotaLimitHitTests(unittest.TestCase):
                          'qodercn:Qwen-3.8-Max')
         # 国际侧无自定义 Qwen-3.8-Max 池：绝不误映射为内置国际 Max。
         self.assertIsNone(qd._qoder_max_pool_key(qd.RUNTIME_INTERNATIONAL, 'Qwen-3.8-Max'))
-        for model in ('Qwen3.8-Flash', 'GLM-5.3', 'DeepSeek-Flash', 'some-custom'):
+        for model in ('Qwen3.8-Flash', 'GLM-5.4', 'DeepSeek-Flash', 'some-custom'):
             for rt in (qd.RUNTIME_INTERNATIONAL, qd.RUNTIME_CN, 'zcode', 'codebuddy'):
                 with self.subTest(rt=rt, model=model):
                     self.assertIsNone(qd._qoder_max_pool_key(rt, model))
@@ -991,15 +991,15 @@ class MainForceLimitRealEntryTests(_NoPopen):
 
     # ---------- 3. 国际内置 Max 失败：只落国际自己那一个池 ----------
     def test_main_records_international_max_only(self):
-        argv, out = self._intl_case('intl-max', 'Qwen4-Max-Preview')
+        argv, out = self._intl_case('intl-max', 'Qwen4-Max')
         rc, _printed = self._run_main(argv, self._failure_envelope([_CN_LIMIT_TEXT]),
                                       exit_code=1)
         self.assertEqual(rc, 3, rc)
-        self.assertEqual(self._limited_pools(), ['qoder:Qwen4-Max-Preview'])
+        self.assertEqual(self._limited_pools(), ['qoder:Qwen4-Max'])
         self.assertFalse(qd.dp.main_force_limited(self.store, 'qodercn:HungerG'))
         self.assertFalse(qd.dp.main_force_limited(self.store, 'qodercn:Qwen-3.8-Max'))
         attempt = self._attempt_by_task('T-intl-max')
-        self.assertEqual(attempt['pool_key'], 'qoder:Qwen4-Max-Preview')
+        self.assertEqual(attempt['pool_key'], 'qoder:Qwen4-Max')
         self.assertEqual(attempt['runtime'], qd.RUNTIME_INTERNATIONAL)
         self.assertEqual(attempt['state'], 'finished')
         self.assertTrue(self._summary(out)['capacity_released'])
@@ -1008,7 +1008,7 @@ class MainForceLimitRealEntryTests(_NoPopen):
     def test_main_success_body_mentioning_limit_text_is_never_recorded(self):
         body = ('9. 建议下一步：继续。\n\n' + _CN_LIMIT_TEXT +
                 '\n（以上为正文里出现的一句话，不是错误载体）')
-        argv, out = self._intl_case('success-text', 'Qwen4-Max-Preview')
+        argv, out = self._intl_case('success-text', 'Qwen4-Max')
         rc, summary = self._run_main(argv, self._success_envelope(body), exit_code=0)
         self.assertEqual(rc, 0, rc)
         self.assertTrue(summary['protocol_success'])
@@ -1031,7 +1031,7 @@ class MainForceLimitRealEntryTests(_NoPopen):
              None, 4294967295))
         for tag, errors, denials, errors_info, exit_code in cases:
             with self.subTest(tag=tag):
-                argv, out = self._intl_case('terminal-' + tag, 'Qwen4-Max-Preview')
+                argv, out = self._intl_case('terminal-' + tag, 'Qwen4-Max')
                 rc, _printed = self._run_main(
                     argv, self._failure_envelope(errors, permission_denials=denials,
                                                  errors_info=errors_info),

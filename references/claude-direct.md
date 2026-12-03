@@ -1,5 +1,7 @@
 # Claude Code / deepseek-flash 直连入口（claude-direct）
 
+**2026-12-04 档位更新**。中档和强档可在各自策略内全天使用 Claude Code。仅弱档执行北京时间工作日高峰门。 现行候选和层序见 [全局派工](global-dispatch.md)。
+
 > **当前权威覆盖：手动三档（2026-12-01，覆盖本文件全部旧层序/时段/容量口径）**：全宿主共享 strong／medium／weak，**默认 weak**，唯一策略来源 `scripts/dispatch_mode.py`。本池 `claude:deepseek-flash` 容量 2：strong/medium 均为 3 池/4 槽，顺序国际 Qwen4-Max-Preview > Claude > ZCode；strong 无时段门，medium 仅国际 Qwen4-Max-Preview 受北京时间夜间门，Claude 受工作日高峰门。weak 为 6 池/9 槽，顺序 OpenCode DeepSeek > CodeBuddy GLM > Claude > ZCode GLM-5.3-Flash > Qoder CN Qwen-3.8-Max > Qoder CN DeepSeek-Flash；weak 仅 CN Qwen-3.8-Max 受上海夜间门，Claude 在 weak 不应用高峰门。物理总容量 17，`ALL_POOL_KEYS` 11 池/16 槽。`opencode-go:hungerg-free`、`qoder:HungerG`、`qodercn:HungerG` 仅为 0 容量 retired 历史键，不参与新派、限额或活动行。切档只影响新派发，在途不中断；缺文件/畸形/非法/不可读安全回落 weak；时段判定异常 fail-closed。1800 秒真实限额短窗、容量 2、总容量守卫、同工作区单写、权限门、轮次预算与连接重试不变。
 
 > **当前轮次预算覆盖（BW-CLAUDE-TURN-BUDGET-20261021）：** 普通工程默认 120 轮，简单非工程默认 40；任务可显式覆盖，证据记录 `max_turns_configured` 与 `max_turns_source`。一次性 system prompt 指令预留最后 10 轮用于 diff、关键测试和九节报告。`error_max_turns` 是独立的 `turn_budget_exhausted`，不属于 429/认证/权限/网络，也不触发连接重试；有成功工具回执或显式受控文件哈希变化时生成事实型 `continuation.json`，零进展不伪造接续成果。下文旧“40 轮”仅作历史配置档案。

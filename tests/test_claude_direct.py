@@ -675,24 +675,16 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(self.sink, [])  # 零 Popen
 
     def test_weak_queue_takes_over_claude_before_popen_and_strong_runs_at_peak(self):
-        # BW-WEAK-TIER-ENFORCE-20261122：弱档已无任何时段门（Claude 高峰门从弱档移除），
-        # 改为**纯优先级队列**——显式 claude 请求一律被队列接管：队首
-        # opencode:deepseek-v4.1-flash-free 有空位 → 请求组合不是队首 →
-        # routing_required 拒绝（回执 selected=队首组合），与时段无关且零 Popen
-        # （绝不偷偷启动）；strong 无时段门，PEAK 必须真实走到 Popen。
         fake = FakePopen(self.success_stream(), sink=self.sink)
         out = self.run_with(fake, now=PEAK, bind_child_pid=True, mode='weak')
         self.assertFalse(out['sent'], out)
-        self.assertEqual(out['gate']['reason'], 'routing_required', out['gate'])
-        self.assertTrue(out['gate'].get('routing_required'), out['gate'])
-        self.assertEqual(out['gate']['selected']['pool_key'],
-                         'opencode:deepseek-v4.1-flash-free', out['gate'])
+        self.assertEqual(out['gate']['reason'], 'main_force_window_closed', out['gate'])
         self.assertEqual(self.sink, [])  # 零 Popen
         with dispatch_mode('strong'):
             fake2 = FakePopen(self.success_stream(), sink=self.sink)
             out2 = self.run_with(fake2, now=PEAK, bind_child_pid=True)
             self.assertTrue(out2['sent'], out2)
-            self.assertTrue(self.sink)  # 真实启动过一次子进程
+            self.assertTrue(self.sink)  # 调用一次离线子进程替身
             self.assertTrue(out2['facts']['execution_success'], out2['facts'])
             # 真实终态释放 → claude 槽空闲。
             self.assertEqual(

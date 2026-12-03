@@ -80,14 +80,14 @@ import dispatch_mode as dmode  # noqa: E402  手动三档（strong/medium/weak�
 # BW-LUNA-DISABLED-20261019：Luna 已从牛马删除，绝不显示可派行；旧记录只按退休历史审计。
 # WorkBuddy 等退休池不显示成可派，但其真实在途仍计入总占用（见 retired_active）；
 # qodercn:DeepSeek-Flash 自 BW-CN-WEAK-TAIL-20261129 起恢复为 weak-only 可派行。
-# zcode:GLM-5.3 已按 BW-ZCODE-RESTORE-1-20261022 恢复为可派行。
+# zcode:GLM-5.4 已按 BW-ZCODE-RESTORE-1-20261022 恢复为可派行。
 ROW_DEFS = (
     (dp.SONUS_POOL_KEY, 'Qoder 国际／Sonus', '强档独占 · 独立 1 槽 · 无时段门'),
     (dp.CN_CUSTOM_MAX_POOL_KEY, 'Qoder CN／Qwen-3.8-Max', '弱档尾部 · 夜间窗 · 独立 2 槽'),
     ('qodercn:DeepSeek-Flash', 'Qoder CN／DeepSeek-Flash',
      '弱档最低优先 · 独立 2 槽 · 无时段门'),
     (dp.CLAUDE_POOL_KEY, 'Claude Code／deepseek-flash', '主力 · 全天 · 无时段门'),
-    (dp.QMAX_POOL_KEY, 'Qoder 国际／Qwen4-Max-Preview', '主力 · 国际内置 · 全天'),
+    (dp.QMAX_POOL_KEY, 'Qoder 国际／Qwen4-Max', '主力 · 国际内置 · 全天'),
     (dp.CODEBUDDY_POOL_KEY, 'CodeBuddy 国际／Deepseek-V4.1-Flash', '主力 · 无时段门'),
     (dp.OPENCODE_DEEPSEEK_POOL_KEY, 'OpenCode／deepseek-v4.1-flash-free',
      '主力 · 独立 1 槽 · 无时段门'),
@@ -97,7 +97,7 @@ ROW_DEFS = (
      '独立 1 槽 · 与 DeepSeek 额度独立 · 无证据前置门'),
     (dp.QFLASH_POOL_KEY, 'Qoder 国际／Qwen3.8-Flash', '兜底'),
     (dp.CN_FLASH_POOL_KEY, 'Qoder CN／Qwen3.8-Flash', '兜底'),
-    (dp.ZCODE_POOL_KEY, 'ZCode／GLM-5.3', '主力 · 全天'),
+    (dp.ZCODE_POOL_KEY, 'ZCode／GLM-5.4', '主力 · 全天'),
     (dp.ZCODE_FLASH_POOL_KEY, 'ZCode／GLM-5.3-Flash',
      '弱档 · 独立 1 槽 · 无时段门'),
     (dp.CODEX_POOL_KEY, 'Codex CLI／gpt-6.2-sol', '显式认领 · 独立 1 槽'),
@@ -136,21 +136,13 @@ def mode_note_text(mode, source_label=None, error=None):
         parts.append(f'读取异常：{error}')
     return ' · '.join(parts)
 
-# 时段外展示（仅显示层，不改时段门/容量/派工/关机行为）：
-# - BW-CN-WEAK-TAIL-20261129：weak 仅 CN 自定义 Qwen-3.8-Max 受上海夜间门；medium 的
-#   国际 Qwen4-Max-Preview 受同一夜间门，Claude 受工作日高峰门；strong 与其余 weak 池无时段门。
-# - 夜间窗口固定为 22:00（含）–次日 08:00（不含），标签不写"北京时间"。
+# 弱档用不同标签区分 Claude 工作日高峰和 CN Qwen Max 夜间窗口。
 MAX_WINDOW_CLOSED_LABEL = '时段外（22:00–次日08:00）'
 CLAUDE_PEAK_CLOSED_LABEL = '时段外（工作日高峰 09–12／14–18）'
-_MAX_WINDOW_POOLS = tuple(getattr(dp, 'WINDOW_GATED_MAIN_FORCES', ()))
 
 
 def window_closed_display_label(pk, now, mode=None):
-    """时段外行的展示标签（仅显示）。按**当前档**判定：
-    - strong：三个可派池全部无时段门，永不走本分支；
-    - medium：国际 Qwen4-Max-Preview 显示固定夜间窗口标签，Claude 显示工作日高峰标签；
-    - weak：仅 CN Qwen-3.8-Max 显示夜间窗口标签，其它 weak 池空闲即显示“空闲”；
-    - 其它池保持通用标签。"""
+    """为当前档受时段门约束的行显示对应标签。"""
     if pk not in dmode.window_gated_pools_for_mode(mode):
         return STATE_LABELS['window_closed']
     if pk == dp.CLAUDE_POOL_KEY:
@@ -180,10 +172,10 @@ PREV_LIMIT_LABEL = '上轮限额'
 # 期限——从绑定 attempt 的 ended_at_utc（终态未落盘回退标记 recorded_at_utc）起 0<=age<1800 秒
 # 显示；恰好 1800 秒及更久只撤下历史提示，绝不声称额度恢复。纯展示窗口，不改 DB/调度/重试/冷却。
 QUOTA_LIMIT_WINDOW_SECONDS = 1800
-# BW-LIMIT30-20261019-S3：浮窗 30 分钟窗口覆盖 CodeBuddy/deepseek、ZCode/GLM-5.3 与
+# BW-LIMIT30-20261019-S3：浮窗 30 分钟窗口覆盖 CodeBuddy/deepseek、ZCode/GLM-5.4 与
 # Claude/deepseek-flash 三个精确池；其它池（Qoder Max 等）保持原有 token 规则。
-# BW-HUNGERG-REMOVE-20261201：国际 Qoder 主模型恢复 Qwen4-Max-Preview；HungerG 池键进 legacy。
-# BW-CN-WEAK-TAIL-20261129：仅国际 Qwen4-Max-Preview 采用 900 秒（15 分钟）展示短窗；
+# BW-HUNGERG-REMOVE-20261201：国际 Qoder 主模型恢复 Qwen4-Max；HungerG 池键进 legacy。
+# BW-CN-WEAK-TAIL-20261129：仅国际 Qwen4-Max 采用 900 秒（15 分钟）展示短窗；
 # 原三池仍为 1800 秒。
 # （派发门与浮窗同口径），不在本文件另设数字。
 WINDOW_LIMIT_POOLS = tuple(dp.QUOTA_LIMIT_WINDOW_BY_POOL)
@@ -431,7 +423,7 @@ def read_snapshot(store_path=None, *, now=None, pid_probe=None):
             continue
         # BW-WORKER-WIDGET-20261018-S3：两个 CodeBuddy 模型各自独立 1 槽，容量/占用
         # 只按自身 pool_key 计数，绝不合并、绝不跨模型互斥。
-        capacity = dp.CAPACITY.get(pk, 0)
+        capacity = dp.capacity_for(pk)
         attempts = [_annotated(r) for r in own]
         # 主行状态 = 展示可信状态（PID 探针未确认的 running 降级待核），待核优先，
         # 绝不被同池另一个真 running 掩盖；DB 原始状态另行如实回显，占位计数不变。
@@ -471,8 +463,6 @@ def read_snapshot(store_path=None, *, now=None, pid_probe=None):
         prev_limited = _prev_limited_for(pk, lim, latest_any,
                                           bound_ended.get(pk), now)
         has_true_running = any(a['display_state'] == 'running' for a in attempts)
-        # 时段外行的展示标签（仅显示层）：weak 仅 CN Qwen Max、medium 国际 Qwen4-Max-Preview 显示
-        # 夜间窗口，medium Claude 显示工作日高峰；strong 及其余 weak 池无时段门。
         state_label = (window_closed_display_label(pk, now, mode)
                        if state == 'window_closed' else STATE_LABELS[state])
         rows.append({
