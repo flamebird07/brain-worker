@@ -413,7 +413,7 @@ class InternationalUnchangedTests(unittest.TestCase):
         sys.argv = ['qoder_direct.py', '--runtime', 'qoder', '--config', str(cfg),
                     '--workspace', str(ws), '--prompt-file', str(pf),
                     '--output-dir', str(out), '--stage', 'BW-CN-PERM-STOP-INTL',
-                    '--model', 'HungerG', '--task-id', 'T-intl',
+                    '--model', 'Qwen4-Max-Preview', '--task-id', 'T-intl',
                     '--dispatch-store', str(tmp / 'pool.sqlite3'),
                     '--tools', 'Read,Write', '--allowed-tools', 'Read',
                     '--allowed-tools', 'Write']

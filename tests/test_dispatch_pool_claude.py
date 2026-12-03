@@ -32,7 +32,7 @@ import deepseek_offpeak as off  # noqa: E402
 from dispatch_mode_support import dispatch_mode, insert_sonus_leftover  # noqa: E402
 
 CLAUDE = 'claude:deepseek-flash'
-MAINS = ('zcode:GLM-5.3', 'qoder:HungerG')
+MAINS = ('zcode:GLM-5.3', dp.QMAX_POOL_KEY)
 OFFPEAK_NIGHT = datetime(2026, 10, 8, 15, 0, 0, tzinfo=timezone.utc)   # 北京 23:00 周四 offhours
 PEAK_WEEKDAY = datetime(2026, 10, 12, 1, 0, 0, tzinfo=timezone.utc)    # 北京 09:00 周一 高峰
 PEAK_WEEKDAY_1500 = datetime(2026, 10, 12, 7, 0, 0, tzinfo=timezone.utc)  # 北京 15:00 周一 高峰
@@ -71,11 +71,11 @@ class _ClaudeBase(unittest.TestCase):
                           workspace=self.ws(tid), prompt_sha256='p' + '0' * 63, stage='s',
                           now=now, executor=executor, _preclaim=False)
 
-    # 当前弱档 9 池 / 13 槽；Claude 之前有 4 个独立槽。
+    # 当前弱档 7 池 / 10 槽；Claude 是层4，之前有 3 个独立槽（OpenCode DeepSeek、
+    # Cursor auto、CBGLM）。
     WEAK_QUEUE_COMBOS = (
-        (dp.OPENCODE_GO_RUNTIME, dp.OPENCODE_GO_MODEL),
-        ('qoder', dp.QMAX_MODEL),
         ('opencode', dp.OPENCODE_DEEPSEEK_MODEL),
+        ('cursor', dp.CURSOR_MODEL),
         ('codebuddy', dp.CODEBUDDY_GLM_MODEL),
         ('claude', 'deepseek-flash'),
         ('claude', 'deepseek-flash'),
@@ -135,11 +135,12 @@ class CapacityAndRouting(_ClaudeBase):
                          dp.MAIN_FORCE_CAPACITY[dp.CLAUDE_POOL_KEY])
         self.assertIn(CLAUDE, dp.MAIN_FORCE_KEYS)
 
-    def test_physical_domestic_total_is_seventeen(self):
-        # BW-HUNGERG-SWAP-20261128 当前权威总数：13 主力（含两 CodeBuddy 各独立 1 槽、
-        # 两 OpenCode 免费模型各独立 1 槽、ZCode GLM-5.3 与弱档专用 GLM-5.3-Flash 各
-        # 严格 1 槽、strong 专属 Sonus 1 槽）+ 4 Flash = 17；weak 可新派 8
-        # （Sonus/Max(自定义)/zcode:GLM-5.3/CB deepseek/Flash 弱档均不可新派）。
+    def test_physical_domestic_total_is_eighteen(self):
+        # BW-CURSOR-CLI-20261203 当前权威总数：14 主力（含两 CodeBuddy 各独立 1 槽、
+        # OpenCode DeepSeek 1 槽、Cursor auto 1 槽、ZCode GLM-5.3 与弱档专用
+        # GLM-5.3-Flash 各严格 1 槽、strong 专属 Sonus 1 槽）+ 4 Flash = 18；
+        # weak 可新派 10（Sonus/Max(自定义)/zcode:GLM-5.3/CB deepseek/两地区 Flash
+        # 弱档均不可新派）。
         self.assertEqual(dp.DOMESTIC_TOTAL_CAPACITY, 18)
         self.assertEqual(dp.DOMESTIC_TOTAL_CAPACITY,
                          sum(dp.MAIN_FORCE_CAPACITY.values())
@@ -164,7 +165,7 @@ class CapacityAndRouting(_ClaudeBase):
         self.assertTrue(r2.get('allowed'), r2)
         self.assertEqual(r1['pool_key'], CLAUDE)
         self.assertEqual(r2['pool_key'], CLAUDE)
-        for index, (rt, m) in enumerate(self.WEAK_QUEUE_COMBOS[6:]):
+        for index, (rt, m) in enumerate(self.WEAK_QUEUE_COMBOS[5:]):
             pk = dp.pool_key(rt, m)
             for slot in range(dp.capacity_for(pk)):
                 self._seed_inflight(f'tail-{index}-{slot}', f'tail-{index}-{slot}', pk)
@@ -214,7 +215,7 @@ class CapacityAndRouting(_ClaudeBase):
         r2 = self._reserve('r2', 'claude', 'deepseek-flash', 'claude', OFFPEAK_NIGHT)
         self.assertTrue(r1.get('allowed'), r1)
         self.assertTrue(r2.get('allowed'), r2)
-        for index, (rt, m) in enumerate(self.WEAK_QUEUE_COMBOS[6:]):
+        for index, (rt, m) in enumerate(self.WEAK_QUEUE_COMBOS[5:]):
             pk = dp.pool_key(rt, m)
             for slot in range(dp.capacity_for(pk)):
                 self._seed_inflight(f'rru-tail-{index}-{slot}',
@@ -285,7 +286,7 @@ class CapacityAndRouting(_ClaudeBase):
                                 now=OFFPEAK_NIGHT, executor='auto', _preclaim=False)
         self.assertFalse(r.get('allowed'), r)
         self.assertTrue(r.get('routing_required'), r)
-        self.assertEqual(r['selected']['pool_key'], dp.OPENCODE_GO_POOL_KEY, r)
+        self.assertEqual(r['selected']['pool_key'], dp.OPENCODE_DEEPSEEK_POOL_KEY, r)
 
     def test_auto_claude_entry_peak_now_claims_in_strong_mode(self):
         # 两个内置 HungerG 槽都满后，高峰时段强档仍优先选 Claude，再考虑 ZCode。
@@ -314,7 +315,7 @@ class CapacityAndRouting(_ClaudeBase):
         r = self.claim_claude('apw', now=PEAK_WEEKDAY, executor='auto')
         self.assertFalse(r.get('allowed'), r)
         self.assertTrue(r.get('routing_required'), r)
-        self.assertEqual(r['selected']['pool_key'], dp.OPENCODE_GO_POOL_KEY, r)
+        self.assertEqual(r['selected']['pool_key'], dp.OPENCODE_DEEPSEEK_POOL_KEY, r)
         self.assertFalse(r.get('sent', True), r)
         with dispatch_mode('medium'):
             rw = self.claim_claude('apw-medium', now=PEAK_WEEKDAY, executor='auto')
@@ -375,7 +376,7 @@ class WindowGate(_ClaudeBase):
                     self.assertFalse(rwk.get('allowed'), rwk)
                     self.assertTrue(rwk.get('routing_required'), rwk)
                     self.assertEqual(rwk['selected']['pool_key'],
-                                     dp.OPENCODE_GO_POOL_KEY, rwk)
+                                     dp.OPENCODE_DEEPSEEK_POOL_KEY, rwk)
                     self.assertFalse(rwk.get('sent', True), rwk)
 
     def test_weekend_and_holiday_allow_in_every_mode(self):
@@ -411,7 +412,7 @@ class WindowGate(_ClaudeBase):
             self.assertFalse(rwk.get('allowed'), rwk)
             self.assertTrue(rwk.get('routing_required'), rwk)
             self.assertEqual(rwk['selected']['pool_key'],
-                             dp.OPENCODE_GO_POOL_KEY, rwk)
+                             dp.OPENCODE_DEEPSEEK_POOL_KEY, rwk)
 
     def test_reserve_then_consume_across_peak_keeps_token_in_strong(self):
         # strong：预留发生在 offhours、真正启动跨到工作日高峰 → 无时段门，consume 正常放行，

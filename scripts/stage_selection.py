@@ -41,7 +41,7 @@ import dispatch_mode as dmode  # noqa: E402  手动三档（strong/medium/weak�
 SELECTION_MODES = ('auto', 'fixed', 'executor', 'temporary_fallback')
 USER_DIRECT_SELECTION_FIELD = 'user_direct_selection'
 EXECUTORS = ('auto', 'qoder', 'zcode', dp.CN_RUNTIME, 'claude', dp.CODEBUDDY_RUNTIME,
-             dp.OPENCODE_RUNTIME, dp.OPENCODE_GO_RUNTIME)
+             dp.OPENCODE_RUNTIME, dp.CURSOR_RUNTIME)
 TERMINAL_PREVIOUS_STATES = ('finished', 'start_failed', 'cancelled', 'reconciled_exit',
                             'native_failed', 'failed')
 BLOCKING_PREVIOUS_STATES = ('reserved', 'running', 'unknown', 'executing',

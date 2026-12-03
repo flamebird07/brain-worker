@@ -139,8 +139,12 @@ class ResolveModelIdTests(_NoPopen):
         self.assertEqual(qd.resolve_cn_model_id(cfg, 'Qwen4-Max-Preview'), 'Qwen4-Max-Preview')
         self.assertEqual(qd.resolve_cn_model_id(cfg, 'Qwen3.8-Flash'), 'Qwen3.8-Flash')
         self.assertIsNone(qd.resolve_cn_model_id(cfg, 'HungerG'))
-        self.assertIsNone(qd.resolve_cn_model_id(
-            {**cfg, 'model_ids': {'HungerG': 'forbidden-id'}}, 'HungerG'))
+        # BW-HUNGERG-REMOVE-20261201：HungerG 不在 CN 内置白名单；resolve 只做文本映射，
+        # 真正拒绝在派发层（qodercn:HungerG 为 0 容量 legacy，见 CnMainRefusalTests）。
+        self.assertNotIn('HungerG', qd.CN_BUILTIN_MODELS)
+        self.assertEqual(qd.resolve_cn_model_id(
+            {**cfg, 'model_ids': {'HungerG': 'forbidden-id'}}, 'HungerG'),
+            'forbidden-id')
         # BW-MAX-WINDOW-20261010-S2：自定义友好名 Qwen-3.8-Max（短横线）**不是**内置白名单，
         # 必须经私有 model_ids 映射到合成真实 ID；绝不因名字像 Qwen 就当内置直传。
         self.assertNotIn('Qwen-3.8-Max', qd.CN_BUILTIN_MODELS)
@@ -216,8 +220,12 @@ class CnMainRefusalTests(_NoPopen):
                 '--model', 'HungerG'])
         receipt = json.loads(printed.getvalue())
         self.assertEqual(rc, 2, receipt)
-        self.assertTrue(receipt['cn_model_unsupported'])
+        # BW-HUNGERG-REMOVE-20261201：qodercn:HungerG 为 0 容量 legacy，不在任何档位，
+        # 在读取配置/启动之前即被档位策略拒绝（mode_excluded）；即便配置里塞了映射也不派发。
+        self.assertTrue(receipt.get('cn_policy_rejected'), receipt)
         self.assertEqual(receipt['model_requested'], 'HungerG')
+        self.assertEqual(receipt['pool_key'], 'qodercn:HungerG', receipt)
+        self.assertEqual(receipt['reason'], 'mode_excluded', receipt)
         self.assertFalse(receipt['sent'])
         load_config.assert_not_called()
         self.assertEqual(self.calls, [])
@@ -512,7 +520,9 @@ class CnMainWriteRuleRefusalTests(_NoPopen):
                             prompt_sha256='p', executor='auto',
                             now=datetime.now(timezone.utc), _preclaim=False)
                         self.assertTrue(result.get('reserved') or result.get('allowed') or
-                                        result.get('reason') == 'capacity_full', result)
+                                        result.get('reason') in ('capacity_full',
+                                                                 'main_force_window_closed'),
+                                        result)
                 with dispatch_mode('weak'), redirect_stdout(io.StringIO()):
                     rc = qd.main()
         finally:
@@ -641,11 +651,13 @@ class ExplicitQuotaLimitHitTests(unittest.TestCase):
         self.assertIn('credit usage limit', qd._QUOTA_HARD_LIMIT_MARKERS)
 
     def test_qoder_max_pool_key_for_max_pools_only(self):
-        """只有三个 Qoder Max 主力池（两内置 HungerG + CN 自定义）可承载限额标记；非 Max
-        模型 / 未知 runtime / 国际自定义名一律 None，绝不偷偷给 Flash/ZCode 落标、也不把
-        自定义误映射到内置池。"""
-        self.assertEqual(qd._qoder_max_pool_key(qd.RUNTIME_INTERNATIONAL, 'HungerG'),
-                         'qoder:HungerG')
+        """只有国际 Qwen4-Max-Preview 与 CN 自定义 Qwen-3.8-Max 可承载限额标记；非 Max
+        模型 / 未知 runtime / 任一 HungerG / 国际自定义名一律 None，绝不偷偷给 Flash/ZCode
+        落标、也不把已退役的 HungerG 池当可派主力。"""
+        self.assertEqual(
+            qd._qoder_max_pool_key(qd.RUNTIME_INTERNATIONAL, 'Qwen4-Max-Preview'),
+            'qoder:Qwen4-Max-Preview')
+        self.assertIsNone(qd._qoder_max_pool_key(qd.RUNTIME_INTERNATIONAL, 'HungerG'))
         self.assertIsNone(qd._qoder_max_pool_key(qd.RUNTIME_CN, 'HungerG'))
         # CN 自定义友好名（短横线）→ CN 自定义 Max 池，独立于内置池。
         self.assertEqual(qd._qoder_max_pool_key(qd.RUNTIME_CN, 'Qwen-3.8-Max'),
@@ -979,15 +991,15 @@ class MainForceLimitRealEntryTests(_NoPopen):
 
     # ---------- 3. 国际内置 Max 失败：只落国际自己那一个池 ----------
     def test_main_records_international_max_only(self):
-        argv, out = self._intl_case('intl-max', 'HungerG')
+        argv, out = self._intl_case('intl-max', 'Qwen4-Max-Preview')
         rc, _printed = self._run_main(argv, self._failure_envelope([_CN_LIMIT_TEXT]),
                                       exit_code=1)
         self.assertEqual(rc, 3, rc)
-        self.assertEqual(self._limited_pools(), ['qoder:HungerG'])
+        self.assertEqual(self._limited_pools(), ['qoder:Qwen4-Max-Preview'])
         self.assertFalse(qd.dp.main_force_limited(self.store, 'qodercn:HungerG'))
         self.assertFalse(qd.dp.main_force_limited(self.store, 'qodercn:Qwen-3.8-Max'))
         attempt = self._attempt_by_task('T-intl-max')
-        self.assertEqual(attempt['pool_key'], 'qoder:HungerG')
+        self.assertEqual(attempt['pool_key'], 'qoder:Qwen4-Max-Preview')
         self.assertEqual(attempt['runtime'], qd.RUNTIME_INTERNATIONAL)
         self.assertEqual(attempt['state'], 'finished')
         self.assertTrue(self._summary(out)['capacity_released'])
@@ -996,7 +1008,7 @@ class MainForceLimitRealEntryTests(_NoPopen):
     def test_main_success_body_mentioning_limit_text_is_never_recorded(self):
         body = ('9. 建议下一步：继续。\n\n' + _CN_LIMIT_TEXT +
                 '\n（以上为正文里出现的一句话，不是错误载体）')
-        argv, out = self._intl_case('success-text', 'HungerG')
+        argv, out = self._intl_case('success-text', 'Qwen4-Max-Preview')
         rc, summary = self._run_main(argv, self._success_envelope(body), exit_code=0)
         self.assertEqual(rc, 0, rc)
         self.assertTrue(summary['protocol_success'])
@@ -1019,7 +1031,7 @@ class MainForceLimitRealEntryTests(_NoPopen):
              None, 4294967295))
         for tag, errors, denials, errors_info, exit_code in cases:
             with self.subTest(tag=tag):
-                argv, out = self._intl_case('terminal-' + tag, 'HungerG')
+                argv, out = self._intl_case('terminal-' + tag, 'Qwen4-Max-Preview')
                 rc, _printed = self._run_main(
                     argv, self._failure_envelope(errors, permission_denials=denials,
                                                  errors_info=errors_info),

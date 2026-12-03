@@ -27,7 +27,7 @@ import quota_control as qc  # noqa: E402
 import dispatch_pool as dp  # noqa: E402
 dp.LUNA_DISABLED = False
 dp.CAPACITY[dp.LUNA_KEY] = None
-# BW-CN-WEAK-TAIL-20261129：弱档为 8 池 11 槽，CN 自定义 Max 仅 weak 夜间可派；
+# BW-HUNGERG-REMOVE-20261201：弱档为 6 池 9 槽，CN 自定义 Max 仅 weak 夜间可派；
 # 两区 Flash 与 Sonus 按真实遗留在途形态直接插库构造，故本文件同时引入 dispatch_mode。
 from dispatch_mode_support import dispatch_mode  # noqa: E402
 import zcode_direct as zd  # noqa: E402
@@ -37,7 +37,7 @@ T0 = datetime(2026, 10, 8, 15, 0, 0, tzinfo=timezone.utc)  # 北京时间 23:00�
 PROVIDER = 'account:bigmodel-individual-coding-plan'      # 受信任（含 bigmodel）
 UNTRUSTED = 'account:some-other-vendor-plan'              # 非受信任渠道
 ZCODE = 'zcode:GLM-5.3'
-QMAX = 'qoder:HungerG'
+QMAX = 'qoder:Qwen4-Max-Preview'
 QFLASH = 'qoder:Qwen3.8-Flash'
 SECTIONS = pc.SECTION_HEADERS
 CLOSING = pc.CLOSING_LINE
@@ -73,8 +73,8 @@ class _TmpBase(unittest.TestCase):
         # 绝不使用真实/共享池：显式临时库，且断言不是默认路径。
         self.assertNotEqual(str(self.dispatch), str(dp.default_store_path()))
         # BW-CODEBUDDY-MAIN-S3 + BW-WORKER-WIDGET-20261018-S3 + BW-OPENCODE-20261019-S3 +
-        # BW-CN-WEAK-TAIL-20261129：物理 18 槽满池基线。setUp 已占 CodeBuddy
-        # deepseek 与 GLM 各 1 槽；这里补满其余 16 槽（含 weak 11 槽）。
+        # BW-HUNGERG-REMOVE-20261201：物理 17 槽满池基线。setUp 已占 CodeBuddy
+        # deepseek 与 GLM 各 1 槽；这里补满其余 15 槽（含 weak 9 槽）。
         # 两池夹具只作物理占位、pool_key 均已登记；绝不放宽任何安全断言。
         with contextlib.closing(dp.connect(self.dispatch)) as conn:
             conn.execute('INSERT INTO attempts(token, task_id, runtime, model, pool_key, '
@@ -112,30 +112,30 @@ class _TmpBase(unittest.TestCase):
 
     def _fill_six(self):
         # 保留历史方法名与 token 索引，避免改变各状态机用例的释放目标：
-        # toks[0]=ZCode、[1]=国际 HungerG、[2]=CN HungerG、[3:5]=CN 自定义 Max、
-        # [5:9]=两区 Flash、[9:11]=Claude、[11]=OpenCode DeepSeek、[12]=OpenCode Go。
-        # 其余弱档尾部槽（ZCode Flash、CN HungerG 第二席、CN DeepSeek 两席）返回在
-        # 索引 13 以后。全部真实 reserve/claim，不删除任何安全断言。
+        # toks[0]=ZCode、[1]=国际 Qwen4-Max-Preview、[3:5]=CN 自定义 Max、
+        # [5:9]=两区 Flash、[9:11]=Claude、[11]=OpenCode DeepSeek、[17]=Cursor auto。
+        # 其余弱档尾部槽（ZCode Flash、CN DeepSeek 两席）返回在索引 13 以后。
+        # 全部真实 reserve/claim，不删除任何安全断言。
         return self._fill_six_locked()
 
     def _fill_six_locked(self):
-        toks = [None] * 13
+        toks = [None] * 18
         with dispatch_mode('medium'):
-            # strong/medium 不变：T0=北京周四 23:00，HungerG 夜间门放行。
+            # strong/medium 不变：T0=北京周四 23:00，国际 Qwen4-Max-Preview 夜间门放行。
             for i, (rt, md, ex) in enumerate((('zcode', 'GLM-5.3', 'zcode'),
-                                              ('qoder', 'HungerG', 'qoder'))):
+                                              ('qoder', 'Qwen4-Max-Preview', 'qoder'))):
                 r = dp.reserve(self.dispatch, task_id=f'f{i}', runtime=rt, model=md,
                                workspace=str(self._ws_for(f'f{i}')), prompt_sha256='p',
                                stage='s1', now=T0, executor=ex, _preclaim=False)
                 self.assertTrue(r.get('allowed') and r.get('token'), r)
                 toks[i] = r['token']
         with dispatch_mode('weak'):
-            # 严格按现行 weak 队首顺序补齐。setUp 已占 GLM，medium 已占国际
-            # HungerG，因此依次为 OpenCode Go → OpenCode DeepSeek → Claude×2 →
-            # ZCode Flash → CN 自定义 Max×2 → CN HungerG×2 → CN DeepSeek×2。
+            # 严格按现行 weak 队首顺序补齐。setUp 已占 GLM、medium 已占国际
+            # Qwen4-Max-Preview，因此依次为 OpenCode DeepSeek → Cursor auto →
+            # Claude×2 → ZCode Flash → CN 自定义 Max×2 → CN DeepSeek×2。
             weak_combos = (
-                (12, 'opencode-go', dp.OPENCODE_GO_MODEL, 'opencode-go'),
                 (11, 'opencode', dp.OPENCODE_DEEPSEEK_MODEL, 'opencode'),
+                (17, 'cursor', dp.CURSOR_MODEL, 'cursor'),
                 (9, 'claude', 'deepseek-flash', 'claude'),
                 (10, 'claude', 'deepseek-flash', 'claude'),
                 (13, 'zcode', 'GLM-5.3-Flash', 'zcode'),
@@ -404,7 +404,8 @@ class DispatchRoutingTests(_TmpBase):
         with dispatch_mode('medium'):
             self._seed_rotation(5, 0)
             out = dp.consume_for_entry(self.dispatch, task_id='t2', runtime='qoder',
-                                       model='HungerG', workspace=str(self._ws_for('t2')),
+                                       model='Qwen4-Max-Preview',
+                                       workspace=str(self._ws_for('t2')),
                                        prompt_sha256='p', stage='s1', chat_id='c1',
                                        executor='qoder', quota_store=self.quota, now=T0)
             self.assertTrue(out['allowed'], out)
@@ -498,7 +499,7 @@ class DispatchRoutingTests(_TmpBase):
             self.assertEqual(self._active(ZCODE), 0)
 
     def test_reclaim_skips_blocked_zcode(self):
-        # 历史 hold 不冒充耗尽：必须真实填满 20 槽才可记录 capacity 票据。
+        # 历史 hold 不冒充耗尽：必须真实填满 17 槽才可记录 capacity 票据。
         # _fill_six 保留 ZCode 与 QMax 的独立占位，并在 weak 严格队首顺序补满
         # 其余可派槽；Flash/Sonus/CodeBuddy deepseek 用真实遗留在途形态占位。
         with dispatch_mode('medium'):
@@ -600,8 +601,8 @@ class LunaStateMachineTests(_TmpBase):
     def test_degradation_ask_allowed_below_six_full_with_evidence(self):
         """BW-SIMPLE-PRIORITY-RETRY-S5 + BW-OPENCODE-20261019-S3：历史 ZCode hold 不再作为
         客观证据——S3 起普通轮仍会真实尝试 Z，quota-only ask 必须被拒。这里先真实填满
-        全部候选槽（_fill_six 起含恢复的 ZCode 1 槽与两 OpenCode 免费槽，总量
-        15），再用
+        全部候选槽（_fill_six 起含恢复的 ZCode 1 槽与 OpenCode DeepSeek 1 槽，总量
+        17），再用
         degradation_reason='capacity' 记录票据；同时保留对 quota-only ask 的拒绝断言，
         证明新政策下旧 availability 不足以冒充耗尽。"""
         # 真实填满全部候选槽（含恢复的 ZCode 1 槽占位与两 OpenCode 槽）→ capacity 降级
@@ -609,7 +610,7 @@ class LunaStateMachineTests(_TmpBase):
         self._fill_six()
         ask = dp.ask_record(self.dispatch, task_id='dg', scope=self._scope('dg'),
                             ask_message_id='m1', now=T0, degradation_reason='capacity',
-                            degradation_detail='all 20 domestic slots are in-flight',  # BW-WEAK-RESTRUCTURE-20261116: 16->17
+                            degradation_detail='all 17 domestic slots are in-flight',  # BW-WEAK-RESTRUCTURE-20261116: 16->17
                             quota_store=self.quota)
         self.assertTrue(ask['recorded'], ask)
         # 独立任务：即使 _hold_zcode 也不足以支撑 quota-only ask（客观证据必须真实）。
@@ -642,8 +643,8 @@ class LunaStateMachineTests(_TmpBase):
         self.assertFalse(ask['recorded'], ask)
         self.assertTrue(any('objective evidence' in r for r in ask['reasons']),
                         ask['reasons'])
-        # 独立任务下用真实填满全部候选槽（含恢复的 ZCode 1 槽与两 OpenCode 免费槽，
-        # 总量 15）+ capacity
+        # 独立任务下用真实填满全部候选槽（含恢复的 ZCode 1 槽与 OpenCode DeepSeek 1 槽，
+        # 总量 17）+ capacity
         # 记录票据（默认 ask 语义）。这里再补一层
         # 语义：即便有 capacity 票据且已过 301s 截止、无用户回复，也不得由"超时"直接
         # 授权 Luna——只有用户明确 reply='luna' 才允许（见 test_degradation_explicit_luna_reply_claims）。
@@ -660,7 +661,7 @@ class LunaStateMachineTests(_TmpBase):
         self._fill_six()
         dp.ask_record(self.dispatch, task_id='dg4', scope=self._scope('dg4'),
                       ask_message_id='m1', now=T0, degradation_reason='capacity',
-                      degradation_detail='all 20 domestic slots in-flight',  # BW-WEAK-RESTRUCTURE-20261116: 16->17
+                      degradation_detail='all 17 domestic slots in-flight',
                       quota_store=self.quota)
         dp.reply(self.dispatch, task_id='dg4', choice='luna', now=T0)
         out = dp.claim_due(self.dispatch, task_id='dg4', now=T0, quota_store=self.quota)
@@ -768,13 +769,13 @@ class LunaStateMachineTests(_TmpBase):
 
     def test_preauth_capacity_degradation_timeout_luna_when_exhausted(self):
         """BW-CONTINUE-20261019-S8 收口：capacity 降级携带合法任务级预授权且候选客观
-        耗尽（全部 20 槽在途，BW-WEAK-RESTRUCTURE-20261116 起 16→17）时，固定 300 秒无回复按原单接续 Luna——299 秒仍 not_due，
+        耗尽（全部 17 槽在途，BW-HUNGERG-REMOVE-20261201 起 18→17）时，固定 300 秒无回复按原单接续 Luna——299 秒仍 not_due，
         301 秒到期单赢家。旧"capacity 一律禁止超时 Luna"的无条件阻断已作废。"""
         self._fill_six()
         sc = self._pa_scope('pac')
         ask = dp.ask_record(self.dispatch, task_id='pac', scope=sc, ask_message_id='m1',
                             now=T0, degradation_reason='capacity',
-                            degradation_detail='all 20 domestic slots are in-flight',  # BW-WEAK-RESTRUCTURE-20261116: 16->17
+                            degradation_detail='all 17 domestic slots are in-flight',
                             quota_store=self.quota)
         self.assertTrue(ask['recorded'], ask)
         early = dp.claim_due(self.dispatch, task_id='pac',
@@ -796,7 +797,7 @@ class LunaStateMachineTests(_TmpBase):
         self._fill_six()
         ask = dp.ask_record(self.dispatch, task_id='pacn', scope=self._scope('pacn'),
                             ask_message_id='m1', now=T0, degradation_reason='capacity',
-                            degradation_detail='all 20 domestic slots are in-flight',  # BW-WEAK-RESTRUCTURE-20261116: 16->17
+                            degradation_detail='all 17 domestic slots are in-flight',  # BW-WEAK-RESTRUCTURE-20261116: 16->17
                             quota_store=self.quota)
         self.assertTrue(ask['recorded'], ask)
         out = dp.claim_due(self.dispatch, task_id='pacn',
@@ -839,7 +840,7 @@ class LunaStateMachineTests(_TmpBase):
                           now=T0, degradation_reason='auth',
                           degradation_detail='executor auth failed this round',
                           quota_store=self.quota)
-            # combos[1] 是 (qoder, HungerG)：释放一个合格主力空位观察回收。
+            # combos[1] 是 (qoder, Qwen4-Max-Preview)：释放一个合格主力空位观察回收。
             self._free_slot(toks[1])
             out = dp.claim_due(self.dispatch, task_id='par',
                                now=T0 + timedelta(seconds=400), quota_store=self.quota)
@@ -1089,7 +1090,8 @@ class ZCodeEntryAvailabilityTests(_TmpBase):
             def spy_evaluate(baseline, work, copies_dir=None):
                 # 冻结进行中：原 zcode attempt 仍 active → 同 workspace 的第二 writer 必须被拒。
                 second = dp.select_and_claim(dispatch_store, task_id='second-writer',
-                                             runtime='qoder', model='HungerG',
+                                             runtime='qoder',
+                                             model='Qwen4-Max-Preview',
                                              workspace=str(self.ws), prompt_sha256='x' * 64,
                                              stage='s2', executor='qoder', now=T0,
                                              _preclaim=False)
@@ -1135,7 +1137,8 @@ class ZCodeEntryAvailabilityTests(_TmpBase):
                              and summary.get('placeholders_retained'))
             # 释放后同 workspace 第二 writer 现可放行（守卫确已打开，名额最终归还）。
             after = dp.select_and_claim(dispatch_store, task_id='second-writer',
-                                        runtime='qoder', model='HungerG',
+                                        runtime='qoder',
+                                        model='Qwen4-Max-Preview',
                                         workspace=str(self.ws), prompt_sha256='x' * 64,
                                         stage='s2', executor='qoder', now=T0,
                                         _preclaim=False)
@@ -1237,14 +1240,14 @@ class QoderEntryRoutingTests(_TmpBase):
             cmd = [sys.executable, self._runner(),
                    '--workspace', str(work), '--prompt-file', str(prompt),
                    '--output-dir', str(out), '--config', str(cfg), '--stage', stage,
-                   '--model', 'HungerG', '--dispatch-store', str(self.dispatch),
+                   '--model', 'Qwen4-Max-Preview', '--dispatch-store', str(self.dispatch),
                    '--quota-store', str(self.quota), '--quota-routes', str(self.routes)]
             proc = subprocess.run(cmd, capture_output=True, env=env, timeout=120)
             self.assertEqual(proc.returncode, 0, proc.stdout.decode('utf-8', 'replace')
                              + proc.stderr.decode('utf-8', 'replace'))
             summary = json.loads((out / 'summary.json').read_text(encoding='utf-8'))
             self.assertTrue(summary['protocol_success'], summary)
-            # 落库 attempt 必须是 qoder:HungerG，绝无 ZCode attempt。
+            # 落库 attempt 必须是 qoder:Qwen4-Max-Preview，绝无 ZCode attempt。
             # 只取本测试任务（task_id=stage）自己的行：setUp 占住 CodeBuddy 名额的真实 fixture
             # 行同样在 attempts 内，不能把整表都当成 Qoder 入口提交的行。
             with contextlib.closing(dp.connect(self.dispatch)) as conn:
@@ -1487,12 +1490,14 @@ class B4LunaReplyAndConstraintTests(_TmpBase):
         # （pool_key 真实登记，同 setUp CodeBuddy 夹具口径）。
         with dispatch_mode('medium'):
             sc = self._scope('qe')
-            sc = {**sc, 'executor': 'qoder', 'runtime': 'qoder', 'model': 'HungerG'}
+            sc = {**sc, 'executor': 'qoder', 'runtime': 'qoder',
+                  'model': 'Qwen4-Max-Preview'}
             # 占满 QMax 一席 + Flash 两席以正当化 capacity 降级。
             toks = []
             for i in range(1):
                 r = dp.reserve(self.dispatch, task_id=f'a{i}', runtime='qoder',
-                               model='HungerG', workspace=str(self._ws_for(f'a{i}')),
+                               model='Qwen4-Max-Preview',
+                               workspace=str(self._ws_for(f'a{i}')),
                                prompt_sha256='p', stage='s1', now=T0, executor='qoder')
                 self.assertTrue(r.get('allowed') and r.get('token'), r)
                 toks.append(r['token'])
@@ -1564,7 +1569,8 @@ class B4ComboExplicitTests(_TmpBase):
                 conn.execute("INSERT INTO rotation(pool_group, committed_zcode, committed_qoder, "
                              "updated_at_utc) VALUES('main',0,5,?)", (qc._iso(T0),))
             out = dp.consume_for_entry(self.dispatch, task_id='nq', runtime='qoder',
-                                       model='HungerG', workspace=str(self._ws_for('nq')),
+                                       model='Qwen4-Max-Preview',
+                                       workspace=str(self._ws_for('nq')),
                                        prompt_sha256='p', stage='s1', chat_id='c1',
                                        executor='qoder', quota_store=self.quota, now=T0)
             self.assertTrue(out['allowed'], out)
@@ -1846,12 +1852,12 @@ class B5ScopeComboTests(_TmpBase):
     def test_combo_without_runtime_reclaims_only_flash_never_max(self):
         # BW-WEAK-RESTRUCTURE-20261116：两区 Qwen3.8-Flash 已从所有档位可新派集合移除，
         # 「pinned combo 只等该组合、绝不被腾出的 Max 满足」的语义改用仍可派的
-        # claude:deepseek-flash combo 表达；qoder:HungerG 改用 medium 档 reserve。
+        # claude:deepseek-flash combo 表达；国际 Qwen4-Max-Preview 改用 medium 档 reserve。
         with dispatch_mode('medium'):
             sc = {**self._scope('fl'), 'executor': 'claude', 'model': 'deepseek-flash'}
-            # BW-POOL-SPLIT-20261010-S3：国际 qoder:HungerG 只有 1 槽；填 1 槽 +
+            # 国际 qoder:Qwen4-Max-Preview 只有 1 槽；填 1 槽 +
             # 2 claude（pinned combo 自身满）。
-            max_toks = [self._reserve(0, 'qoder', 'HungerG', 'qoder')]
+            max_toks = [self._reserve(0, 'qoder', 'Qwen4-Max-Preview', 'qoder')]
             combo_toks = [self._reserve(i, 'claude', 'deepseek-flash', 'claude')
                           for i in range(2)]
             ask = dp.ask_record(self.dispatch, task_id='fl', scope=sc, ask_message_id='m1',
@@ -1871,7 +1877,7 @@ class B5ScopeComboTests(_TmpBase):
         # combo 表达；qoder:Qwen4-Max-Preview 改用 medium 档 reserve 作不受触碰对照。
         with dispatch_mode('medium'):
             sc = {**self._scope('fr'), 'executor': 'claude', 'model': 'deepseek-flash'}
-            self._reserve(0, 'qoder', 'HungerG', 'qoder')
+            self._reserve(0, 'qoder', 'Qwen4-Max-Preview', 'qoder')
             combo_toks = [self._reserve(i, 'claude', 'deepseek-flash', 'claude')
                           for i in range(2)]
             ask = dp.ask_record(self.dispatch, task_id='fr', scope=sc, ask_message_id='m1',
@@ -1985,24 +1991,24 @@ class PreauthRoundFailureContinuationTests(_TmpBase):
             self.assertEqual(self._luna_active(), 1)
 
     def test_only_authorized_codebuddy_subset_failed_luna_at_300(self):
-        # 反例 3：用户只授权一个「两个精确模型各 1 独立槽」的执行器子集，本轮都真实失败。
+        # 反例 3：用户只授权两个「各 1 独立槽」的精确池子集，本轮都真实失败。
         # 修复前：299 秒空位被 domestic_reclaim 重新认领；修复后失败候选不回收，
-        # 300 秒 Luna 单赢家；其它执行器的空位与本任务无关，绝不据此扩授权。
-        # BW-WEAK-RESTRUCTURE-20261116：CodeBuddy 两模型已从所有档位可新派集合移除
-        # （mode_excluded 不算耗尽、fail-closed），「两精确模型各 1 独立槽」的授权子集
-        # 改用同构的 opencode 两个精确免费模型（OpenCode DeepSeek + OpenCode Go HungerG
-        # Free）表达（weak 档，_fill_six 真实占满）。
+        # 300 秒 Luna 单赢家；其它池的空位与本任务无关，绝不据此扩授权。
+        # BW-HUNGERG-REMOVE-20261201：OpenCode Go 已 0 容量 legacy-retired，改用 weak 档
+        # 仍可派且各 1 槽、被 _fill_six 真实占满的 OpenCode DeepSeek + CodeBuddy GLM。
         toks = self._fill_six()
         sc = self._pa_scope('rf-cb', failed=[dp.OPENCODE_DEEPSEEK_POOL_KEY,
-                                             dp.OPENCODE_GO_POOL_KEY],
-                            executor='opencode')
+                                             dp.CODEBUDDY_GLM_POOL_KEY],
+                            allowed_candidates=[dp.OPENCODE_DEEPSEEK_POOL_KEY,
+                                                dp.CODEBUDDY_GLM_POOL_KEY])
         ask = dp.ask_record(self.dispatch, task_id='rf-cb', scope=sc,
                             ask_message_id='m1', now=T0, degradation_reason='auth',
-                            degradation_detail='both opencode combos failed this round',
+                            degradation_detail='both authorized precise pools failed this '
+                                               'round',
                             quota_store=self.quota)
         self.assertTrue(ask['recorded'], ask)
-        self._finish_token(toks[11])  # 本轮失败的 opencode:deepseek 腾出空位
-        self._finish_token(toks[12])  # 本轮失败的 opencode-go:hungerg-free 腾出空位
+        self._finish_token(toks[11])           # 本轮失败的 opencode:deepseek 腾出空位
+        self._finish_token('cb-glm-fixture')   # 本轮失败的 codebuddy:glm 腾出空位
         early = dp.claim_due(self.dispatch, task_id='rf-cb',
                              now=T0 + timedelta(seconds=299), quota_store=self.quota)
         self.assertFalse(early['claimed'], early)
@@ -2013,14 +2019,12 @@ class PreauthRoundFailureContinuationTests(_TmpBase):
         self.assertEqual(due['mode'], 'luna', due)
         self.assertEqual(self._active(dp.OPENCODE_DEEPSEEK_POOL_KEY), 0,
                          '本轮失败的 opencode 绝不被重新认领')
-        self.assertEqual(self._active(dp.OPENCODE_GO_POOL_KEY), 0,
-                         '本轮失败的另一 opencode 槽同样绝不被重新认领')
-        # BW-WEAK-RESTRUCTURE-20261116：CodeBuddy 两池已从所有档位可新派集合移除，
-        # 其真实占位保持原样（切档不追杀、不假释放），绝不因其它池腾出空位被改派。
+        self.assertEqual(self._active(dp.CODEBUDDY_GLM_POOL_KEY), 0,
+                         '本轮失败的另一授权槽同样绝不被重新认领')
+        # 未授权的 CodeBuddy deepseek 真实占位保持原样（切档不追杀、不假释放），绝不
+        # 因其它池腾出空位被改派。
         self.assertEqual(self._active(dp.CODEBUDDY_POOL_KEY), 1,
-                         'mode_excluded 的 CodeBuddy 占位不被追杀、也不被本任务改派')
-        self.assertEqual(self._active(dp.CODEBUDDY_GLM_POOL_KEY), 1,
-                         'mode_excluded 的 CodeBuddy GLM 占位不被追杀、也不被本任务改派')
+                         '未授权池的占位不被追杀、也不被本任务改派')
 
     def test_pinned_combo_failed_all_eight_full_luna_at_300(self):
         # 纯 exact combo + 合法任务级预授权 + 该 combo 本轮真实失败、满池：

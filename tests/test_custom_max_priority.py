@@ -22,7 +22,7 @@ import stage_selection as ss  # noqa: E402
 import install_desktop_skill as installer  # noqa: E402
 
 CODEBUDDY = 'codebuddy:glm-5.3-flash'
-QMAX = 'qoder:HungerG'
+QMAX = 'qoder:Qwen4-Max-Preview'
 CN_MAX = 'qodercn:Qwen-3.8-Max'
 CN_CUSTOM_MAX = 'qodercn:Qwen-3.8-Max'
 CN_DS = 'qodercn:DeepSeek-Flash'
@@ -131,8 +131,8 @@ class CustomMaxPriorityTests(_Base):
                 self.assertEqual(self.reserve('m', 'qodercn', 'Qwen-3.8-Max',
                                               executor='qodercn')['reason'],
                                  'mode_excluded')
-        self.assertEqual(dm.priority_for_pool(CN_CUSTOM_MAX, 'weak'), 7)
-        self.assertEqual(dm.priority_for_pool(CN_DS, 'weak'), 8)
+        self.assertEqual(dm.priority_for_pool(CN_CUSTOM_MAX, 'weak'), 6)
+        self.assertEqual(dm.priority_for_pool(CN_DS, 'weak'), 7)
         self.assertEqual(dp.capacity_for('qodercn:HungerG'), 0)
         self.assertNotIn('qodercn:HungerG', dm.WEAK_PRIORITY)
 
@@ -161,7 +161,7 @@ class CustomMaxPriorityTests(_Base):
         with dispatch_mode('weak'):
             day = self.claim('auto-day', 'zcode', 'GLM-5.3-Flash', now=DAY)
             self.assertTrue(day.get('routing_required'), day)
-            self.assertEqual(day['selected']['pool_key'], dp.OPENCODE_GO_POOL_KEY, day)
+            self.assertEqual(day['selected']['pool_key'], OPENCODE_DS, day)
         for pk in dm.allowed_pools_for_mode('weak'):
             if pk != CN_CUSTOM_MAX:
                 self.seed(pk, dp.capacity_for(pk))
@@ -214,12 +214,12 @@ class SameOrderAndGuardsTests(_Base):
     def test_stage_preview_and_atomic_entry_same_order(self):
         r = self.plan(dm.allowed_pools_for_mode('weak'))
         self.assertEqual(r['refused'], None, r)
-        self.assertEqual(r['selected']['pool_key'], dp.OPENCODE_GO_POOL_KEY, r)
+        self.assertEqual(r['selected']['pool_key'], OPENCODE_DS, r)
         self.assertEqual(r['candidate_filters'][CN_CUSTOM_MAX], 'eligible', r)
-        out = self.claim('t1', dp.OPENCODE_GO_RUNTIME, dp.OPENCODE_GO_MODEL)
-        self.assertEqual(out['pool_key'], dp.OPENCODE_GO_POOL_KEY, out)
-        self.assertEqual(out['selected'], {'runtime': dp.OPENCODE_GO_RUNTIME,
-                                           'model': dp.OPENCODE_GO_MODEL}, out)
+        out = self.claim('t1', 'opencode', dp.OPENCODE_DEEPSEEK_MODEL)
+        self.assertEqual(out['pool_key'], OPENCODE_DS, out)
+        self.assertEqual(out['selected'], {'runtime': 'opencode',
+                                           'model': dp.OPENCODE_DEEPSEEK_MODEL}, out)
 
     def test_capacity_eighteen_authority(self):
         self.assertEqual(dp.DOMESTIC_TOTAL_CAPACITY, 18)
@@ -227,8 +227,8 @@ class SameOrderAndGuardsTests(_Base):
                          + sum(dp.OVERFLOW_CAPACITY.values()), 18)
         self.assertEqual(sum(dp.capacity_for(k) for k in dm.ALL_POOL_KEYS), 17)
         self.assertEqual(sum(dp.capacity_for(k)
-                             for k in dm.allowed_pools_for_mode('weak')), 11)
-        for mode, count, slots in (('strong', 3, 4), ('medium', 3, 4), ('weak', 8, 11)):
+                             for k in dm.allowed_pools_for_mode('weak')), 10)
+        for mode, count, slots in (('strong', 3, 4), ('medium', 3, 4), ('weak', 7, 10)):
             pools = dm.allowed_pools_for_mode(mode)
             self.assertEqual((len(pools), sum(dp.capacity_for(pk) for pk in pools)),
                              (count, slots), mode)

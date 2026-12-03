@@ -93,15 +93,16 @@ def discover_entry_config(explicit, repo_default: Path, installed_fn):
 # 运行时名称（报告/池/预检共用口径）：国际 Node-bundle = 'qoder'；本机原生 CN = 'qodercn'。
 RUNTIME_INTERNATIONAL = 'qoder'
 RUNTIME_CN = 'qodercn'
-# 国际 CLI 的官方模型键是 hmodel；CN 不提供可验证的 HungerG 后端，禁止请求或默认。
-# 旧 Qwen4/Qwen3.8-Max 池键已 retired；带短横线的 qodercn:Qwen-3.8-Max 是独立自定义池。
+# BW-HUNGERG-REMOVE-20261201：国际 Qoder 主模型恢复为 Qwen4-Max-Preview；HungerG
+# 已退出所有档位，不再有 transport 映射，也不再作为 CN 缺省/白名单。
+# 带短横线的 qodercn:Qwen-3.8-Max 是独立自定义池。
 # CN 内置官方模型白名单：argv `--model` 直接使用这些字面串（不查 model_ids、
 # 绝不猜 UUID、也不把自定义名当成内置）。任何其它 CN 名字必须走 config.model_ids 映射，
 # 映射缺失即拒绝启动（零 Popen）。
 CN_BUILTIN_MODELS = ('Qwen4-Max-Preview', 'Qwen3.8-Flash', 'QoDuck')
-# 仅国际 runtime 使用 HungerG 缺省；CN 必须在命令行显式给出受支持模型。
-DEFAULT_MODEL = 'HungerG'
-QODER_TRANSPORT_MODEL_IDS = {'HungerG': 'hmodel'}
+DEFAULT_MODEL = 'Qwen4-Max-Preview'
+# 国际/CN 当前均按 CLI 官方模型名直传；HungerG 的 hmodel 映射已随档位移除。
+QODER_TRANSPORT_MODEL_IDS = {}
 # 契约单点定义在 prompt_contract；此处再导出同名常量，保持既有引用（analyze_report、
 # codebuddy/zcode 复用本模块的分析器）与 test_parallel_execution 的 qd.SECTION_HEADERS 不变。
 REPORT_START = pc.REPORT_START
@@ -196,8 +197,6 @@ def resolve_cn_model_id(cfg: dict, model: str):
     - **自定义模型**（含 Qwen-3.8-Max、DeepSeek-Flash）：必须走 config.model_ids 映射到
       真实服务端 ID；缺映射返回 None（绝不猜同名的内建/Qwen 模型、也绝不把友好名当 ID 直发）。
     任何其它值一律 None。"""
-    if model == 'HungerG':
-        return None
     if isinstance(model, str) and model in CN_BUILTIN_MODELS:
         return model
     return cfg['model_ids'].get(model)
@@ -694,11 +693,11 @@ _QUOTA_HARD_LIMIT_MARKERS = (
 
 
 def _qoder_max_pool_key(runtime, model):
-    """只有国际 Qoder HungerG 与 CN 自定义 Qwen-3.8-Max 可承载明确限额标记。
-    其它 runtime/model（含 CN HungerG、任一 Flash、ZCode、国际自定义名）一律 None。
-    绝不偷偷给 Flash/ZCode 落标，也绝不把已退役的 CN HungerG 当作可派主力。"""
-    if model == 'HungerG' and runtime == RUNTIME_INTERNATIONAL:
-        return 'qoder:HungerG'
+    """只有国际 Qwen4-Max-Preview 与 CN 自定义 Qwen-3.8-Max 可承载明确限额标记。
+    其它 runtime/model（含任一 HungerG、任一 Flash、ZCode、国际自定义名）一律 None。
+    绝不偷偷给 Flash/ZCode 落标，也绝不把已退役的 HungerG 池当作可派主力。"""
+    if model == 'Qwen4-Max-Preview' and runtime == RUNTIME_INTERNATIONAL:
+        return 'qoder:Qwen4-Max-Preview'
     if model == 'Qwen-3.8-Max' and runtime == RUNTIME_CN:
         return 'qodercn:Qwen-3.8-Max'
     return None
@@ -886,15 +885,6 @@ def main():
                           'runtime': RUNTIME_CN,
                           'reasons': ['qodercn requires an explicit supported --model; '
                                       'refusing to default or silently select another model']},
-                         ensure_ascii=False))
-        return 2
-    if args.runtime == RUNTIME_CN and args.model == 'HungerG':
-        print(json.dumps({'cn_model_unsupported': True, 'sent': False, 'exit_code': 2,
-                          'runtime': RUNTIME_CN, 'model_requested': args.model,
-                          'pool_key': 'qodercn:HungerG',
-                          'reasons': ['Qoder CN does not expose a verifiable HungerG '
-                                      'backend; the pool is retired and new dispatch is '
-                                      'refused without substituting another model']},
                          ensure_ascii=False))
         return 2
     # 配置解析和目录创建之前先执行档位与时段硬门；精确 legacy claim 仍走完整消费校验。

@@ -141,27 +141,29 @@ class TestModuleDiscipline(_WidgetBase):
 
     def test_row_defs_match_authoritative_priority_and_totals(self):
         order = [pk for pk, _, _ in wsw.ROW_DEFS]
-        # 静态 ROW_DEFS 共 13 行（Sonus + 12 条历史/现役展示行）。
+        # 静态 ROW_DEFS 共 13 行（Sonus + 12 条历史/现役展示行；OpenCode Go 行已删除）。
         self.assertEqual(order[:13], [
             dp.SONUS_POOL_KEY,
             dp.CN_CUSTOM_MAX_POOL_KEY,
             'qodercn:DeepSeek-Flash',
             dp.CLAUDE_POOL_KEY, dp.QMAX_POOL_KEY, dp.CODEBUDDY_POOL_KEY,
-            dp.OPENCODE_GO_POOL_KEY, dp.OPENCODE_DEEPSEEK_POOL_KEY,
+            dp.OPENCODE_DEEPSEEK_POOL_KEY, dp.CURSOR_POOL_KEY,
             dp.CODEBUDDY_GLM_POOL_KEY, dp.QFLASH_POOL_KEY, dp.CN_FLASH_POOL_KEY,
             dp.ZCODE_POOL_KEY, dp.ZCODE_FLASH_POOL_KEY])
         self.assertEqual(order[13:], [dp.LUNA_KEY])  # 本测试模块为历史用例追加的 Luna 行
         self.assertNotIn(dp.LUNA_KEY, order[:13])
+        self.assertNotIn(dp.OPENCODE_GO_POOL_KEY, order)
         # 生产 ROW_DEFS 原件：恰好 13 行、无 Luna。
         prod_order = [pk for pk, _, _ in PROD_ROW_DEFS]
         self.assertEqual(prod_order, order[:13])
         self.assertEqual(len(prod_order), 13)
         self.assertEqual(prod_order.count(dp.SONUS_POOL_KEY), 1)
+        self.assertEqual(prod_order.count(dp.CURSOR_POOL_KEY), 1)
         self.assertEqual(prod_order.count(dp.ZCODE_POOL_KEY), 1)
         # 弱档专用 GLM-5.3-Flash 恰好一行（独立池键）。
         self.assertEqual(prod_order.count(dp.ZCODE_FLASH_POOL_KEY), 1)
         self.assertEqual(prod_order[0], dp.SONUS_POOL_KEY)
-        # 强档按共享优先级动态排序，两 HungerG 同层时沿用基准顺序。
+        # 强档按共享优先级动态排序，国际 Qwen4 与 Claude 分层。
         self.assertEqual(dm.STRONG_PRIORITY[dp.SONUS_POOL_KEY], 1)
         self.assertEqual(dm.STRONG_PRIORITY[dp.ZCODE_POOL_KEY], 3)
         self.assertEqual(dm.STRONG_PRIORITY[dp.CLAUDE_POOL_KEY], 2)
@@ -172,7 +174,7 @@ class TestModuleDiscipline(_WidgetBase):
         with dispatch_mode('strong'):
             strong_snap = self._snap()
         self.assertTrue(strong_snap['ok'])
-        # Sonus 从所有档位去除——strong 空闲显示国际 HungerG / Claude / ZCode。
+        # Sonus 从所有档位去除——strong 空闲显示国际 Qwen4-Max-Preview / Claude / ZCode。
         strong_rows = [r for r in strong_snap['rows']
                        if r['pool_key'] != dp.LUNA_KEY]
         self.assertNotIn(dp.SONUS_POOL_KEY, [r['pool_key'] for r in strong_rows])
@@ -181,10 +183,10 @@ class TestModuleDiscipline(_WidgetBase):
         strong_prios = [r['priority'] for r in strong_rows]
         self.assertEqual(strong_prios, sorted(strong_prios), strong_prios)
         self.assertEqual(strong_prios, [1, 2, 3])
-        # 弱档 8 池按层序（层内平票按静态行序）。
+        # 弱档 7 池按层序（层内平票按静态行序）。
         weak_prios = [dp.POOL_PRIORITY[pk] for pk in dm.WEAK_POOL_KEYS]
         self.assertEqual(weak_prios, sorted(weak_prios), weak_prios)
-        self.assertEqual(weak_prios, [1, 2, 3, 4, 5, 6, 7, 8])
+        self.assertEqual(weak_prios, [1, 2, 3, 4, 5, 6, 7])
         self.assertEqual(dp.POOL_PRIORITY, dict(dm.WEAK_PRIORITY))
         # 弱档展示行按优先级动态排序，CN 两池位于尾部。
         self.assertIn('qodercn:DeepSeek-Flash', order)
@@ -197,18 +199,18 @@ class TestModuleDiscipline(_WidgetBase):
         self.assertEqual(dp.MAIN_FORCE_CAPACITY[dp.SONUS_POOL_KEY], 1)
         self.assertEqual(sum(dp.capacity_for(k) for k in dm.ALL_POOL_KEYS), 17)
         self.assertEqual(dp.MAIN_FORCE_CAPACITY[dp.ZCODE_POOL_KEY], 1)
-        # 弱档 ZCode 专用 GLM-5.3-Flash 独立 1 槽；OpenCode Go 独立 1 槽。
+        # 弱档 ZCode 专用 GLM-5.3-Flash 独立 1 槽；OpenCode Go 已退出档位（0 容量 legacy）。
         self.assertEqual(dp.MAIN_FORCE_CAPACITY[dp.ZCODE_FLASH_POOL_KEY], 1)
         self.assertEqual(dp.MAIN_FORCE_CAPACITY[dp.CODEBUDDY_GLM_POOL_KEY], 1)
         self.assertEqual(dp.MAIN_FORCE_CAPACITY[dp.OPENCODE_DEEPSEEK_POOL_KEY], 1)
-        self.assertEqual(dp.MAIN_FORCE_CAPACITY[dp.OPENCODE_GO_POOL_KEY], 1)
+        self.assertEqual(dp.capacity_for(dp.OPENCODE_GO_POOL_KEY), 0)
+        self.assertIn(dp.OPENCODE_GO_POOL_KEY, dp.LEGACY_RETIRED_POOL_KEYS)
         self.assertEqual(dp.capacity_for(dp.OPENCODE_GLM_POOL_KEY), 0)
         # 用户明确要求的完整 CN 名称，绝不再写「CN 内置/CN 自定义」。
         labels = dict((pk, label) for pk, label, _ in wsw.ROW_DEFS)
         self.assertNotIn(dp.CN_MAX_POOL_KEY, labels)
-        self.assertEqual(labels[dp.QMAX_POOL_KEY], 'Qoder 国际／HungerG')
-        self.assertEqual(labels[dp.OPENCODE_GO_POOL_KEY],
-                         'OpenCode Go／HungerG Free')
+        self.assertEqual(labels[dp.QMAX_POOL_KEY], 'Qoder 国际／Qwen4-Max-Preview')
+        self.assertNotIn(dp.OPENCODE_GO_POOL_KEY, labels)
         self.assertEqual(labels[dp.CN_CUSTOM_MAX_POOL_KEY],
                          'Qoder CN／Qwen-3.8-Max')
         # BW-HOVER-REPAIR-20261019-S7：CodeBuddy 使用国际账号，两个模型行可见名称
@@ -227,10 +229,8 @@ class TestModuleDiscipline(_WidgetBase):
             self.assertNotIn('CN 内置', note)
             self.assertNotIn('CN 自定义', note)
             self.assertNotIn('共用', note)
-            # CodeBuddy DeepSeek 已下调至层=5；只有弱档第一的 OpenCode Go 行可写
-            # 「最高优先」，其它行注释都不得再写。
-            if pk != dp.OPENCODE_GO_POOL_KEY:
-                self.assertNotIn('最高优先', note)
+            # OpenCode Go 行已删除；任何行注释都不得再写「最高优先」。
+            self.assertNotIn('最高优先', note)
         # Claude 行文案明确「全天 / 无时段门」，不得再写"空闲时段门"。
         notes = dict((pk, note) for pk, _label, note in wsw.ROW_DEFS)
         self.assertIn('全天', notes[dp.CLAUDE_POOL_KEY])
@@ -300,13 +300,13 @@ class TestSnapshotStates(_WidgetBase):
         snap = self._snap()
         self.assertTrue(snap['ok'])
         self.assertEqual(snap['domestic_active'], 0)
-        # 弱档 8 个可新派池；默认快照为上海 23:00，CN Qwen Max 在夜间窗内。
+        # 弱档 7 个可新派池；默认快照为上海 23:00，CN Qwen Max 在夜间窗内。
         self.assertEqual(snap['domestic_total_capacity'], 18)
         policy_rows = [r for r in snap['rows'] if r['pool_key'] != dp.LUNA_KEY]
-        self.assertEqual(len(policy_rows), 8)
+        self.assertEqual(len(policy_rows), 7)
         self.assertEqual([r['pool_key'] for r in policy_rows], [
-            dp.OPENCODE_GO_POOL_KEY, dp.QMAX_POOL_KEY,
-            dp.OPENCODE_DEEPSEEK_POOL_KEY, dp.CODEBUDDY_GLM_POOL_KEY,
+            dp.OPENCODE_DEEPSEEK_POOL_KEY, dp.CURSOR_POOL_KEY,
+            dp.CODEBUDDY_GLM_POOL_KEY,
             dp.CLAUDE_POOL_KEY, dp.ZCODE_FLASH_POOL_KEY,
             dp.CN_CUSTOM_MAX_POOL_KEY,
             'qodercn:DeepSeek-Flash'])
@@ -460,8 +460,8 @@ class TestSnapshotStates(_WidgetBase):
         with closing(self._conn()) as conn:
             self._insert(conn, 'cn1', dp.CN_CUSTOM_MAX_POOL_KEY, 'running', child_pid=4321,
                          child_created='111', started=PEAK - timedelta(seconds=600))
-        # 弱档白天：两 HungerG 已在弱档（层2/层3），无任何时段门——CN HungerG 的
-        # running 行如实参与本档；国际 HungerG 空闲行显示「空闲」；claude 弱档也无门。
+        # 弱档白天：CN 自定义 Qwen-3.8-Max 在弱档（层5）但受夜间门，running 行如实参与
+        # 本档；国际 Qwen4-Max-Preview 已不在弱档（空闲整行隐藏）；claude 弱档无门。
         with dispatch_mode('weak'):
             snap = self._snap(now=PEAK, probe=probe)
             cn = self._row(snap, dp.CN_CUSTOM_MAX_POOL_KEY)
@@ -469,13 +469,10 @@ class TestSnapshotStates(_WidgetBase):
             self.assertTrue(cn['window_blocked'])
             self.assertEqual(cn['state'], 'running')
             self.assertEqual(cn['state_label'], '运行中')
-            # 空闲的被移出弱档池（两 Flash / zcode:GLM-5.3）整行隐藏。
-            for pk in (dp.QFLASH_POOL_KEY, dp.CN_FLASH_POOL_KEY, dp.ZCODE_POOL_KEY):
+            # 空闲的被移出弱档池（两 Flash / zcode:GLM-5.3 / 国际 Qwen4）整行隐藏。
+            for pk in (dp.QFLASH_POOL_KEY, dp.CN_FLASH_POOL_KEY, dp.ZCODE_POOL_KEY,
+                       dp.QMAX_POOL_KEY):
                 self.assertNotIn(pk, {r['pool_key'] for r in snap['rows']}, pk)
-            qm = self._row(snap, dp.QMAX_POOL_KEY)
-            self.assertEqual(qm['state'], 'idle')
-            self.assertFalse(qm['window_blocked'])
-            self.assertEqual(qm['state_label'], '空闲')
             row = self._row(snap, dp.CLAUDE_POOL_KEY)
             # 弱档纯优先级队列——无任何时段门，claude 空闲行如实显示「空闲」
             # （工作日高峰富标签口径移到中档，见下方 medium 分支断言）。
@@ -483,7 +480,7 @@ class TestSnapshotStates(_WidgetBase):
             self.assertFalse(row['window_blocked'])
             self.assertEqual(row['state_label'], wsw.STATE_LABELS['idle'])
             self.assertFalse(self._row(snap, dp.CODEBUDDY_GLM_POOL_KEY)['window_blocked'])
-        # 中档白天：两 HungerG 受夜间门，空闲显示固定富标签（仅显示层）。
+        # 中档白天：国际 Qwen4-Max-Preview 受夜间门，空闲显示固定富标签（仅显示层）。
         with dispatch_mode('medium'):
             snap = self._snap(now=PEAK, probe=probe)
             qm = self._row(snap, dp.QMAX_POOL_KEY)
@@ -491,7 +488,7 @@ class TestSnapshotStates(_WidgetBase):
             self.assertTrue(qm['window_blocked'])
             self.assertEqual(qm['state_label'], wsw.MAX_WINDOW_CLOSED_LABEL)
             self.assertEqual(qm['state_label'], '时段外（22:00–次日08:00）')
-            # claude：工作日高峰标签，与 HungerG 夜间窗可辨。
+            # claude：工作日高峰标签，与 Qwen4 夜间窗可辨。
             self.assertEqual(self._row(snap, dp.CLAUDE_POOL_KEY)['state_label'],
                              wsw.CLAUDE_PEAK_CLOSED_LABEL)
         # 强档白天：五个可派池全部无时段门，空闲即「空闲」，在途仍如实运行中；
@@ -2651,8 +2648,9 @@ class LunaDisabledWidgetTests(unittest.TestCase):
         self.assertNotIn(dp.LUNA_KEY, [row[0] for row in wsw.ROW_DEFS])
         # BW-ZCODE-RESTORE-1-20261022 + BW-STRONG-SONUS-20261024：ZCode 行恢复 + 新增
         # strong 专属 Sonus 行；BW-WEAK-RESTRUCTURE-20261116：新增弱档专用
-        # zcode:GLM-5.3-Flash 行 → 生产 ROW_DEFS 为 13（含且只含一个 ZCode 行、
-        # 一个 ZCode GLM-5.3-Flash 行、一个 Sonus 行）。
+        # zcode:GLM-5.3-Flash 行；BW-HUNGERG-REMOVE-20261201 删除 OpenCode Go 行 →
+        # 生产 ROW_DEFS 为 13（含且只含一个 ZCode 行、一个 ZCode GLM-5.3-Flash 行、
+        # 一个 Sonus 行、一个 Cursor auto 行）。
         self.assertEqual(len(wsw.ROW_DEFS), 13)
         self.assertEqual([row[0] for row in wsw.ROW_DEFS].count(dp.ZCODE_POOL_KEY), 1)
         self.assertEqual([row[0] for row in wsw.ROW_DEFS].count(dp.ZCODE_FLASH_POOL_KEY), 1)

@@ -56,9 +56,10 @@ CAPABILITY = {
     # 默认 deny），不能表达逐文件 Edit/Bash 规则，也没有外部只读目录 grant。绝不假称
     # 它是逐文件沙箱；精确 grants 需求下由控制面如实标 permission_incompatible。
     'opencode': {'fine_grained': False, 'read_dirs': False},
-    # BW-HUNGERG-WEAK-20261128：OpenCode Go 提供方（同一 OpenCode CLI，provider 前缀
-    # `opencode-go`）能力与 opencode 完全一致——整工具模式，不假称逐文件沙箱。
-    'opencode-go': {'fine_grained': False, 'read_dirs': False},
+    # BW-CURSOR-CLI-20261203：Cursor CLI 走 `--force` 整工具模式（全工具一次放行，不是
+    # 逐文件沙箱、也没有外部只读目录 grant）。精确 grants 需求下由控制面如实标
+    # permission_incompatible，绝不假称支持。
+    'cursor': {'fine_grained': False, 'read_dirs': False},
     # BW-CLAUDE-DEEPSEEK-S2：Claude Code CLI 支持逐文件 Edit(...)/原样 Bash(...) 细粒度授权
     # 与 --add-dir 外部只读目录，故 fine_grained/read_dirs 均为 True。这只是让控制面接受
     # claude 计划/精确工具授权；其它被退休组合的拒绝逻辑完全不受影响。

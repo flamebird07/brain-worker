@@ -23,6 +23,7 @@ if str(_SCRIPTS_DIR) not in sys.path:
 
 import claude_direct      # noqa: E402  仅用 load_entry_config；绝不触 resolve_token
 import codebuddy_direct   # noqa: E402
+import cursor_direct      # noqa: E402
 import dispatch_pool as dp  # noqa: E402
 import opencode_direct    # noqa: E402
 import qoder_direct as qd  # noqa: E402
@@ -143,6 +144,29 @@ def _probe_opencode() -> str:
     return PRESENT
 
 
+def _probe_cursor() -> str:
+    """Cursor CLI 与 opencode 同口径：无配置是合法形态（{} 走 PATH 发现）；只有配置
+    显式给出绝对路径而该文件不存在才是确凿 missing。"""
+    configured = (Path(cursor_direct.DEFAULT_CONFIG).is_file()
+                  or cursor_direct.installed_engine_entry_config().is_file())
+    status, cfg = _load_status(cursor_direct.load_entry_config)
+    if status != PRESENT:
+        return status
+    raw = cfg.get('executable', cfg.get('exe'))
+    if raw is not None and (not isinstance(raw, str) or not raw.strip()):
+        return UNKNOWN
+    absolute_configured = (isinstance(raw, str) and Path(raw.strip()).is_absolute())
+    try:
+        cursor_direct.resolve_executable(cfg)
+    except ValueError:
+        if absolute_configured:
+            return MISSING
+        return UNKNOWN if configured or os.environ.get('CURSOR_EXE') else UNCONFIGURED
+    except Exception:
+        return UNKNOWN
+    return PRESENT
+
+
 RUNTIME_PROBES = {
     dp.CODEBUDDY_RUNTIME: _probe_codebuddy,
     qd.RUNTIME_INTERNATIONAL: _probe_qoder,
@@ -151,8 +175,7 @@ RUNTIME_PROBES = {
     'zcode': _probe_zcode,
     claude_direct.RUNTIME: _probe_claude,
     dp.OPENCODE_RUNTIME: _probe_opencode,
-    # BW-HUNGERG-WEAK-20261128：同一 OpenCode CLI/入口，只是 provider 前缀不同。
-    dp.OPENCODE_GO_RUNTIME: _probe_opencode,
+    dp.CURSOR_RUNTIME: _probe_cursor,
 }
 
 

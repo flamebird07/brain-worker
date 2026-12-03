@@ -41,6 +41,7 @@ scripts/quota-routes.json
 # Claude Code CLI private entry (real config/DPAPI pointer; only the example is committed)
 scripts/claude-entry.local.json
 scripts/opencode-entry.json
+scripts/cursor-entry.json
 tests/*-run-*/
 
 # Private review inputs/outputs kept on the local machine only

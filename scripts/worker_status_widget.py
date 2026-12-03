@@ -66,9 +66,10 @@ import dispatch_mode as dmode  # noqa: E402  手动三档（strong/medium/weak�
 
 # ------------------------------------------------------------------ 展示常量
 # 当前档行序读取 dispatch_mode.priority_map_for_mode；本表只定名称、注释和同层基准序。
-# BW-CN-WEAK-TAIL-20261129：弱档行序为 OpenCode Go HungerG Free、Qoder 国际 HungerG、
-# OpenCode DeepSeek、CodeBuddy GLM、Claude、ZCode GLM-5.3-Flash、Qoder CN Qwen-3.8-Max、
-# Qoder CN DeepSeek-Flash；CN 两池置尾，Qwen Max 另受上海夜间门。
+# BW-HUNGERG-REMOVE-20261201：弱档行序为 OpenCode DeepSeek、CodeBuddy GLM、Claude、
+# ZCode GLM-5.3-Flash、Qoder CN Qwen-3.8-Max、Qoder CN DeepSeek-Flash；CN 两池置尾，
+# Qwen Max 另受上海夜间门。OpenCode Go / HungerG 与 Qoder 国际 HungerG 已退出档位，
+# 不再显示为可派行；历史在途只进入 retired_active。
 # CN DeepSeek-Flash 已从退役恢复为 weak-only（2 槽、最低优先级），不再归入退休池。
 # qodercn:HungerG 已 0 容量 retired，不显示为可派行；历史在途只进入 retired_active。
 # BW-QWEN4-SONUS-REMOVE-20261115（当前权威）：Sonus 从所有档位去除新派——三档空闲一律
@@ -86,12 +87,12 @@ ROW_DEFS = (
     ('qodercn:DeepSeek-Flash', 'Qoder CN／DeepSeek-Flash',
      '弱档最低优先 · 独立 2 槽 · 无时段门'),
     (dp.CLAUDE_POOL_KEY, 'Claude Code／deepseek-flash', '主力 · 全天 · 无时段门'),
-    (dp.QMAX_POOL_KEY, 'Qoder 国际／HungerG', '主力 HungerG · 国际内置 · 全天'),
+    (dp.QMAX_POOL_KEY, 'Qoder 国际／Qwen4-Max-Preview', '主力 · 国际内置 · 全天'),
     (dp.CODEBUDDY_POOL_KEY, 'CodeBuddy 国际／Deepseek-V4.1-Flash', '主力 · 无时段门'),
-    (dp.OPENCODE_GO_POOL_KEY, 'OpenCode Go／HungerG Free',
-     '弱档最高优先 · 独立 1 槽 · 无时段门'),
     (dp.OPENCODE_DEEPSEEK_POOL_KEY, 'OpenCode／deepseek-v4.1-flash-free',
      '主力 · 独立 1 槽 · 无时段门'),
+    (dp.CURSOR_POOL_KEY, 'Cursor CLI／auto',
+     '弱档第二 · 独立 1 槽 · 无时段门'),
     (dp.CODEBUDDY_GLM_POOL_KEY, 'CodeBuddy 国际／GLM-5.3-Flash',
      '独立 1 槽 · 与 DeepSeek 额度独立 · 无证据前置门'),
     (dp.QFLASH_POOL_KEY, 'Qoder 国际／Qwen3.8-Flash', '兜底'),
@@ -136,7 +137,7 @@ def mode_note_text(mode, source_label=None, error=None):
 
 # 时段外展示（仅显示层，不改时段门/容量/派工/关机行为）：
 # - BW-CN-WEAK-TAIL-20261129：weak 仅 CN 自定义 Qwen-3.8-Max 受上海夜间门；medium 的
-#   国际 Qoder HungerG 受同一夜间门，Claude 受工作日高峰门；strong 与其余 weak 池无时段门。
+#   国际 Qwen4-Max-Preview 受同一夜间门，Claude 受工作日高峰门；strong 与其余 weak 池无时段门。
 # - 夜间窗口固定为 22:00（含）–次日 08:00（不含），标签不写"北京时间"。
 MAX_WINDOW_CLOSED_LABEL = '时段外（22:00–次日08:00）'
 CLAUDE_PEAK_CLOSED_LABEL = '时段外（工作日高峰 09–12／14–18）'
@@ -146,7 +147,7 @@ _MAX_WINDOW_POOLS = tuple(getattr(dp, 'WINDOW_GATED_MAIN_FORCES', ()))
 def window_closed_display_label(pk, now, mode=None):
     """时段外行的展示标签（仅显示）。按**当前档**判定：
     - strong：三个可派池全部无时段门，永不走本分支；
-    - medium：国际 HungerG 显示固定夜间窗口标签，Claude 显示工作日高峰标签；
+    - medium：国际 Qwen4-Max-Preview 显示固定夜间窗口标签，Claude 显示工作日高峰标签；
     - weak：仅 CN Qwen-3.8-Max 显示夜间窗口标签，其它 weak 池空闲即显示“空闲”；
     - 其它池保持通用标签。"""
     if pk not in dmode.window_gated_pools_for_mode(mode):
@@ -180,9 +181,9 @@ PREV_LIMIT_LABEL = '上轮限额'
 QUOTA_LIMIT_WINDOW_SECONDS = 1800
 # BW-LIMIT30-20261019-S3：浮窗 30 分钟窗口覆盖 CodeBuddy/deepseek、ZCode/GLM-5.3 与
 # Claude/deepseek-flash 三个精确池；其它池（Qoder Max 等）保持原有 token 规则。
-# BW-HUNGERG-SWAP-20261128：国际 Qoder 内置 Max 键为 HungerG；旧 Qwen4 池键进 legacy。
-# BW-CN-WEAK-TAIL-20261129：仅国际 Qoder HungerG 采用 900 秒（15 分钟）展示短窗；
-# CN HungerG 已 retired，不再进入窗口映射。原三池仍为 1800 秒。
+# BW-HUNGERG-REMOVE-20261201：国际 Qoder 主模型恢复 Qwen4-Max-Preview；HungerG 池键进 legacy。
+# BW-CN-WEAK-TAIL-20261129：仅国际 Qwen4-Max-Preview 采用 900 秒（15 分钟）展示短窗；
+# 原三池仍为 1800 秒。
 # （派发门与浮窗同口径），不在本文件另设数字。
 WINDOW_LIMIT_POOLS = tuple(dp.QUOTA_LIMIT_WINDOW_BY_POOL)
 WINDOW_LIMIT_SECONDS_BY_POOL = dp.QUOTA_LIMIT_WINDOW_BY_POOL
@@ -465,7 +466,7 @@ def read_snapshot(store_path=None, *, now=None, pid_probe=None):
         prev_limited = _prev_limited_for(pk, lim, latest_any,
                                           bound_ended.get(pk), now)
         has_true_running = any(a['display_state'] == 'running' for a in attempts)
-        # 时段外行的展示标签（仅显示层）：weak 仅 CN Qwen Max、medium 国际 HungerG 显示
+        # 时段外行的展示标签（仅显示层）：weak 仅 CN Qwen Max、medium 国际 Qwen4-Max-Preview 显示
         # 夜间窗口，medium Claude 显示工作日高峰；strong 及其余 weak 池无时段门。
         state_label = (window_closed_display_label(pk, now, mode)
                        if state == 'window_closed' else STATE_LABELS[state])

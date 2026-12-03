@@ -35,11 +35,11 @@ import worker_status_widget as wsw  # noqa: E402
 # 派发门用例改在 strong 档（两池常态、无时段门）验证。
 from dispatch_mode_support import dispatch_mode  # noqa: E402
 
-QMAX = 'qoder:HungerG'
+QMAX = 'qoder:Qwen4-Max-Preview'
 CNMAX = 'qodercn:HungerG'  # 0 容量 retired 历史键，不再有 900 秒新派窗口
-# BW-HUNGERG-SWAP-20261128：两个内置 Qwen4-Max-Preview 已换为 HungerG，旧池键 0 容量
-# legacy-retired——仍登记以结算旧在途，但不在窗口表、不可标记、新派 unknown_pool。
-OLD_QMAX = 'qoder:Qwen4-Max-Preview'
+# BW-HUNGERG-REMOVE-20261201：两个内置 HungerG 与旧 CN Qwen4 键均 0 容量 legacy-retired
+# ——仍登记以结算旧在途，但不在窗口表、不可标记、新派 unknown_pool。
+OLD_QMAX = 'qoder:HungerG'
 OLD_CNMAX = 'qodercn:Qwen4-Max-Preview'
 CN_CUSTOM_MAX = 'qodercn:Qwen-3.8-Max'
 ZC = 'zcode:GLM-5.3'
@@ -91,7 +91,7 @@ class _PoolBase(unittest.TestCase):
 
 
 class TestAuthoritativeWindowMap(unittest.TestCase):
-    """单一权威映射：两内置 HungerG 900 秒，原三池 1800 秒，其它池不受影响。"""
+    """单一权威映射：国际 Qwen4-Max-Preview 900 秒，原三池 1800 秒，其它池不受影响。"""
 
     def test_by_pool_seconds(self):
         self.assertEqual(dp.quota_limit_window_seconds(QMAX), 900)
@@ -103,7 +103,7 @@ class TestAuthoritativeWindowMap(unittest.TestCase):
         self.assertEqual(dp.quota_limit_window_seconds('claude:deepseek-flash'), 1800)
         self.assertEqual(dp.quota_limit_window_seconds(
             'codebuddy:deepseek-v4.1-flash'), 1800)
-        # 旧 Qwen4 池键已 legacy-retired：不再承载 900 秒短窗。
+        # 旧 HungerG 与旧 CN Qwen4 池键已 legacy-retired：不再承载 900 秒短窗。
         self.assertIsNone(dp.quota_limit_window_seconds(OLD_QMAX))
         self.assertIsNone(dp.quota_limit_window_seconds(OLD_CNMAX))
 
@@ -137,11 +137,11 @@ class TestDispatchWindow(_PoolBase):
             pk, runtime, tag = QMAX, 'qoder', 'qi'
             with self.subTest(pool=pk):
                     self._bound_and_release(pk, tag)
-                    denied = self.claim(f'new-{tag}', runtime, 'HungerG', runtime,
+                    denied = self.claim(f'new-{tag}', runtime, 'Qwen4-Max-Preview', runtime,
                                         T0 + timedelta(seconds=899))
                     self.assertFalse(denied.get('allowed'), denied)
                     self.assertEqual(denied['reason'], 'main_force_limited', denied)
-                    allowed = self.claim(f'exp-{tag}', runtime, 'HungerG', runtime,
+                    allowed = self.claim(f'exp-{tag}', runtime, 'Qwen4-Max-Preview', runtime,
                                          T0 + timedelta(seconds=900))
                     self.assertTrue(allowed.get('allowed'), allowed)
                     self.assertEqual(allowed['pool_key'], pk)
@@ -163,10 +163,10 @@ class TestDispatchWindow(_PoolBase):
                 conn.execute("UPDATE attempts SET state='finished', "
                              "terminal='finished' WHERE token=?", (tok2,))
             # 第一窗口到期（1200 秒）但新限额只过了 600 秒：仍拒绝；1500 秒后放行。
-            denied = self.claim('re1', 'qoder', 'HungerG', 'qoder',
+            denied = self.claim('re1', 'qoder', 'Qwen4-Max-Preview', 'qoder',
                                 later + timedelta(seconds=899))
             self.assertEqual(denied['reason'], 'main_force_limited', denied)
-            allowed = self.claim('re2', 'qoder', 'HungerG', 'qoder',
+            allowed = self.claim('re2', 'qoder', 'Qwen4-Max-Preview', 'qoder',
                                  later + timedelta(seconds=900))
             self.assertTrue(allowed.get('allowed'), allowed)
 
@@ -213,8 +213,9 @@ class TestDispatchWindow(_PoolBase):
             self.assertEqual(denied['reason'], 'main_force_limited', denied)
 
     def test_legacy_qwen4_pools_retired_and_not_markable(self):
-        # BW-HUNGERG-SWAP-20261128：旧 Qwen4 池键 0 容量 legacy-retired——仍登记以结算
-        # 旧在途，但既不能承载限额标记，也不能新派（unknown_pool，绝不映射到 HungerG）。
+        # BW-HUNGERG-REMOVE-20261201：旧 HungerG 与旧 CN Qwen4 池键 0 容量 legacy-retired
+        # ——仍登记以结算旧在途，但既不能承载限额标记，也不能新派（unknown_pool，绝不
+        # 映射到现役国际 Qwen4-Max-Preview）。
         for pk in (OLD_QMAX, OLD_CNMAX):
             with self.subTest(pool=pk):
                 self.assertIn(pk, dp.CAPACITY)
@@ -233,10 +234,10 @@ class TestDispatchWindow(_PoolBase):
                     evidence_path=str(ev),
                     evidence_sha256=hashlib.sha256(ev.read_bytes()).hexdigest(), now=T0)
                 self.assertFalse(rec['recorded'], rec)
-        for pk, runtime in ((OLD_QMAX, 'qoder'), (OLD_CNMAX, 'qodercn')):
+        for pk, runtime, model in ((OLD_QMAX, 'qoder', 'HungerG'),
+                                   (OLD_CNMAX, 'qodercn', 'Qwen4-Max-Preview')):
             with self.subTest(pool=pk), dispatch_mode('strong'):
-                out = self.claim(f'new-old-{pk}', runtime, 'Qwen4-Max-Preview', runtime,
-                                 T0)
+                out = self.claim(f'new-old-{pk}', runtime, model, runtime, T0)
                 self.assertFalse(out.get('allowed'), out)
                 self.assertEqual(out['reason'], 'unknown_pool', out)
 
@@ -246,7 +247,7 @@ class TestDispatchWindow(_PoolBase):
         # BW-WEAK-RESTRUCTURE-20261116: qoder:HungerG 已移出弱档；consume 按当前档
         # 重新裁决，整个用例（reserve+consume+复派）都在 strong 档内验证。
         with dispatch_mode('strong'):
-            mine = self.claim('cm1', 'qoder', 'HungerG', 'qoder', T0)
+            mine = self.claim('cm1', 'qoder', 'Qwen4-Max-Preview', 'qoder', T0)
             self.assertTrue(mine.get('allowed'), mine)
             ev = self.base / 'cm1.json'
             ev.write_text(json.dumps({'errors': [{'status': 429,
@@ -257,7 +258,7 @@ class TestDispatchWindow(_PoolBase):
                 evidence_path=str(ev),
                 evidence_sha256=hashlib.sha256(ev.read_bytes()).hexdigest(), now=T0)
             out = dp.consume_for_entry(self.store, task_id='cm1', runtime='qoder',
-                                       model='HungerG', workspace=self.ws('cm1'),
+                                       model='Qwen4-Max-Preview', workspace=self.ws('cm1'),
                                        prompt_sha256=SHA64, stage='s',
                                        claim_token=mine['token'],
                                        now=T0 + timedelta(seconds=899))
@@ -268,7 +269,7 @@ class TestDispatchWindow(_PoolBase):
                 r = conn.execute('SELECT state FROM attempts WHERE token=?',
                                  (mine['token'],)).fetchone()
                 self.assertEqual(r['state'], 'start_failed')
-            later = self.claim('cm2', 'qoder', 'HungerG', 'qoder',
+            later = self.claim('cm2', 'qoder', 'Qwen4-Max-Preview', 'qoder',
                                # 参照时刻是绑定 attempt 的 ended_at（T0+899 释放时刻）。
                                T0 + timedelta(seconds=899 + 900))
             self.assertTrue(later.get('allowed'), later)

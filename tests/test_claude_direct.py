@@ -677,7 +677,7 @@ class LifecycleTests(unittest.TestCase):
     def test_weak_queue_takes_over_claude_before_popen_and_strong_runs_at_peak(self):
         # BW-WEAK-TIER-ENFORCE-20261122：弱档已无任何时段门（Claude 高峰门从弱档移除），
         # 改为**纯优先级队列**——显式 claude 请求一律被队列接管：队首
-        # opencode-go:hungerg-free 有空位 → 请求组合不是队首 →
+        # opencode:deepseek-v4.1-flash-free 有空位 → 请求组合不是队首 →
         # routing_required 拒绝（回执 selected=队首组合），与时段无关且零 Popen
         # （绝不偷偷启动）；strong 无时段门，PEAK 必须真实走到 Popen。
         fake = FakePopen(self.success_stream(), sink=self.sink)
@@ -686,7 +686,7 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(out['gate']['reason'], 'routing_required', out['gate'])
         self.assertTrue(out['gate'].get('routing_required'), out['gate'])
         self.assertEqual(out['gate']['selected']['pool_key'],
-                         'opencode-go:hungerg-free', out['gate'])
+                         'opencode:deepseek-v4.1-flash-free', out['gate'])
         self.assertEqual(self.sink, [])  # 零 Popen
         with dispatch_mode('strong'):
             fake2 = FakePopen(self.success_stream(), sink=self.sink)

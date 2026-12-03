@@ -4,7 +4,7 @@
 
 当前 CN 可派池为 Qwen-3.8-Max（2 槽，仅 weak 夜间）与
 DeepSeek-Flash（2 槽，仅 weak、最低优先级）；qodercn:HungerG 已 retired 为 0 容量；
-国内物理总容量 18。
+国内物理总容量 17。
 覆盖显式/AUTO 路由、工作区隔离、跨 runtime 绑定、终态释放与 CN 回收候选。
 每例显式使用临时 store，绝不读写真实共享池或查询额度。
 """
@@ -38,8 +38,8 @@ T0 = datetime(2026, 10, 8, 15, 0, 0, tzinfo=timezone.utc)  # 北京时间 23:00�
 CN = 'qodercn:DeepSeek-Flash'  # weak-only、最低优先级、独立 2 槽
 CN_MAX = 'qodercn:Qwen-3.8-Max'
 CN_FLASH = 'qodercn:Qwen3.8-Flash'
-ZCODE = 'zcode:GLM-5.3'  # BW-ZCODE-RESTORE-1-20261022：恢复可派主力（严格 1 槽、层=2）
-QMAX = 'qoder:HungerG'
+ZCODE = 'zcode:GLM-5.3'  # BW-ZCODE-RESTORE-1-20261022：恢复可派主力（严格 1 槽、层=3）
+QMAX = dp.QMAX_POOL_KEY
 QFLASH = 'qoder:Qwen3.8-Flash'
 PROVIDER = 'account:bigmodel-individual-coding-plan'
 
@@ -164,8 +164,9 @@ class _Store(unittest.TestCase):
 class CapacityAndRotationTests(_Store):
     def test_cn_capacity_and_total_eighteen(self):
         # 当前布局：CN Qwen Max=2、CN DeepSeek=2、CN Flash=2、claude=2、
-        # CodeBuddy DeepSeek/GLM 各 1、两 OpenCode 免费模型各 1；退役 CN HungerG=0。
-        # 物理总容量 18（含禁用但登记的 Sonus 1 槽），弱档可新派 8 池 11 槽。
+        # CodeBuddy DeepSeek/GLM 各 1、OpenCode DeepSeek 1、Cursor auto 1、
+        # 国际 Qwen4-Max-Preview 1；退役 CN HungerG/OpenCode Go=0。
+        # 物理总容量 18（含禁用但登记的 Sonus 1 槽），弱档可新派 7 池 10 槽。
         self.assertEqual(dp.capacity_for(CN), 2)
         self.assertEqual(dp.capacity_for(CN_MAX), 2)
         self.assertEqual(dp.capacity_for('qodercn:Qwen-3.8-Max'), 2)
@@ -174,16 +175,17 @@ class CapacityAndRotationTests(_Store):
         self.assertEqual(dp.capacity_for('codebuddy:deepseek-v4.1-flash'), 1)
         self.assertEqual(dp.capacity_for('codebuddy:glm-5.3-flash'), 1)
         self.assertEqual(dp.capacity_for(dp.OPENCODE_DEEPSEEK_POOL_KEY), 1)
-        self.assertEqual(dp.capacity_for(dp.OPENCODE_GO_POOL_KEY), 1)
+        self.assertEqual(dp.capacity_for(dp.OPENCODE_GO_POOL_KEY), 0)
         self.assertEqual(dp.capacity_for(dp.OPENCODE_GLM_POOL_KEY), 0)
-        # BW-HUNGERG-SWAP-20261128：旧 Qwen4-Max-Preview 池键已是 0 容量 legacy-retired。
-        self.assertEqual(dp.capacity_for('qoder:Qwen4-Max-Preview'), 0)
+        # BW-HUNGERG-REMOVE-20261201：国际 Qwen4-Max-Preview 恢复为活跃主力；CN 仍 retired。
+        self.assertEqual(dp.capacity_for('qoder:Qwen4-Max-Preview'), 1)
         self.assertEqual(dp.capacity_for('qodercn:Qwen4-Max-Preview'), 0)
-        # 当前物理总 18；弱档可新派集合为 8 池共 11 槽。
+        # 当前物理总 18；弱档可新派集合为 7 池共 10 槽。
         self.assertEqual(dp.capacity_for(dp.SONUS_POOL_KEY), 1)
+        self.assertEqual(dp.capacity_for(dp.CURSOR_POOL_KEY), 1)
         self.assertEqual(dp.capacity_for(dp.ZCODE_FLASH_POOL_KEY), 1)
         self.assertEqual(dp.DOMESTIC_TOTAL_CAPACITY, 18)
-        self.assertEqual(weak_new_dispatch_capacity(), 11)
+        self.assertEqual(weak_new_dispatch_capacity(), 10)
         # ZCode（BW-ZCODE-RESTORE-1-20261022 恢复、严格 1 槽）/ 国际组合容量。
         self.assertEqual(dp.capacity_for(ZCODE), 1)
         self.assertEqual(dp.capacity_for(QMAX), 1)
@@ -205,8 +207,8 @@ class CapacityAndRotationTests(_Store):
 
     def test_auto_prefers_main_then_flash_then_full_at_eighteen(self):
         # 真实目标：主力优先 → 同级 Flash 兜底 → 物理满才 capacity_full。
-        # 当前 strong/medium 仅 qoder HungerG、Claude、ZCode；弱档是独立纯优先级队列。
-        # 中档空池 AUTO 请求 ZCode 如实路由到更高优先的 qoder HungerG。
+        # 当前 strong/medium 仅国际 Qwen4-Max-Preview、Claude、ZCode；弱档是独立纯优先级队列。
+        # 中档空池 AUTO 请求 ZCode 如实路由到更高优先的国际 Qwen4-Max-Preview。
         with dispatch_mode('medium'):
             first = dp.select_and_claim(self.store, task_id='p0', runtime='zcode',
                                         model='GLM-5.3', workspace=self.ws('p0'),
@@ -216,18 +218,17 @@ class CapacityAndRotationTests(_Store):
             self.assertTrue(first['routing_required'], first)
             self.assertEqual(first['selected']['pool_key'], dp.QMAX_POOL_KEY, first)
         self.assertEqual(self.active(ZCODE), 0)
-        # 用明确 executor 约束补满其余槽位（BW-WEAK-RESTRUCTURE-20261116 组合）：
+        # 用明确 executor 约束补满其余槽位（BW-CURSOR-CLI-20261203 组合）：
         # 中档真实 claim：Z 1 + 国际 Max 1 + claude 2；弱档真实 claim：
-        # 两 OpenCode 免费槽各 1 + zcode:GLM-5.3-Flash 1；其余缺失物理槽按真实
+        # OpenCode deepseek 1 + Cursor auto 1 + zcode:GLM-5.3-Flash 1；其余缺失物理槽按真实
         # 遗留形态补齐。CN 自定义 Max 2 与两区 Flash 各 2 也按遗留形态直插；
-        # 加上 setUp 的 CodeBuddy deepseek 1 与 GLM 1 → 物理 17；补历史 Sonus 1 → 18/18。
+        # 加上 setUp 的 CodeBuddy deepseek 1 与 GLM 1 → 非 Sonus 17；补历史 Sonus 1 → 18/18。
         fill_medium = [('z0', 'zcode', 'GLM-5.3', 'zcode'),
-                       ('q0', 'qoder', 'HungerG', 'qoder'),
+                       ('q0', 'qoder', dp.QMAX_MODEL, 'qoder'),
                        ('cl0', 'claude', 'deepseek-flash', 'claude'),
                        ('cl1', 'claude', 'deepseek-flash', 'claude')]
-        fill_weak = [('go0', dp.OPENCODE_GO_RUNTIME, dp.OPENCODE_GO_MODEL,
-                      dp.OPENCODE_GO_RUNTIME),
-                     ('oc0', 'opencode', dp.OPENCODE_DEEPSEEK_MODEL, 'opencode'),
+        fill_weak = [('oc0', 'opencode', dp.OPENCODE_DEEPSEEK_MODEL, 'opencode'),
+                     ('cur0', 'cursor', dp.CURSOR_MODEL, 'cursor'),
                      ('zf0', 'zcode', 'GLM-5.3-Flash', 'zcode')]
         with dispatch_mode('medium'):
             for tid, rt, md, ex in fill_medium:
@@ -322,15 +323,14 @@ class CapacityAndRotationTests(_Store):
                                         _preclaim=False)
             self.assertTrue(draft['allowed'], draft)
             draft = dp.select_and_claim(self.store, task_id='r-q', runtime='qoder',
-                                        model='HungerG', workspace=self.ws('r-q'),
+                                        model=dp.QMAX_MODEL, workspace=self.ws('r-q'),
                                         prompt_sha256='p', executor='qoder', now=T0,
                                         _preclaim=False)
             self.assertTrue(draft['allowed'], draft)
-        # BW-HUNGERG-WEAK-20261128：弱档纯优先级队列——zcode:GLM-5.3-Flash 是层7，
-        # 先按队序真实占满其上方空槽（opencode-go 层1、qodercn:Qwen-3.8-Max 层2、
-        # opencode deepseek 层4、claude 层6 两槽；qoder:HungerG 层3 与 CBGLM 层5
-        # 已由上面的中档 claim/setUp 夹具占位）。层1/2 的 Qoder 主力 claim 会合法
-        # bump committed_qoder，故排空后才记录 rotation 基线——只验证「被拒的 CN
+        # BW-HUNGERG-REMOVE-20261201：弱档纯优先级队列——zcode:GLM-5.3-Flash 是层4，
+        # 先按队序真实占满其上方空槽（OpenCode deepseek 层1、CBGLM 层2、claude 层3
+        # 两槽；CBGLM 已由 setUp 夹具占位）。层1 的 OpenCode claim 不改 rotation，
+        # 故排空后才记录 rotation 基线——只验证「被拒的 CN
         # Flash 与 zcode:GLM-5.3-Flash 都不动 rotation」。
         # 先真实占满 zcode:GLM-5.3-Flash 上方的弱档空槽，保留目标槽用于正向验证。
         self.occupy_weak_above(dp.ZCODE_FLASH_POOL_KEY)
@@ -359,34 +359,34 @@ class CapacityAndRotationTests(_Store):
 
 class CrossRegionParallelTests(_Store):
     def test_cn_and_international_parallel_different_workspace(self):
-        # weak 严格队列：按序排空国际 Max 上方槽，再排空 CN 自定义 Max 上方空槽。
-        with dispatch_mode('weak'):
-            self.occupy_weak_above(QMAX)
+        # 国际 Qwen4-Max-Preview 属 medium 现役池；CN 自定义 Max 仅 weak、按队列排空上方槽。
+        with dispatch_mode('medium'):
             intl = dp.select_and_claim(self.store, task_id='i1', runtime='qoder',
-                                       model='HungerG', workspace=self.ws('i1'),
+                                       model=dp.QMAX_MODEL, workspace=self.ws('i1'),
                                        prompt_sha256='p', executor='qoder', now=T0,
                                        _preclaim=False)
             self.assertTrue(intl['allowed'], intl)
+        with dispatch_mode('weak'):
             self.occupy_weak_above(CN_MAX)
             cnr = self.cn('n1')
-            self.assertTrue(intl['allowed'], intl)
             self.assertTrue(cnr['allowed'], cnr)
         st = dp.status(self.store, now=T0)['domestic']
-        # 两个目标 + 各自队列上方真实占位 + setUp 的 CB/GLM 两条遗留。
+        # 国际目标 + CN 目标 + 弱档队列上方真实占位（含 Cursor auto）+ setUp 的 CB/GLM 两条遗留。
         self.assertEqual(st['active'], 9)
         self.assertLess(st['active'], st['capacity'])
 
     def test_same_workspace_single_writer_across_runtimes(self):
-        # BW-WEAK-RESTRUCTURE-20261116：两区内置 Max 已移出弱档——单写入守卫场景改在
-        # 中档验证（守卫与 runtime/档位无关）。
+        # BW-HUNGERG-REMOVE-20261201：国际 Qwen4-Max-Preview 在 medium、CN 自定义 Max 在
+        # weak——单写入守卫跨 runtime/档位仍与档位无关。
         shared = self.ws('shared')
-        with dispatch_mode('weak'):
-            self.occupy_weak_above(QMAX)
+        with dispatch_mode('medium'):
             intl = dp.select_and_claim(self.store, task_id='sw-i', runtime='qoder',
-                                       model='HungerG', workspace=shared,
+                                       model=dp.QMAX_MODEL, workspace=shared,
                                        prompt_sha256='p', executor='qoder', now=T0,
                                        _preclaim=False)
             self.assertTrue(intl['allowed'], intl)
+        with dispatch_mode('weak'):
+            self.occupy_weak_above(CN_MAX)
             # CN 自定义 Max 用同一真实目录 → 单写入守卫拒绝（守卫与 runtime 无关）。
             cnr = self.cn('sw-c', workspace=shared)
             self.assertFalse(cnr['allowed'], cnr)
@@ -402,7 +402,7 @@ class CrossRuntimeClaimTests(_Store):
             cnr = self.cn('cr')
             tok = cnr['token']
             out = dp.consume_for_entry(self.store, task_id='cr', runtime='qoder',
-                                       model='HungerG', workspace=self.ws('cr'),
+                                       model=dp.QMAX_MODEL, workspace=self.ws('cr'),
                                        prompt_sha256='c' * 64, claim_token=tok,
                                        wrapper_pid=4321, wrapper_created='w', now=T0,
                                        executor='qoder')
@@ -416,7 +416,7 @@ class CrossRuntimeClaimTests(_Store):
         # 场景改在中档执行。
         with dispatch_mode('strong'):
             intl = dp.reserve(self.store, task_id='ic', runtime='qoder',
-                              model='HungerG',
+                              model=dp.QMAX_MODEL,
                               workspace=self.ws('ic'), prompt_sha256='i' * 64,
                               now=T0, executor='qoder', _preclaim=False)
             out = dp.consume_for_entry(self.store, task_id='ic', runtime='qodercn',
@@ -443,13 +443,14 @@ class TerminalReleaseTests(_Store):
 
     def test_cn_counts_toward_domestic_full_for_luna_threshold(self):
         # BW-CLAUDE-CAPACITY2 + BW-OPENCODE-20261019 + BW-ZCODE-RESTORE-1-20261022：用明确
-        # executor 约束逐次核验 allowed 占满可派槽。BW-WEAK-RESTRUCTURE-20261116：中档
-        # 真实 claim（Z1+两内置 Max+claude2）、弱档真实 claim（两 OpenCode 免费槽 +
-        # zcode:GLM-5.3-Flash 1）；CN 自定义 Max 2 与两区 Flash 各 2 已移出全部档位可派
-        # 集合，按真实遗留形态直插；加上 setUp 真实占住的 CodeBuddy deepseek 1 与 GLM 1
-        # → 物理 17，补禁用的历史 Sonus 1 → 18/18 满（Luna 阈值随物理总 18 更新）。
+        # executor 约束逐次核验 allowed 占满可派槽。BW-CURSOR-CLI-20261203：中档
+        # 真实 claim（Z1+国际 Qwen4-Max-Preview 1+claude2）、弱档真实 claim（OpenCode
+        # deepseek 1 + Cursor auto 1 + claude 2 + zcode:GLM-5.3-Flash 1）；CN 自定义 Max 2
+        # 与两区 Flash 各 2 已移出全部档位可派集合，按真实遗留形态直插；加上 setUp 真实
+        # 占住的 CodeBuddy deepseek 1 与 GLM 1 → 非 Sonus 17，补禁用的历史 Sonus 1 →
+        # 18/18 满（Luna 阈值随物理总 18 更新）。
         fill_medium = [('f0', 'zcode', 'GLM-5.3', 'zcode'),
-                       ('f1', 'qoder', 'HungerG', 'qoder')]
+                       ('f1', 'qoder', dp.QMAX_MODEL, 'qoder')]
         with dispatch_mode('medium'):
             for tid, rt, md, ex in fill_medium:
                 r = dp.select_and_claim(self.store, task_id=tid, runtime=rt, model=md,
@@ -467,17 +468,17 @@ class TerminalReleaseTests(_Store):
                         ('cf0', CN_FLASH), ('cf1', CN_FLASH)):
             self._insert_leftover(f'th-left-{tid}', pk, task_id=tid)
         self.assertEqual(self.active(CN_FLASH), 2)
-        # 当前弱档 opencode-go、opencode deepseek、claude 两槽与 zcode Flash 依次真实 claim。
+        # 当前弱档 opencode deepseek、Cursor auto、claude 两槽与 zcode Flash 依次真实 claim。
         with dispatch_mode('weak'):
-            for tid, rt, md in (('go0', dp.OPENCODE_GO_RUNTIME, dp.OPENCODE_GO_MODEL),
-                                ('oc0', 'opencode', dp.OPENCODE_DEEPSEEK_MODEL),
+            for tid, rt, md in (('oc0', 'opencode', dp.OPENCODE_DEEPSEEK_MODEL),
+                                ('cur0', 'cursor', dp.CURSOR_MODEL),
                                 ('clw0', 'claude', 'deepseek-flash'),
                                 ('clw1', 'claude', 'deepseek-flash'),
                                 ('zf0', 'zcode', 'GLM-5.3-Flash')):
                 r = dp.select_and_claim(self.store, task_id=tid, runtime=rt, model=md,
                                         workspace=self.ws(tid),
                                         prompt_sha256='p',
-                                        executor='opencode-go' if rt == 'opencode-go' else rt,
+                                        executor=rt,
                                         now=T0, _preclaim=False)
                 self.assertTrue(r['allowed'], (tid, r))
         # 补一条 strong 遗留 Sonus 在途 → 物理 18/18 才满。
@@ -515,12 +516,11 @@ class DomesticReclaimTests(_Store):
         # claim_due 原子 domestic_reclaim，绝不因未满而错误升级 Luna。
         # 弱档纯优先级队列：其余更高优先池均满，CN Max 是当前队首。
         fill_medium = [('r0', 'zcode', 'GLM-5.3', 'zcode'),
-                       ('r2', 'qoder', 'HungerG', 'qoder'),
+                       ('r2', 'qoder', dp.QMAX_MODEL, 'qoder'),
                        ('r3c', 'claude', 'deepseek-flash', 'claude'),
                        ('r3d', 'claude', 'deepseek-flash', 'claude')]
-        fill_weak = [('rgo', dp.OPENCODE_GO_RUNTIME, dp.OPENCODE_GO_MODEL,
-                      dp.OPENCODE_GO_RUNTIME),
-                     ('r8', 'opencode', dp.OPENCODE_DEEPSEEK_MODEL, 'opencode'),
+        fill_weak = [('r8', 'opencode', dp.OPENCODE_DEEPSEEK_MODEL, 'opencode'),
+                     ('rcur', 'cursor', dp.CURSOR_MODEL, 'cursor'),
                      ('rzf', 'zcode', 'GLM-5.3-Flash', 'zcode')]
         toks = {}
         with dispatch_mode('medium'):

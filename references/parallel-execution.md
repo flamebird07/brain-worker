@@ -1,6 +1,6 @@
 # 并行执行控制面（BW-PARALLEL-UPGRADE）
 
-> **当前运行时口径（2026-11-29）**：按共享手动档位从已就绪、已授权且有容量的执行器选择；strong/medium 均为 3 池/4 槽（国际 Qoder HungerG、Claude、ZCode），weak 为 8 池/11 槽（OpenCode Go HungerG Free、Qoder 国际 HungerG、OpenCode DeepSeek、CodeBuddy GLM、Claude、ZCode GLM-5.3-Flash、Qoder CN Qwen-3.8-Max、Qoder CN DeepSeek-Flash）。物理总容量 18，`ALL_POOL_KEYS` 12 池/17 槽。CN HungerG 仅 0 容量 retired 历史键；CN 入口必须显式受支持模型，缺 `--model` 或 HungerG 零 Popen 拒绝。CodeBuddy 两精确模型各自独立 1 槽，GLM 不再要求当轮 DeepSeek 限额证据；DeepSeek 不参与新派。WorkBuddy 与其它 CodeBuddy 模型仍 human-relay only。下文 2026-10-18 的共享槽、总 13、条件 GLM 与旧枚举均为历史/离线说明。
+> **当前运行时口径（2026-12-01）**：按共享手动档位从已就绪、已授权且有容量的执行器选择；strong/medium 均为 3 池/4 槽（国际 Qwen4-Max-Preview、Claude、ZCode），weak 为 6 池/9 槽（OpenCode DeepSeek、CodeBuddy GLM、Claude、ZCode GLM-5.3-Flash、Qoder CN Qwen-3.8-Max、Qoder CN DeepSeek-Flash）。物理总容量 17，`ALL_POOL_KEYS` 11 池/16 槽。HungerG 三键（`opencode-go:hungerg-free`、`qoder:HungerG`、`qodercn:HungerG`）均为 0 容量 retired 历史键；CN 入口必须显式受支持模型，缺 `--model` 或 HungerG 零 Popen 拒绝。CodeBuddy 两精确模型各自独立 1 槽，GLM 不再要求当轮 DeepSeek 限额证据；DeepSeek 不参与新派。WorkBuddy 与其它 CodeBuddy 模型仍 human-relay only。下文 2026-10-18 的共享槽、总 13、条件 GLM 与旧枚举均为历史/离线说明。
 
 本文件描述 brain-worker 新增的任务级控制面：`scripts/execution_control.py`（纯标准库，
 **无常驻调度服务**）与各直连执行入口（国际 Qoder、Qoder CN、ZCode、Claude、
@@ -232,7 +232,7 @@ CodeBuddy（含精确模型，容量由独立原子池强制）、WorkBuddy、cl
 同样排除——旧的全局快照 max 绝不把 Luna/CodeBuddy/其它池当成统一容量闸（否则会出现 domestic=0、
 6 个 Luna executing 却误报“concurrency limit 6 exceeded”）。**旧“国内六名额”说明与该示例中的
 `6` 属历史/旧快照边界（早期 `max_concurrency` 演练值），不改变本快照算法**；真实共享国内容量上限
-另由 `dispatch_pool` 原子池权威强制（当前国内物理总容量 18，`ALL_POOL_KEYS` 12 池/17 槽）；CN HungerG 已 retired，CN 自定义 Max 与 DeepSeek-Flash 均为 weak-only，CodeBuddy 两个精确模型各自独立 1 槽、互不共享，见 [global-dispatch](global-dispatch.md)），本快照闸只是业务二级保护。同 task/同 workspace/共享写/
+另由 `dispatch_pool` 原子池权威强制（当前国内物理总容量 17，`ALL_POOL_KEYS` 11 池/16 槽）；HungerG 三键已 retired，CN 自定义 Max 与 DeepSeek-Flash 均为 weak-only，CodeBuddy 两个精确模型各自独立 1 槽、互不共享，见 [global-dispatch](global-dispatch.md)），本快照闸只是业务二级保护。同 task/同 workspace/共享写/
 依赖的快照保护仍由 `HELD_STATES` 独立维持，不因容量分离而放宽。
 
 - 允许有价值的并行，不凑并发数量：并发上限服务于独立成果的真实节省；没有独立可验收
@@ -256,7 +256,7 @@ CodeBuddy（含精确模型，容量由独立原子池强制）、WorkBuddy、cl
   拒绝照原样记录，交主脑决策，不重复索要已有授权。
 - ZCode 的 **Bash 现场能力未经验收放行时**，在计划阶段就把该任务限定为 ZCode 只做读写
   （Read/Glob/Grep/Edit/Write，注意 Edit/Write 是写入不是「只读」），把需要跑原样命令的登记测试
-  **串行**交给按当前档位、授权与能力验收选中的执行器（国际 Qoder 请求 `HungerG`，其它精确组合以规划回执为准），保留其结果；**不把「Bash 未验证」默认转成主脑
+  **串行**交给按当前档位、授权与能力验收选中的执行器（国际 Qoder 请求 `Qwen4-Max-Preview`，其它精确组合以规划回执为准），保留其结果；**不把「Bash 未验证」默认转成主脑
   代跑**。执行 Agent 仍不伪称已运行、不用管道/`cd`/改参数绕过规则（否则触发 `permission_rule_denied`）。
 
 ## 自然派工案例（策略示例，非真实调用记录）
@@ -270,7 +270,7 @@ CodeBuddy（含精确模型，容量由独立原子池强制）、WorkBuddy、cl
    三个直连档案的就绪状态；未就绪的入口不进入候选，不因配置存在就认定可用。简单、低
    成本的规划或独立验收判断主脑可直接做，但**工程实施（写代码/跑命令）须用户事先明确同意**，
    不把「单文件小修」这类工程默认自动交主脑代做。
-3. **选择执行者**：用户未另行指定时按**当前手动档位**层序，在已就绪、已授权、有容量且通过时段/能力/工作区门的精确候选中选择；strong/medium 为国际 `qoder:HungerG` > Claude > ZCode，weak 为 OpenCode Go HungerG Free > 国际 Qoder HungerG > OpenCode DeepSeek > CodeBuddy GLM > Claude > ZCode GLM-5.3-Flash > CN Qwen-3.8-Max > CN DeepSeek-Flash。CN Qwen-3.8-Max 仅上海 22:00（含）–08:00（不含）可新派；CN 入口必须显式 `--model`，缺模型或 HungerG 零 Popen 拒绝、绝不静默替换。两个并行任务使用相互隔离的工作副本。没有就绪直连入口时如实告知缺项并按授权改走 `human-relay`，不假调用；个人版免费积分目标保留，企业 CLI 或成本未知调用不冒称免费。
+3. **选择执行者**：用户未另行指定时按**当前手动档位**层序，在已就绪、已授权、有容量且通过时段/能力/工作区门的精确候选中选择；strong/medium 为国际 `qoder:Qwen4-Max-Preview` > Claude > ZCode，weak 为 OpenCode DeepSeek > CodeBuddy GLM > Claude > ZCode GLM-5.3-Flash > CN Qwen-3.8-Max > CN DeepSeek-Flash。CN Qwen-3.8-Max 仅上海 22:00（含）–08:00（不含）可新派；CN 入口必须显式 `--model`，缺模型或 HungerG 零 Popen 拒绝、绝不静默替换。两个并行任务使用相互隔离的工作副本。没有就绪直连入口时如实告知缺项并按授权改走 `human-relay`，不假调用；个人版免费积分目标保留，企业 CLI 或成本未知调用不冒称免费。
 4. **每入口一份 plan**：两个并行任务各带 `--dispatch-plan`，逐次刷新 `active_tasks`
    快照：首次确实无在途时用空数组，后发任务登记先发任务；不把尚未派发者写成执行中。
    `prompt_sha256` 统一按原文件字节预计算。技能要求主脑拒绝无计划的新并行派工；旧入口仍兼容无计划调用，不能假称适配器能自行识别未声明的并行。

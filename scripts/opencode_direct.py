@@ -61,7 +61,7 @@ EXAMPLE_CONFIG = _SCRIPTS_DIR / 'opencode-entry.json.example'
 
 
 def runtime_for(model):
-    """模型 ID → CLI provider 前缀（deepseek… → opencode，hungerg-free → opencode-go）。"""
+    """模型 ID → CLI provider 前缀（HungerG 退役后当前仅 deepseek… → opencode）。"""
     runtime = dp.opencode_runtime_for(model)
     if runtime is None:
         raise ValueError(f'unsupported OpenCode model {model!r}')
@@ -679,7 +679,7 @@ def run(cfg, *, workspace, prompt_file, out_dir, stage, task_id, model,
                     'reason': 'dispatch_plan_rejected', 'preflight': pf,
                     'reasons': pf.get('reasons') or []}
 
-    # (4) 原子容量认领（executor 按模型真实 provider，如 opencode / opencode-go）。
+    # (4) 原子容量认领（executor='opencode'；HungerG 已退役）。
     gate = dp.consume_for_entry(
         dispatch_store, task_id=task_id, runtime=runtime, model=str(model),
         workspace=str(workspace), prompt_sha256=actual_prompt_sha, stage=stage,

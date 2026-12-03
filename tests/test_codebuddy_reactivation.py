@@ -6,9 +6,9 @@
   独立 1 槽），AUTO 层=3（BW-CB-REORDER-20261020 用户明确指令：由旧层=0 下调，排三
   内置 Max（1）与 claude（2）之后、紧挨 opencode:deepseek-v4.1-flash-free（4）之前）；
   本轮真实失败（round 候选剔除）后落其余合格层；显式 executor/qodercn 不越权跨执行器改派；
-- 仅 1 个 CodeBuddy GLM，第二个在弱档全满时拒绝，终态释放后可复用；总 18（含两
-  OpenCode 免费模型各 1 槽、OpenCode Go 1 槽及恢复的 CN DeepSeek 尾池）与迁移债务
-  守卫、同 workspace/unknown 不绕过；
+- 仅 1 个 CodeBuddy GLM，第二个在弱档全满时拒绝，终态释放后可复用；总 17（含
+  OpenCode DeepSeek 1 槽、国际 Qwen4-Max-Preview 1 槽及恢复的 CN DeepSeek 尾池）与
+  迁移债务守卫、同 workspace/unknown 不绕过；
 - codebuddy 无时段门（PEAK/GAP/DAY 仍可选，不套 Claude 离峰窗 / Max 夜间窗）；
 - WorkBuddy 与 CodeBuddy 旧模型（含旧 GLM）仍退休：execution_control 只为精确模型解禁；
 - 正式 codebuddy_live 传输用可移植 synthetic stub 验证成功读写回执/报告绑定、模型漂移拒绝、
@@ -18,12 +18,12 @@
 - 超时口径：缺省不加墙钟限制、显式正数才生效、<=0 零副作用拒绝；起止时间真实采集，
   注入时钟保持离线确定性；
 - 正式 main 只为该精确 model 开放，其它 model 派发前零副作用 manual_relay_only 拒绝。
-- BW-CN-WEAK-TAIL（当前权威）：弱档为 8 池 11 槽纯优先级队列（OpenCode Go >
-  qoder:HungerG > OpenCode DeepSeek > CodeBuddy GLM > Claude×2 > ZCode Flash >
+- BW-HUNGERG-REMOVE-20261201（当前权威）：弱档为 6 池 9 槽纯优先级队列（OpenCode
+  DeepSeek > CodeBuddy GLM > Claude×2 > ZCode Flash >
   qodercn:Qwen-3.8-Max×2（仅上海夜间）> qodercn:DeepSeek-Flash×2）；
-  qodercn:HungerG 是 0 容量 retired 历史键，不参与新派；codebuddy:deepseek-v4.1-flash
-  仍没有任何档位能新派它（weak 一律 mode_excluded、sent=false）；国内物理总容量 18、
-  全策略池容量合计 17。
+  HungerG 三键（qoder:HungerG / qodercn:HungerG / opencode-go:hungerg-free）都是 0 容量
+  retired 历史键，不参与新派；codebuddy:deepseek-v4.1-flash 仍没有任何档位能新派它
+  （weak 一律 mode_excluded、sent=false）；国内物理总容量 17、全策略池容量合计 16。
   纯机制用例换到仍处弱档的 codebuddy:glm-5.3-flash 等价复现，绝不删除测试、绝不弱化断言。
 """
 import io
@@ -58,7 +58,7 @@ CB_MODEL = 'deepseek-v4.1-flash'
 # 纯机制用例的换池载体；deepseek 池键 CB 保留给负例断言。
 CB_GLM = 'codebuddy:glm-5.3-flash'
 CB_GLM_MODEL = 'glm-5.3-flash'
-QMAX = 'qoder:HungerG'
+QMAX = dp.QMAX_POOL_KEY
 CN_MAX = 'qodercn:Qwen-3.8-Max'
 CN_CUSTOM_MAX = 'qodercn:Qwen-3.8-Max'
 CLAUDE = 'claude:deepseek-flash'
@@ -164,8 +164,9 @@ class _PoolBase(unittest.TestCase):
         return str(d)
 
     def occupy_layer1_weak_slots(self):
-        # Claim every pool ahead of GLM in exact weak-priority order.
-        combos = (dp.OPENCODE_GO_POOL_KEY, QMAX, dp.OPENCODE_DEEPSEEK_POOL_KEY)
+        # Claim every pool ahead of GLM in exact weak-priority order: OpenCode
+        # DeepSeek (tier1) + Cursor auto (tier2) precede CodeBuddy GLM (tier3).
+        combos = (dp.OPENCODE_DEEPSEEK_POOL_KEY, dp.CURSOR_POOL_KEY)
         with dispatch_mode('weak'):
             for i, pk in enumerate(combos):
                 rt, m = pk.split(':', 1)
@@ -200,34 +201,34 @@ class TestCodebuddyPoolPriority(_PoolBase):
     def test_codebuddy_has_one_independent_slot(self):
         self.assertEqual(dp.capacity_for(CB), 1)
         self.assertIn(CB, dp.MAIN_FORCE_KEYS)
-        # Domestic physical capacity 20; all-policy pool capacity sums to 19;
-        # the weak queue has 9 pools and 13 slots.
+        # BW-CURSOR-CLI-20261203: domestic physical capacity 18; all-policy
+        # pool capacity sums to 17; the weak queue has 7 pools and 10 slots.
         self.assertEqual(dp.DOMESTIC_TOTAL_CAPACITY, 18)
         self.assertEqual(sum(dp.capacity_for(k) for k in dm.ALL_POOL_KEYS), 17)
         self.assertEqual(sum(dp.capacity_for(k)
-                             for k in dm.allowed_pools_for_mode('weak')), 11)
-        self.assertEqual(len(dm.allowed_pools_for_mode('weak')), 8)
+                             for k in dm.allowed_pools_for_mode('weak')), 10)
+        self.assertEqual(len(dm.allowed_pools_for_mode('weak')), 7)
 
     def test_pool_priority_codebuddy_is_five(self):
-        # Authoritative weak order ends with CN custom Max and CN DeepSeek.
-        # The retired CN HungerG key is absent and has zero capacity.
+        # Authoritative weak order (BW-CURSOR-CLI-20261203): OpenCode DeepSeek >
+        # Cursor auto > CodeBuddy GLM > Claude > ZCode Flash > CN custom Max > CN DeepSeek.
+        # The three HungerG keys are absent and have zero capacity.
         self.assertEqual(dp.POOL_PRIORITY, dict(dm.WEAK_PRIORITY))
-        self.assertEqual(dp.POOL_PRIORITY[dp.OPENCODE_GO_POOL_KEY], 1)
-        self.assertEqual(dp.POOL_PRIORITY[QMAX], 2)
-        self.assertEqual(dp.POOL_PRIORITY[dp.OPENCODE_DEEPSEEK_POOL_KEY], 3)
+        self.assertEqual(dp.POOL_PRIORITY[dp.OPENCODE_DEEPSEEK_POOL_KEY], 1)
+        self.assertEqual(dp.POOL_PRIORITY[dp.CURSOR_POOL_KEY], 2)
+        self.assertEqual(dp.POOL_PRIORITY[CB_GLM], 3)
+        self.assertEqual(dp.POOL_PRIORITY[CLAUDE], 4)
+        self.assertEqual(dp.POOL_PRIORITY[dp.ZCODE_FLASH_POOL_KEY], 5)
+        self.assertEqual(dp.POOL_PRIORITY[CN_CUSTOM_MAX], 6)
+        self.assertEqual(dp.POOL_PRIORITY[dp.CN_DEEPSEEK_POOL_KEY], 7)
+        for retired in ('qoder:HungerG', 'qodercn:HungerG',
+                        dp.OPENCODE_GO_POOL_KEY):
+            self.assertNotIn(retired, dp.POOL_PRIORITY)
+            self.assertEqual(dp.capacity_for(retired), 0)
         self.assertNotIn(dp.OPENCODE_GLM_POOL_KEY, dp.POOL_PRIORITY)
-        self.assertEqual(dp.POOL_PRIORITY[CB_GLM], 4)
-        self.assertEqual(dp.POOL_PRIORITY[CLAUDE], 5)
-        self.assertEqual(dp.POOL_PRIORITY[dp.ZCODE_FLASH_POOL_KEY], 6)
-        self.assertEqual(dp.POOL_PRIORITY[CN_CUSTOM_MAX], 7)
-        self.assertEqual(dp.POOL_PRIORITY[dp.CN_DEEPSEEK_POOL_KEY], 8)
-        self.assertNotIn('qodercn:HungerG', dp.POOL_PRIORITY)
-        self.assertEqual(dp.capacity_for('qodercn:HungerG'), 0)
-        self.assertLess(dp.POOL_PRIORITY[dp.OPENCODE_GO_POOL_KEY],
-                        dp.POOL_PRIORITY[QMAX])
-        self.assertLess(dp.POOL_PRIORITY[QMAX],
-                        dp.POOL_PRIORITY[dp.OPENCODE_DEEPSEEK_POOL_KEY])
         self.assertLess(dp.POOL_PRIORITY[dp.OPENCODE_DEEPSEEK_POOL_KEY],
+                        dp.POOL_PRIORITY[dp.CURSOR_POOL_KEY])
+        self.assertLess(dp.POOL_PRIORITY[dp.CURSOR_POOL_KEY],
                         dp.POOL_PRIORITY[CB_GLM])
         self.assertLess(dp.POOL_PRIORITY[CB_GLM], dp.POOL_PRIORITY[CLAUDE])
         self.assertLess(dp.POOL_PRIORITY[CLAUDE],
@@ -239,14 +240,16 @@ class TestCodebuddyPoolPriority(_PoolBase):
         self.assertNotIn(CB, dp.POOL_PRIORITY)
         self.assertNotIn(dp.ZCODE_POOL_KEY, dp.POOL_PRIORITY)
         self.assertNotIn(dp.SONUS_POOL_KEY, dp.POOL_PRIORITY)
+        self.assertNotIn(dp.QMAX_POOL_KEY, dp.POOL_PRIORITY)
 
     def test_auto_prefers_max_over_codebuddy_when_all_free(self):
         # BW-CB-REORDER-20261020：AUTO 绝不在 Max/claude 有空位时落 CodeBuddy。
         # BW-WEAK-RESTRUCTURE-20261116: codebuddy:deepseek 在任何档位都不可新派；
-        # 「HungerG 优先于 CodeBuddy」的层序对照改在中档（北京 23:00 夜间窗内、HungerG
-        # 可派）复现；弱档显式 deepseek 请求如实 mode_excluded。
+        # BW-HUNGERG-REMOVE-20261201: 国际槽恢复 Qwen4-Max-Preview，medium 夜间窗内可派，
+        # 「Max 优先于 CodeBuddy」的层序对照在中档复现；弱档显式 deepseek 请求如实
+        # mode_excluded。
         with dispatch_mode('medium'):
-            out = self.reserve('t1', 'qoder', 'HungerG', 'auto')
+            out = self.reserve('t1', 'qoder', dp.QMAX_MODEL, 'auto')
             self.assertTrue(out.get('allowed'), out)
             chosen = ((out.get('selected') or {}).get('pool_key')
                       or out.get('pool_key'))
@@ -260,21 +263,22 @@ class TestCodebuddyPoolPriority(_PoolBase):
             self.assertFalse(excluded.get('sent'), excluded)
             self.assertIsNone(excluded.get('token'), excluded)
 
-    def test_auto_lands_codebuddy_after_max_zcode_and_claude_full(self):
-        # Walk the authoritative 13-slot queue, routing each non-head request
-        # to the current head and claiming the head before continuing.
-        self.reserve('og', 'opencode-go', dp.OPENCODE_GO_MODEL, 'opencode-go')
-        out = self.reserve('t3', 'opencode', dp.OPENCODE_DEEPSEEK_MODEL, 'auto')
+    def test_auto_lands_codebuddy_after_deepseek_and_claude_full(self):
+        # Walk the authoritative 10-slot weak queue (OpenCode DeepSeek > Cursor auto >
+        # CodeBuddy GLM > Claude×2 > ZCode Flash > CN custom Max×2 > CN DeepSeek×2),
+        # routing each non-head request to the current head and claiming the head.
+        head = self.reserve('d0', 'opencode', dp.OPENCODE_DEEPSEEK_MODEL, 'auto')
+        self.assertTrue(head.get('allowed'), head)
+        self.assertEqual(head['pool_key'], dp.OPENCODE_DEEPSEEK_POOL_KEY, head)
+        out_cursor = self.reserve('t3', 'opencode', dp.OPENCODE_DEEPSEEK_MODEL, 'auto')
+        self.assertTrue(out_cursor.get('routing_required'), out_cursor)
+        self.assertEqual(out_cursor['selected']['pool_key'], dp.CURSOR_POOL_KEY,
+                         out_cursor)
+        cur = self.reserve('cur1', 'cursor', dp.CURSOR_MODEL, 'cursor')
+        self.assertTrue(cur.get('allowed'), cur)
+        out = self.reserve('t3b', 'opencode', dp.OPENCODE_DEEPSEEK_MODEL, 'auto')
         self.assertTrue(out.get('routing_required'), out)
-        self.assertEqual(out['selected']['pool_key'], QMAX, out)
-        self.reserve('qm', 'qoder', 'HungerG', 'qoder')
-        # 层4 正是请求组合本身 → 队列直接认领（不再 routing）。
-        out2b = self.reserve('t4b', 'opencode', dp.OPENCODE_DEEPSEEK_MODEL, 'auto')
-        self.assertTrue(out2b.get('allowed'), out2b)
-        self.assertEqual(out2b['pool_key'], dp.OPENCODE_DEEPSEEK_POOL_KEY, out2b)
-        out3 = self.reserve('t5', 'opencode', dp.OPENCODE_DEEPSEEK_MODEL, 'auto')
-        self.assertTrue(out3.get('routing_required'), out3)
-        self.assertEqual(out3['selected']['pool_key'], CB_GLM, out3)
+        self.assertEqual(out['selected']['pool_key'], CB_GLM, out)
         self.reserve('cb1', 'codebuddy', CB_GLM_MODEL, 'codebuddy')
         out4 = self.reserve('t6', 'opencode', dp.OPENCODE_DEEPSEEK_MODEL, 'auto')
         self.assertTrue(out4.get('routing_required'), out4)
@@ -315,13 +319,12 @@ class TestCodebuddyPoolPriority(_PoolBase):
         # CodeBuddy 名额被占 → AUTO 仍按层序选择，绝不落 CodeBuddy deepseek。
         # BW-WEAK-RESTRUCTURE-20261116: codebuddy:deepseek-v4.1-flash 已从弱档移除且本就
         # 不在 strong/medium——「CodeBuddy 在途」按真实形态 seed 为遗留占用（不追杀、
-        # 不假释放）；「AUTO 落 HungerG」的层序对照在中档（北京 23:00 Max 夜间窗内）复现；
-        # 弱档显式 deepseek 请求如实 mode_excluded（sent=false）。
+        # 不假释放）；「AUTO 落国际 Qwen4-Max-Preview」的层序对照在中档（北京 23:00 夜间
+        # 窗内）复现；弱档显式 deepseek 请求如实 mode_excluded（sent=false）。
         self.seed(CB, 1, task_prefix='occ')
         with dispatch_mode('medium'):
-            # BW-HUNGERG-SWAP-20261128: 中档请求组合改用可派的 HungerG（两地区 Flash
-            # 已不在中档可派集合，请求 Flash 组合会在档位硬门即被拒）。
-            out = self.reserve('t2', 'qoder', 'HungerG', 'auto')
+            # BW-HUNGERG-REMOVE-20261201: 中档请求组合用可派的国际 Qwen4-Max-Preview。
+            out = self.reserve('t2', 'qoder', dp.QMAX_MODEL, 'auto')
             self.assertTrue(out.get('allowed'), out)
             chosen = ((out.get('selected') or {}).get('pool_key')
                       or out.get('pool_key'))
@@ -336,9 +339,8 @@ class TestCodebuddyPoolPriority(_PoolBase):
 
     def test_round_failed_codebuddy_falls_to_next_qualified(self):
         # 本轮 CodeBuddy 真实失败 → 候选剔除后，_select_main_force 在剩余合格候选里仍按
-        # 层序选择。BW-HUNGERG-SWAP-20261128: codebuddy:deepseek-v4.1-flash 仍不在任何
-        # 档位可派集合；轮内剔除机制用弱档的 codebuddy:glm-5.3-flash 等价复现：GLM 剔除
-        # 后落到更高合格层（OpenCode Go HungerG Free 队首），绝不落到被移出的池。
+        # 层序选择。BW-HUNGERG-REMOVE-20261201: GLM 剔除后落到更高合格层（OpenCode
+        # DeepSeek 队首），绝不落到被移出的池。
         with closing(dp.connect(self.store)) as conn:
             elig = set(dp._eligible_main_forces(conn, False, NIGHT))
             self.assertNotIn(CB, elig)  # deepseek 已移出弱档，绝不在候选
@@ -350,11 +352,11 @@ class TestCodebuddyPoolPriority(_PoolBase):
         self.assertIn(target, dp.OPENCODE_POOL_KEYS)
 
     def test_only_one_codebuddy_second_rejected(self):
-        # BW-HUNGERG-SWAP-20261128: 换到弱档的 codebuddy:glm-5.3-flash（独立 1 槽）等价
-        # 复现「唯一名额、第二个拒绝、文案含 capacity of 1」；deepseek 池仍无任何档位可新派。
-        # BW-WEAK-TIER-ENFORCE-20261122: 弱档纯优先级队列——先占满层1-4 才能 claim GLM；
-        # 要让第二个 GLM 请求如实 capacity_full（而非被队列改派到层6/层7 空位），还需
-        # 占满 claude×2 与 zcode GLM-5.3-Flash，队列全满才拒绝。
+        # codebuddy:glm-5.3-flash（弱档层2、独立 1 槽）复现「唯一名额、第二个拒绝、文案
+        # 含 capacity of 1」；deepseek 池仍无任何档位可新派。
+        # BW-WEAK-TIER-ENFORCE-20261122: 弱档纯优先级队列——先占满层1（OpenCode DeepSeek）
+        # 才能 claim GLM；要让第二个 GLM 请求如实 capacity_full（而非被队列改派到层3+
+        # 空位），还需占满 claude×2、zcode GLM-5.3-Flash 与 CN 尾部，队列全满才拒绝。
         self.occupy_layer1_weak_slots()
         first = self.reserve('a', 'codebuddy', CB_GLM_MODEL, 'codebuddy')
         self.assertTrue(first.get('allowed'), first)
@@ -364,7 +366,6 @@ class TestCodebuddyPoolPriority(_PoolBase):
         # Lower-priority pools are not dispatchable while GLM is the queue head;
         # seed real-shaped inflight rows to make the queue genuinely full.
         self.seed(CN_CUSTOM_MAX, 2, task_prefix='pre-weak-ccm')
-        self.seed(CN_MAX, 2, task_prefix='pre-weak-cn')
         self.seed(dp.CN_DEEPSEEK_POOL_KEY, 2, task_prefix='pre-weak-cds')
         second = self.reserve('b', 'codebuddy', CB_GLM_MODEL, 'codebuddy')
         self.assertFalse(second.get('allowed'), second)
@@ -374,21 +375,18 @@ class TestCodebuddyPoolPriority(_PoolBase):
     def test_explicit_qoder_never_crosses_to_codebuddy(self):
         # BW-WEAK-RESTRUCTURE-20261116: 「显式 Qoder 不跨执行器」的既有语义在中档
         # （北京 23:00 Max 夜间窗内可派）复现。
-        # BW-HUNGERG-SWAP-20261128: 两 HungerG 已进弱档——弱档显式 Qoder 请求会被纯
-        # 优先级队列接管（routing_required 到队首 OpenCode Go），仍绝不跨执行器落到
-        # CodeBuddy（无论是 GLM 还是 deepseek）。
+        # BW-HUNGERG-REMOVE-20261201: 国际 Qwen4-Max-Preview 不在弱档——弱档显式 Qoder
+        # 请求如实 mode_excluded（sent=false、零占位），绝不跨执行器落到 CodeBuddy。
         with dispatch_mode('medium'):
-            out = self.reserve('q', 'qoder', 'HungerG', 'qoder')
+            out = self.reserve('q', 'qoder', dp.QMAX_MODEL, 'qoder')
             self.assertEqual(out['pool_key'], QMAX)
             self.assertFalse(out.get('routing_required'))
         with dispatch_mode('weak'):
-            taken_over = self.reserve('q-weak', 'qoder', 'HungerG', 'qoder')
+            taken_over = self.reserve('q-weak', 'qoder', dp.QMAX_MODEL, 'qoder')
             self.assertFalse(taken_over.get('allowed'), taken_over)
-            self.assertTrue(taken_over.get('routing_required'), taken_over)
-            self.assertEqual(taken_over['selected']['pool_key'],
-                             dp.OPENCODE_GO_POOL_KEY, taken_over)
-            self.assertNotEqual(taken_over['selected']['pool_key'], CB,
-                                taken_over)
+            self.assertEqual(taken_over.get('reason'), 'mode_excluded', taken_over)
+            self.assertFalse(taken_over.get('sent'), taken_over)
+            self.assertNotEqual(taken_over.get('pool_key'), CB, taken_over)
 
     def test_codebuddy_no_time_window_gate_across_dayparts(self):
         # CodeBuddy GLM 自身无任何时段门（BW-WEAK-RESTRUCTURE-20261116: 换到弱档的
@@ -414,7 +412,7 @@ class TestCodebuddyPoolPriority(_PoolBase):
             elig_day = dp._eligible_main_forces(conn, False, DAY)
             self.assertNotIn(CN_CUSTOM_MAX, elig_day)
             self.assertNotIn(dp.ZCODE_POOL_KEY, elig_day)
-            for pk in (QMAX, dp.CN_DEEPSEEK_POOL_KEY):
+            for pk in (dp.OPENCODE_DEEPSEEK_POOL_KEY, dp.CN_DEEPSEEK_POOL_KEY):
                 self.assertIn(pk, elig_day)
             elig_night = dp._eligible_main_forces(conn, False, NIGHT)
             self.assertIn(CN_CUSTOM_MAX, elig_night)
@@ -429,25 +427,24 @@ class TestCodebuddyPoolPriority(_PoolBase):
             self.assertNotIn(CN_CUSTOM_MAX,
                              dp._eligible_main_forces(conn, False, NIGHT))
 
-    def test_total_guard_blocks_twenty_first(self):
-        # Fill all 20 physical slots with real-shaped legacy rows, including the
-        # retired CodeBuddy DeepSeek row and the restored CN DeepSeek tail.
+    def test_total_guard_blocks_eighteenth(self):
+        # Fill all 18 physical slots with real-shaped rows, including the retired
+        # CodeBuddy DeepSeek row and the restored CN DeepSeek tail.
         self.seed(ZCODE, 1, task_prefix='full')
         self.seed(dp.ZCODE_FLASH_POOL_KEY, 1, task_prefix='full')
         self.seed(CB, 1, task_prefix='full')
         self.seed(CB_GLM, 1, task_prefix='full')
+        self.seed(dp.CURSOR_POOL_KEY, 1, task_prefix='full')
         self.seed(QMAX, 1, task_prefix='full')
-        self.seed(CN_MAX, 2, task_prefix='full')
         self.seed(CN_CUSTOM_MAX, 2, task_prefix='full')
         self.seed(dp.CN_DEEPSEEK_POOL_KEY, 2, task_prefix='full')
         self.seed(CLAUDE, 2, task_prefix='full')
         self.seed(dp.OPENCODE_DEEPSEEK_POOL_KEY, 1, task_prefix='full')
-        self.seed(dp.OPENCODE_GO_POOL_KEY, 1, task_prefix='full')
         self.seed(QFLASH, 2, task_prefix='full')
         self.seed(CN_FLASH, 2, task_prefix='full')
         self.seed(dp.SONUS_POOL_KEY, 1, task_prefix='full')
         with closing(dp.connect(self.store)) as conn:
-            self.assertEqual(dp._domestic_active(conn), 20)
+            self.assertEqual(dp._domestic_active(conn), 18)
         # A full physical pool rejects even an otherwise dispatchable weak pool.
         out = self.reserve('over', 'codebuddy', CB_GLM_MODEL, 'codebuddy')
         self.assertFalse(out.get('allowed'), out)
@@ -553,8 +550,9 @@ class TestLiveTransport(unittest.TestCase):
         self._occupy_higher_weak_slots()
 
     def _occupy_higher_weak_slots(self, store=None):
-        # Occupy every pool ahead of GLM so it becomes the weak queue head.
-        combos = (dp.OPENCODE_GO_POOL_KEY, QMAX, dp.OPENCODE_DEEPSEEK_POOL_KEY)
+        # BW-CURSOR-CLI-20261203：GLM 现为弱档层3，前方有 OpenCode DeepSeek（层1）
+        # 与 Cursor auto（层2）两个独立槽，全部按真实形态占满后 GLM 才是队首。
+        combos = (dp.OPENCODE_DEEPSEEK_POOL_KEY, dp.CURSOR_POOL_KEY)
         with dispatch_mode('weak'):
             for i, pk in enumerate(combos):
                 rt, m = pk.split(':', 1)
@@ -934,8 +932,8 @@ class TestLiveTransport(unittest.TestCase):
 
     def test_does_not_mis_clear_other_placeholder(self):
         # 预置另一 task 的在途占位；本次 codebuddy 传输的成功释放绝不触碰别人的锁。
-        # BW-HUNGERG-WEAK-20261128: 弱档队首占位已用掉两 HungerG 各 1 槽，foreign
-        # 占位改用 CN Flash 独立池表达「别人的锁」，语义不变。
+        # 弱档队首占位由 OpenCode DeepSeek 承担，foreign 占位用 CN Flash 独立池表达
+        # 「别人的锁」，语义不变。
         self.seed_foreign('qodercn', 'Qwen3.8-Flash', CN_FLASH, 'foreign-task')
         stream = _success_stream(self.report)
         out = self._run(stdout=stream, returncode=0, task='iso', outname='iso')

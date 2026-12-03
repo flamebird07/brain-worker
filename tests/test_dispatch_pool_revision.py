@@ -92,9 +92,11 @@ class TempStoreMixin:
         # 国内容量基线。先真实占住 CodeBuddy deepseek 与 GLM 各自的独立 1 槽（GLM 为额度
         # 条件池，夹具只作占位；BW-WEAK-RESTRUCTURE-20261116 起 CodeBuddy deepseek 已无
         # 任何档位可新派，占位只能直插），使旧层序断言原样成立，且 fill_domestic 补
-        # 15 个现役槽（国际 Max 1 + CN 自定义 Max×2 + CN DeepSeek×2 + ZCode×1 +
-        # claude×2 + 两地区 Flash 各 2 + 两个 OpenCode 免费槽 + zcode:GLM-5.3-Flash）后
-        # 总量正好 18 = DOMESTIC_TOTAL_CAPACITY。
+        # 14 个现役槽（含 Cursor auto）+ setUp 的 CodeBuddy 两占位 + strong 遗留
+        # Sonus 1 槽 = 18（BW-CURSOR-CLI-20261203 物理总 17→18）。
+        # 14 个现役槽 = 国际 Qwen4-Max-Preview 1 + CN 自定义 Max×2 + CN DeepSeek×2 +
+        # ZCode×1 + claude×2 + 两地区 Flash 各 2 + OpenCode DeepSeek×1 +
+        # Cursor auto×1 + zcode:GLM-5.3-Flash。
         with closing(dp.connect(self.store)) as conn:
             conn.execute('INSERT INTO attempts(token, task_id, runtime, model, pool_key, '
                          "state, reserved_at_utc) VALUES(?,?,?,?,?,?,?)",
@@ -126,11 +128,11 @@ class TempStoreMixin:
                  wrapper_pid, wrapper_created))
 
     def fill_domestic(self, prefix='seed', n=15):
-        pools = ['qoder:HungerG'] \
+        pools = ['qoder:Qwen4-Max-Preview'] \
             + ['qodercn:Qwen-3.8-Max'] * 2 \
             + ['claude:deepseek-flash'] * 2 \
             + ['qoder:Qwen3.8-Flash'] * 2 + ['qodercn:Qwen3.8-Flash'] * 2 \
-            + [dp.OPENCODE_DEEPSEEK_POOL_KEY, dp.OPENCODE_GO_POOL_KEY] \
+            + [dp.OPENCODE_DEEPSEEK_POOL_KEY, dp.CURSOR_POOL_KEY] \
             + [dp.ZCODE_POOL_KEY, 'zcode:GLM-5.3-Flash'] \
             + ['qodercn:DeepSeek-Flash'] * 2
         for i in range(n):
@@ -178,7 +180,7 @@ class TestUnifiedPolicy(TempStoreMixin, unittest.TestCase):
 
     def test_fill_all_slots_then_one_more_rejected(self):
         # 主力池经 medium 档逐槽 claim；弱档尾部池在 T0 夜间按弱档队列真实 claim。
-        fill_medium = [('t2', 'qoder', 'HungerG', 'qoder'),
+        fill_medium = [('t2', 'qoder', 'Qwen4-Max-Preview', 'qoder'),
                        ('t3c', 'claude', 'deepseek-flash', 'claude'),
                        ('t3d', 'claude', 'deepseek-flash', 'claude'),
                        ('t1z', 'zcode', 'GLM-5.3', 'zcode')]
@@ -189,8 +191,8 @@ class TestUnifiedPolicy(TempStoreMixin, unittest.TestCase):
                                               workspace=f'C:/w/{tid}', prompt_sha256='p' * 64,
                                               executor=ex, now=T0, _preclaim=False)
                     self.assertTrue(out['allowed'], out)
-        fill_weak = [('t8', 'opencode-go', dp.OPENCODE_GO_MODEL, 'opencode-go'),
-                     ('t9d', 'opencode', dp.OPENCODE_DEEPSEEK_MODEL, 'opencode'),
+        fill_weak = [('t9d', 'opencode', dp.OPENCODE_DEEPSEEK_MODEL, 'opencode'),
+                     ('t9cur', 'cursor', dp.CURSOR_MODEL, 'cursor'),
                      ('t1zf', 'zcode', 'GLM-5.3-Flash', 'zcode'),
                      ('t3a', 'qodercn', 'Qwen-3.8-Max', 'qodercn'),
                      ('t3b', 'qodercn', 'Qwen-3.8-Max', 'qodercn'),
@@ -217,7 +219,7 @@ class TestUnifiedPolicy(TempStoreMixin, unittest.TestCase):
             # （物理总守卫 18 先于一切候选选择）；点名 ZCode（容量 1 已占满）同样
             # capacity_full，绝不冒充其它理由。
             out = dp.select_and_claim(self.store, task_id='t9', runtime='qoder',
-                                      model='HungerG', workspace='C:/w/t9',
+                                      model='Qwen4-Max-Preview', workspace='C:/w/t9',
                                       prompt_sha256='9' * 64, now=T0, _preclaim=False)
             self.assertFalse(out['allowed'], out)
             self.assertEqual(out['reason'], 'capacity_full', out)
@@ -238,10 +240,10 @@ class TestUnifiedPolicy(TempStoreMixin, unittest.TestCase):
         # BW-WEAK-RESTRUCTURE-20261116：qoder Max 已移出弱档，整条链路在 medium 档跑。
         with dispatch_mode('medium'):
             self.assertTrue(dp.select_and_claim(self.store, task_id='dup', runtime='qoder',
-                                                model='HungerG', executor='qoder',
+                                                model='Qwen4-Max-Preview', executor='qoder',
                                                 **kw)['allowed'])
             out = dp.select_and_claim(self.store, task_id='dup', runtime='qoder',
-                                      model='HungerG', **kw)
+                                      model='Qwen4-Max-Preview', **kw)
         self.assertFalse(out['allowed'])
         self.assertEqual(out['reason'], 'duplicate_task_in_flight')
 
@@ -263,13 +265,13 @@ class TestConsume(TempStoreMixin, unittest.TestCase):
         # 现役组合，绕过 AUTO 跨层改派，作为 consume/bind 生命周期用例的确定性准备
         # （不放松任何绑定/守卫语义）。
         return dp.reserve(self.store, task_id=task_id, runtime='qoder',
-                          model='HungerG',
+                          model='Qwen4-Max-Preview',
                           workspace='C:/w', prompt_sha256='a' * 64, stage='s1',
                           chat_id='c1', executor='qoder', now=T0, _preclaim=False)
 
     def test_double_consume_single_winner(self):
         tok = self._reserve_one()['token']
-        kw = dict(task_id='ct', runtime='qoder', model='HungerG', workspace='C:/w',
+        kw = dict(task_id='ct', runtime='qoder', model='Qwen4-Max-Preview', workspace='C:/w',
                   prompt_sha256='a' * 64, stage='s1', chat_id='c1',
                   wrapper_pid=4321, wrapper_created='w-created-1', now=T0)
         first = dp.consume_for_entry(self.store, claim_token=tok, **kw)
@@ -285,7 +287,7 @@ class TestConsume(TempStoreMixin, unittest.TestCase):
     def test_explicit_token_drift_stage_chat_rejected(self):
         tok = self._reserve_one()
         tok = tok['token']
-        base = dict(task_id='ct', runtime='qoder', model='HungerG', workspace='C:/w',
+        base = dict(task_id='ct', runtime='qoder', model='Qwen4-Max-Preview', workspace='C:/w',
                     prompt_sha256='a' * 64, wrapper_pid=99, now=T0)
         out = dp.consume_for_entry(self.store, claim_token=tok, stage='OTHER', **base)
         self.assertFalse(out['allowed'])
@@ -302,7 +304,7 @@ class TestConsume(TempStoreMixin, unittest.TestCase):
         # medium 档层1 的国际 Max（同层平票时请求组合优先），验证 AUTO 直接选中并 claim，
         # 同时记录 wrapper 真实身份。
         out = dp.consume_for_entry(self.store, task_id='auto1', runtime='qoder',
-                                   model='HungerG', workspace='C:/w',
+                                   model='Qwen4-Max-Preview', workspace='C:/w',
                                    prompt_sha256='b' * 64, stage='s', chat_id='c',
                                    wrapper_pid=777, wrapper_created='auto-created',
                                    now=T0)
@@ -337,7 +339,7 @@ class TestFinish(TempStoreMixin, unittest.TestCase):
         # BW-MAIN-PRIORITY-S1 + BW-ZCODE-RETIRE-20261020：显式 executor='qoder' 固定
         # 现役组合，绕过 AUTO 跨层改派，作为 finish 生命周期用例的确定性准备
         # （不放松任何 child/owner 释放语义）。
-        dp.reserve(self.store, task_id='ft', runtime='qoder', model='HungerG',
+        dp.reserve(self.store, task_id='ft', runtime='qoder', model='Qwen4-Max-Preview',
                    workspace='C:/w', prompt_sha256='a' * 64, executor='qoder',
                    now=T0, _preclaim=False)
         with closing(dp.connect(self.store)) as conn:
@@ -370,7 +372,7 @@ class TestFinish(TempStoreMixin, unittest.TestCase):
 
     def test_finish_without_child_only_start_failed_or_cancelled(self):
         # BW-ZCODE-RETIRE-20261020：预留组合换成现役 qoder Max（语义不变）。
-        dp.reserve(self.store, task_id='nc', runtime='qoder', model='HungerG',
+        dp.reserve(self.store, task_id='nc', runtime='qoder', model='Qwen4-Max-Preview',
                    workspace='C:/w', prompt_sha256='a' * 64, executor='qoder',
                    now=T0, _preclaim=False)
         tok = self.row('attempts', 'task_id', 'nc')['token']
@@ -393,7 +395,7 @@ class TestFinish(TempStoreMixin, unittest.TestCase):
         # 整个 qoder Max 组移出弱档——改用 medium 档层1 国际 Max 验证 AUTO 重新选中并
         # claim。
         out = dp.select_and_claim(self.store, task_id='nc2', runtime='qoder',
-                                  model='HungerG', workspace='C:/w',
+                                  model='Qwen4-Max-Preview', workspace='C:/w',
                                   prompt_sha256='c' * 64, now=T0, _preclaim=False)
         self.assertTrue(out['allowed'], out)
         self.assertEqual(out['pool_key'], dp.QMAX_POOL_KEY)
@@ -692,7 +694,7 @@ class TestMainForceRotationZ2(TempStoreMixin, unittest.TestCase):
         # BW-WEAK-RESTRUCTURE-20261116：medium 层1 三 Max 平票时请求组合优先——AUTO 断言
         # 改用国际 Max（仍是现役主力）。
         live = dp.select_and_claim(self.store, task_id='r2', runtime='qoder',
-                                   model='HungerG', prompt_sha256='b' * 64,
+                                   model='Qwen4-Max-Preview', prompt_sha256='b' * 64,
                                    workspace='C:/w/r2', now=T0, _preclaim=False)
         self.assertTrue(live['allowed'], live)
         self.assertIn(live['pool_key'], dp.MAIN_FORCE_KEYS, live)
@@ -703,7 +705,7 @@ class TestMainForceRotationZ2(TempStoreMixin, unittest.TestCase):
         # ZCode 请求恢复后正常 claim ZCode 本组合，绝无跨层偷换。
         kw = dict(workspace='C:/w', prompt_sha256='a' * 64, now=T0, _preclaim=False)
         a = dp.select_and_claim(self.store, task_id='a1', runtime='qoder',
-                                model='HungerG', **kw)
+                                model='Qwen4-Max-Preview', **kw)
         self.assertTrue(a['allowed'], a)
         self.assertIn(a['pool_key'],
                       [dp.QMAX_POOL_KEY, dp.CN_MAX_POOL_KEY,
@@ -724,21 +726,25 @@ class TestOverflowNotSubstitutedZ2(TempStoreMixin, unittest.TestCase):
     capacity_full（sent=false、零新占位、绝不偷换落库，断言原样保留）。"""
 
     def _fill_mains(self):
-        # 占满全部弱档可派池，避免 AUTO 按优先级路由到任一空槽。
-        for i, pool in enumerate(['qoder:HungerG']
-                                 + ['qodercn:Qwen-3.8-Max'] * 2
-                                 + [dp.ZCODE_POOL_KEY]
-                                 + ['claude:deepseek-flash'] * 2
-                                 + [dp.OPENCODE_DEEPSEEK_POOL_KEY,
-                                    dp.OPENCODE_GO_POOL_KEY]
-                                 + ['zcode:GLM-5.3-Flash']
-                                 + ['qodercn:DeepSeek-Flash'] * 2):
+        # 占满全部弱档可派池（10 槽，BW-CURSOR-CLI-20261203），避免 AUTO 按优先级
+        # 路由到任一空槽；CodeBuddy GLM 1 槽已在 setUp 占住，另加 zcode:GLM-5.3
+        # （medium 池）验证点名也不偷换。
+        for i, pool in enumerate([dp.OPENCODE_DEEPSEEK_POOL_KEY,
+                                  dp.CURSOR_POOL_KEY,
+                                  'claude:deepseek-flash',
+                                  'claude:deepseek-flash',
+                                  'zcode:GLM-5.3-Flash',
+                                  'qodercn:Qwen-3.8-Max',
+                                  'qodercn:Qwen-3.8-Max',
+                                  'qodercn:DeepSeek-Flash',
+                                  'qodercn:DeepSeek-Flash',
+                                  dp.ZCODE_POOL_KEY]):
             self.seed_attempt(f'm-{i}', f'm-task-{i}', pool)
 
     def test_select_and_claim_main_full_no_cross_mode_fallback_no_substitution(self):
         self._fill_mains()
-        # weak 档可派的 claude 请求：主力全满且两 Flash 兜底不在该档 → mode_excluded。
-        # BW-WEAK-TIER-ENFORCE-20261122: 弱档纯优先级队列——六槽全满时如实 capacity_full
+        # weak 档可派的 claude 请求：主力全满且两 Flash 兜底不在该档 → capacity_full。
+        # BW-WEAK-TIER-ENFORCE-20261122: 弱档纯优先级队列——九槽全满时如实 capacity_full
         # （sent=false、零新占位，绝不借道 Flash 偷换落库）。
         out = dp.select_and_claim(self.store, task_id='ov1', runtime='claude',
                                   model='deepseek-flash', workspace='C:/w',
@@ -748,13 +754,13 @@ class TestOverflowNotSubstitutedZ2(TempStoreMixin, unittest.TestCase):
         self.assertFalse(out['sent'], out)
         # 原主力计数绝不超各自容量，且没有任何请求被偷换记到 Flash 池。
         self.assertEqual(self.active_count(dp.CLAUDE_POOL_KEY), 2)
-        self.assertEqual(self.active_count('qoder:HungerG'), 1)
+        self.assertEqual(self.active_count(dp.CODEBUDDY_GLM_POOL_KEY), 1)
         self.assertEqual(self.active_count(dp.CN_CUSTOM_MAX_POOL_KEY), 2)
         with closing(dp.connect(self.store)) as conn:
             rows = conn.execute('SELECT runtime, model, pool_key FROM attempts '
                                 "WHERE pool_key='qoder:Qwen3.8-Flash'").fetchall()
         self.assertEqual(rows, [])
-        # 点名 ZCode（容量 1 已被 m-3 占满；BW-WEAK-RESTRUCTURE-20261116 起该池已移出
+        # 点名 ZCode（容量 1 已被 m-9 占满；BW-WEAK-RESTRUCTURE-20261116 起该池已移出
         # 弱档）：绝不偷换、绝无任何 attempt 被记到 Flash 池（池表必须仍为空）。
         zfull = dp.select_and_claim(self.store, task_id='ov1z', runtime='zcode',
                                     model='GLM-5.3', workspace='C:/w/ov1z',
@@ -768,7 +774,7 @@ class TestOverflowNotSubstitutedZ2(TempStoreMixin, unittest.TestCase):
 
     def test_reserve_main_full_no_cross_mode_fallback_no_substitution(self):
         self._fill_mains()
-        # BW-WEAK-TIER-ENFORCE-20261122: 弱档纯优先级队列——六槽全满时 reserve 路径同样
+        # BW-WEAK-TIER-ENFORCE-20261122: 弱档纯优先级队列——九槽全满时 reserve 路径同样
         # 如实 capacity_full（sent=false，绝不借道 Flash 偷换落库）。
         out = dp.reserve(self.store, task_id='ov2', runtime='claude',
                          model='deepseek-flash',
@@ -777,7 +783,7 @@ class TestOverflowNotSubstitutedZ2(TempStoreMixin, unittest.TestCase):
         self.assertFalse(out['allowed'])
         self.assertEqual(out['reason'], 'capacity_full', out)
         self.assertFalse(out['sent'], out)
-        self.assertEqual(self.active_count('qoder:HungerG'), 1)
+        self.assertEqual(self.active_count(dp.CODEBUDDY_GLM_POOL_KEY), 1)
         self.assertEqual(self.active_count(dp.CN_CUSTOM_MAX_POOL_KEY), 2)
         with closing(dp.connect(self.store)) as conn:
             rows = conn.execute('SELECT runtime, model, pool_key FROM attempts '
@@ -813,7 +819,7 @@ class TestDomesticRescueCancelsTicketZ2(TempStoreMixin, unittest.TestCase):
                                   now=T0 + timedelta(seconds=30))['released'])
         with dispatch_mode('medium'):
             out = dp.select_and_claim(self.store, task_id='rt', runtime='qoder',
-                                      model='HungerG', workspace='C:/w',
+                                      model='Qwen4-Max-Preview', workspace='C:/w',
                                       prompt_sha256='p' * 64,
                                       now=T0 + timedelta(seconds=31),
                                       _preclaim=False)
@@ -823,7 +829,7 @@ class TestDomesticRescueCancelsTicketZ2(TempStoreMixin, unittest.TestCase):
         # 原任务真实终态后，其它 task 把空位填满；原票据到期不得再 Luna。
         self.assertTrue(dp.finish(self.store, out['token'], terminal='cancelled',
                                   now=T0 + timedelta(seconds=60))['released'])
-        self.seed_attempt('refill', 'refill-task', 'qoder:HungerG')
+        self.seed_attempt('refill', 'refill-task', 'qoder:Qwen4-Max-Preview')
         late = dp.claim_due(self.store, task_id='rt', now=T0 + timedelta(seconds=301),
                             _preclaim=False)
         self.assertFalse(late['claimed'])
@@ -837,11 +843,13 @@ class TestDomesticRescueCancelsTicketZ2(TempStoreMixin, unittest.TestCase):
         self.assertTrue(dp.finish(self.store, 'seed-0', terminal='cancelled',
                                   now=T0 + timedelta(seconds=30))['released'])
         for fn in (dp.select_and_claim, dp.reserve):
-            # BW-ZCODE-RETIRE-20261020：现役组合，验证 task_answered_external 阻断
-            # 仍先于路由/容量（原借 ZCode 的写法失效，语义不放宽）。
-            out = fn(self.store, task_id='ex', runtime='qoder', model='HungerG',
-                     workspace='C:/w', prompt_sha256='p' * 64,
-                     now=T0 + timedelta(seconds=31), _preclaim=False)
+            # BW-HUNGERG-REMOVE-20261201：国际 Qwen4-Max-Preview 是 medium 主力，验证
+            # task_answered_external 阻断仍先于路由/容量（语义不放宽）。
+            with dispatch_mode('medium'):
+                out = fn(self.store, task_id='ex', runtime='qoder',
+                         model='Qwen4-Max-Preview',
+                         workspace='C:/w', prompt_sha256='p' * 64,
+                         now=T0 + timedelta(seconds=31), _preclaim=False)
             self.assertFalse(out['allowed'])
             self.assertEqual(out['reason'], 'task_answered_external')
 
@@ -881,23 +889,20 @@ class TestClaimDueScopeZ2(TempStoreMixin, unittest.TestCase):
         self.assertTrue(cons['allowed'], cons)
         # 任何字段漂移（stage）必须拒绝：再造一张票走一次完整回收。
         sc2 = _scope('sc2')
-        # Z3 修复：释放 seed-1 后再补一个真实在途 attempt，使国内回到满容量（物理总
-        # 18，含禁用的历史 Sonus 槽）；sc2 的票据必须在确实满容量时询问（未满
-        # 询问会被正确拒绝）。
-        with closing(dp.connect(self.store)) as conn:
-            conn.execute("UPDATE attempts SET state='cancelled' WHERE token='seed-1'")
-        self.seed_attempt('refill-sc2', 'refill-sc2-task', 'qoder:Qwen3.8-Flash')
+        # 此时国内仍满（consume 后仍 17，含禁用的历史 Sonus 槽）；sc2 的票据必须在确实
+        # 满容量时询问（未满询问会被正确拒绝）。
         self.assertTrue(dp.ask_record(self.store, task_id='sc2', scope=sc2,
                                       ask_message_id='msg-2',
                                       now=T0 + timedelta(seconds=40))['recorded'])
-        # 释放 qoder:HungerG 在途槽（seed-0）；weak 队列中更高优先池均满，因此
-        # domestic_reclaim 精确落到该合法池。seed-5 是已退役 Flash，不能作为回收候选。
+        # 释放 qodercn:Qwen-3.8-Max 在途槽（seed-2，弱档层5、T0 夜间门内）；其余弱档池均满，
+        # 因此 domestic_reclaim 精确落到该合法池。seed-5 是已退役 Flash，不能作为回收候选。
         with closing(dp.connect(self.store)) as conn:
-            conn.execute("UPDATE attempts SET state='finished' WHERE token='seed-0'")
+            conn.execute("UPDATE attempts SET state='finished' WHERE token='seed-2'")
         with dispatch_mode('weak'):
             out2 = dp.claim_due(self.store, task_id='sc2', now=T0 + timedelta(seconds=41),
                                 scope=json.dumps(sc2), _preclaim=False)
         self.assertTrue(out2['claimed'], out2)
+        self.assertEqual(out2['selected']['pool_key'], dp.CN_CUSTOM_MAX_POOL_KEY, out2)
         drift = dp.consume_for_entry(self.store, claim_token=out2['token'],
                                      task_id='sc2', runtime=out2['selected']['runtime'],
                                      model=out2['selected']['model'],
@@ -951,14 +956,14 @@ class TestOwnerIdentityZ2(TempStoreMixin, unittest.TestCase):
         super().setUp()
 
     def _owned_attempt(self, wrapper_pid=4321):
-        # owner 身份保护与档位无关；用 medium 合法 qoder HungerG 作确定性准备。
-        reserved = dp.reserve(self.store, task_id='ow', runtime='qoder', model='HungerG',
+        # owner 身份保护与档位无关；用 medium 合法 qoder Qwen4-Max-Preview 作确定性准备。
+        reserved = dp.reserve(self.store, task_id='ow', runtime='qoder', model='Qwen4-Max-Preview',
                               workspace='C:/w', prompt_sha256='a' * 64,
                               executor='qoder', now=T0, _preclaim=False)
         self.assertTrue(reserved['allowed'], reserved)
         tok = reserved['token']
         claimed = dp.consume_for_entry(self.store, claim_token=tok, task_id='ow',
-                                       runtime='qoder', model='HungerG',
+                                       runtime='qoder', model='Qwen4-Max-Preview',
                                        workspace='C:/w', prompt_sha256='a' * 64,
                                        wrapper_pid=wrapper_pid, wrapper_created='w-owned',
                                        now=T0)
@@ -997,7 +1002,7 @@ class TestOwnerIdentityZ2(TempStoreMixin, unittest.TestCase):
         # reserved 未消费的合法取消仍可释放。BW-CUSTOM-MAX-RESUME-20261018-S1：Max 层内
         # CN 自定义先于两内置，AUTO 请求 qoder:Qwen4-Max-Preview 会如实改派；本用例只验证预留
         # 生命周期，故用显式 executor='qoder' 固定组合并核验 reserve 真实返回。
-        rz = dp.reserve(self.store, task_id='rz', runtime='qoder', model='HungerG',
+        rz = dp.reserve(self.store, task_id='rz', runtime='qoder', model='Qwen4-Max-Preview',
                         workspace='C:/w', prompt_sha256='b' * 64, now=T0,
                         executor='qoder', _preclaim=False)
         self.assertTrue(rz['allowed'], rz)
@@ -1025,12 +1030,12 @@ class TestWorkspaceGuardZ4(TempStoreMixin, unittest.TestCase):
         # executor='zcode' 固定组合绕过 AUTO 跨层改派 BW-MAIN-PRIORITY-S1，语义不变）；
         # 后续别 task 的 select/reserve 仍走 AUTO，验证单写入守卫先于路由/容量裁决。
         first = dp.select_and_claim(self.store, task_id='wga', runtime='qoder',
-                                    model='HungerG', workspace='C:/wg/dir',
+                                    model='Qwen4-Max-Preview', workspace='C:/wg/dir',
                                     executor='qoder', **kw)
         self.assertTrue(first['allowed'], first)
         for fn in (dp.select_and_claim, dp.reserve):
             out = fn(self.store, task_id='wgb', runtime='qoder',
-                     model='HungerG', workspace='C:/wg/dir', **kw)
+                     model='Qwen4-Max-Preview', workspace='C:/wg/dir', **kw)
             self.assertFalse(out['allowed'])
             self.assertEqual(out['reason'], 'workspace_in_flight')
             self.assertFalse(out['sent'])
@@ -1042,14 +1047,14 @@ class TestWorkspaceGuardZ4(TempStoreMixin, unittest.TestCase):
         self.assertTrue(dp.finish(self.store, first['token'], terminal='cancelled',
                                   now=T0)['released'])
         again = dp.reserve(self.store, task_id='wgb', runtime='qoder',
-                           model='HungerG', workspace='C:/wg/dir',
+                           model='Qwen4-Max-Preview', workspace='C:/wg/dir',
                            executor='qoder', **kw)
         self.assertTrue(again['allowed'], again)
 
     def test_consume_same_token_allowed_other_task_same_dir_rejected(self):
         # BW-ZCODE-RETIRE-20261020：预留/consume 组合换成现役 QMAX，守卫语义不变。
         res = dp.reserve(self.store, task_id='wgd', runtime='qoder',
-                         model='HungerG',
+                         model='Qwen4-Max-Preview',
                          workspace='C:/wg/d2', prompt_sha256='b' * 64, stage='s',
                          chat_id='c', executor='qoder', now=T0, _preclaim=False)
         self.assertTrue(res['allowed'], res)
@@ -1058,12 +1063,12 @@ class TestWorkspaceGuardZ4(TempStoreMixin, unittest.TestCase):
             conn.execute(
                 "INSERT INTO attempts(token, task_id, runtime, model, pool_key, state, "
                 'workspace) VALUES(?, ?, ?, ?, ?, ?, ?)',
-                ('intruder', 'intruder-task', 'qoder', 'HungerG',
-                 'qoder:HungerG', 'running',
+                ('intruder', 'intruder-task', 'qoder', 'Qwen4-Max-Preview',
+                 'qoder:Qwen4-Max-Preview', 'running',
                  dp._norm_workspace('C:/wg/d2')))
         # 同 task 原 token 消费被守卫拒绝（写入方已是别的 task）。
         out = dp.consume_for_entry(self.store, claim_token=res['token'],
-                                   task_id='wgd', runtime='qoder', model='HungerG',
+                                   task_id='wgd', runtime='qoder', model='Qwen4-Max-Preview',
                                    workspace='C:/wg/d2', prompt_sha256='b' * 64,
                                    stage='s', chat_id='c', wrapper_pid=11, now=T0)
         self.assertFalse(out['allowed'])
@@ -1073,7 +1078,7 @@ class TestWorkspaceGuardZ4(TempStoreMixin, unittest.TestCase):
         self.assertTrue(dp.finish(self.store, 'intruder', terminal='cancelled',
                                   now=T0)['released'])
         ok = dp.consume_for_entry(self.store, claim_token=res['token'],
-                                  task_id='wgd', runtime='qoder', model='HungerG',
+                                  task_id='wgd', runtime='qoder', model='Qwen4-Max-Preview',
                                   workspace='C:/wg/d2', prompt_sha256='b' * 64,
                                   stage='s', chat_id='c', wrapper_pid=11, now=T0)
         self.assertTrue(ok['allowed'], ok)

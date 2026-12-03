@@ -185,8 +185,8 @@ class _SubprocessBase(unittest.TestCase):
         self.ws = self.base / 'ws'
         self.ws.mkdir()
         self.stage = 'BW-PC-DISPATCH-01'
-        # BW-HUNGERG-SWAP-20261128：国际 Qoder 内置主力由 Qwen4-Max-Preview 换成 HungerG。
-        self.model_qoder = 'HungerG'
+        # BW-HUNGERG-REMOVE-20261201：国际 Qoder 内置主力恢复为 Qwen4-Max-Preview。
+        self.model_qoder = 'Qwen4-Max-Preview'
         self.model_cb = 'PC-CB-1'
         self.report_file = self.base / 'report.txt'
         self.report_file.write_text(bound_report(self.stage, str(self.ws)),
@@ -287,8 +287,8 @@ class QoderSendEvidenceTests(_SubprocessBase):
                '--prompt-file', str(prompt_path), '--output-dir', str(out),
                '--stage', self.stage, '--model', self.model_qoder, '--tools', 'Read',
                '--config', str(cfg), '--dispatch-plan', str(plan)]
-        # BW-HUNGERG-SWAP-20261128：HungerG 已移出弱档——契约链路测试与档位无关，固定
-        # strong 档执行（HungerG 在 strong 无门）。
+        # BW-HUNGERG-REMOVE-20261201：契约链路测试与档位无关，固定 strong 档执行
+        # （Qwen4-Max-Preview 在 strong 无门）。
         with dispatch_mode('strong'):
             proc = subprocess.run(cmd, env=self._env(PC_STDIN_FILE=str(stdin_file)),
                               cwd=str(self.ws), capture_output=True, timeout=120)

@@ -41,17 +41,18 @@ OUT_2159 = datetime(2026, 10, 8, 13, 59, 0, tzinfo=timezone.utc)  # 北京 21:59
 IN_0759 = datetime(2026, 10, 8, 23, 59, 0, tzinfo=timezone.utc)   # 北京 次日 07:59（夜窗内）
 OUT_0800 = datetime(2026, 10, 9, 0, 0, 0, tzinfo=timezone.utc)    # 北京 08:00（夜窗不含）
 
-THREE_POOLS = {'zcode:GLM-5.3', 'claude:deepseek-flash', 'qoder:HungerG'}
+THREE_POOLS = {'zcode:GLM-5.3', 'claude:deepseek-flash',
+               'qoder:Qwen4-Max-Preview'}
 SONUS_KEY = 'qoder:Sonus'
 STRONG_POOLS = THREE_POOLS | {SONUS_KEY}
 WEAK_POOLS = {
-    'opencode-go:hungerg-free', 'qoder:HungerG',
-    'opencode:deepseek-v4.1-flash-free', 'codebuddy:glm-5.3-flash',
+    'opencode:deepseek-v4.1-flash-free', 'cursor:auto',
+    'codebuddy:glm-5.3-flash',
     'claude:deepseek-flash', 'zcode:GLM-5.3-Flash',
     'qodercn:Qwen-3.8-Max', 'qodercn:DeepSeek-Flash'}
 ALL_POLICY_POOLS = WEAK_POOLS | {
     'codebuddy:deepseek-v4.1-flash', 'qoder:Qwen3.8-Flash',
-    'qodercn:Qwen3.8-Flash', 'zcode:GLM-5.3'}
+    'qodercn:Qwen3.8-Flash', 'zcode:GLM-5.3', 'qoder:Qwen4-Max-Preview'}
 
 
 class StateFileTests(unittest.TestCase):
@@ -195,17 +196,17 @@ class ModePolicyTests(unittest.TestCase):
         self.assertEqual(set(dm.allowed_pools_for_mode('weak')), WEAK_POOLS)
         for m in ('strong', 'medium', 'weak'):
             self.assertNotIn(SONUS_KEY, dm.allowed_pools_for_mode(m), m)
-        # 非法档位按默认 weak 口径给弱档 8 池；缺省读当前档（conftest 隔离下 weak）。
+        # 非法档位按默认 weak 口径给弱档 7 池；缺省读当前档（conftest 隔离下 weak）。
         self.assertEqual(set(dm.allowed_pools_for_mode('ultra')), WEAK_POOLS)
         self.assertEqual(set(dm.allowed_pools_for_mode()), WEAK_POOLS)
 
     def test_strong_priority_table(self):
-        # 强档新派：国际 Qoder HungerG 第一，Claude 第二，ZCode 最后。
+        # 强档新派：国际 Qoder Qwen4-Max-Preview 第一，Claude 第二，ZCode 最后。
         self.assertEqual(dm.priority_map_for_mode('strong'), {
             SONUS_KEY: 1,
             'zcode:GLM-5.3': 3,
             'claude:deepseek-flash': 2,
-            'qoder:HungerG': 1,
+            'qoder:Qwen4-Max-Preview': 1,
         })
         # medium/weak 层表完全不含 Sonus（档位排除，绝不给层号）。
         self.assertNotIn(SONUS_KEY, dm.priority_map_for_mode('medium'))
@@ -216,31 +217,30 @@ class ModePolicyTests(unittest.TestCase):
 
     def test_medium_priority_table(self):
         self.assertEqual(dm.priority_map_for_mode('medium'), {
-            'qoder:HungerG': 1,
+            'qoder:Qwen4-Max-Preview': 1,
             'claude:deepseek-flash': 2,
             'zcode:GLM-5.3': 3,
         })
 
     def test_weak_priority_table(self):
         self.assertEqual(dm.priority_map_for_mode('weak'), {
-            'opencode-go:hungerg-free': 1,
-            'qoder:HungerG': 2,
-            'opencode:deepseek-v4.1-flash-free': 3,
-            'codebuddy:glm-5.3-flash': 4,
-            'claude:deepseek-flash': 5,
-            'zcode:GLM-5.3-Flash': 6,
-            'qodercn:Qwen-3.8-Max': 7,
-            'qodercn:DeepSeek-Flash': 8,
+            'opencode:deepseek-v4.1-flash-free': 1,
+            'cursor:auto': 2,
+            'codebuddy:glm-5.3-flash': 3,
+            'claude:deepseek-flash': 4,
+            'zcode:GLM-5.3-Flash': 5,
+            'qodercn:Qwen-3.8-Max': 6,
+            'qodercn:DeepSeek-Flash': 7,
         })
 
     def test_priority_maps_are_copies(self):
         first = dm.priority_map_for_mode('weak')
         first['claude:deepseek-flash'] = 99
-        self.assertEqual(dm.priority_map_for_mode('weak')['claude:deepseek-flash'], 5)
+        self.assertEqual(dm.priority_map_for_mode('weak')['claude:deepseek-flash'], 4)
 
     def test_pool_key_literals_match_dispatch_pool(self):
         # 键名漂移守卫：dispatch_mode 的独立字面量必须与 dispatch_pool 真实池表一致。
-        # ALL_POOL_KEYS 为全档位策略池并集 12 池（weak 8 池 + 其余 4 池）。
+        # ALL_POOL_KEYS 为全档位策略池并集 12 池（weak 7 池 + 其余 5 池）。
         self.assertEqual(set(dm.ALL_POOL_KEYS),
                          set(dp.WEAK_POOL_KEYS)
                          | ((set(dp.MAIN_FORCE_KEYS) | set(dp.OVERFLOW_KEYS))
@@ -248,7 +248,7 @@ class ModePolicyTests(unittest.TestCase):
                             - set(dm.STRONG_ONLY_POOL_KEYS)))
         self.assertTrue(set(dm.ALL_POOL_KEYS) <= set(dp.CAPACITY))
         self.assertTrue(set(dm.STRONG_ONLY_POOL_KEYS) <= set(dp.CAPACITY))
-        # KNOWN = 策略并集 ∪ strong 专属 Sonus；MAIN|OVERFLOW 正常池枚举与 KNOWN 相等。
+        # KNOWN = 策略并集 ∪ strong 专属 Sonus（12 池）；MAIN|OVERFLOW 正常池枚举与 KNOWN 相等。
         self.assertEqual(set(dm.KNOWN_POLICY_POOL_KEYS),
                          ALL_POLICY_POOLS | {SONUS_KEY})
         self.assertEqual(set(dp.MAIN_FORCE_KEYS) | set(dp.OVERFLOW_KEYS),
@@ -266,11 +266,14 @@ class ModePolicyTests(unittest.TestCase):
         self.assertNotIn(SONUS_KEY, dp.QUOTA_LIMIT_WINDOW_POOLS)
         self.assertNotIn(SONUS_KEY, dm.MAX_POOL_KEYS)
         self.assertEqual(set(dm.MAX_POOL_KEYS),
-                         {'qoder:HungerG', 'qodercn:Qwen-3.8-Max'})
-        # 物理总 18，策略并集 12 池容量合计 17；弱档 8 池容量合计 11。
+                         {'qoder:Qwen4-Max-Preview', 'qodercn:Qwen-3.8-Max'})
+        # 物理总 18，策略并集 12 池容量合计 17；弱档 7 池容量合计 10。
         self.assertEqual(dp.DOMESTIC_TOTAL_CAPACITY, 18)
         self.assertEqual(dp.capacity_for('zcode:GLM-5.3-Flash'), 1)
-        self.assertEqual(dp.capacity_for('opencode-go:hungerg-free'), 1)
+        self.assertEqual(dp.capacity_for('opencode-go:hungerg-free'), 0)
+        self.assertIn('opencode-go:hungerg-free', dp.LEGACY_RETIRED_POOL_KEYS)
+        self.assertEqual(dp.capacity_for('qoder:HungerG'), 0)
+        self.assertIn('qoder:HungerG', dp.LEGACY_RETIRED_POOL_KEYS)
         self.assertEqual(dp.capacity_for('qodercn:HungerG'), 0)
         self.assertIn('qodercn:HungerG', dp.LEGACY_RETIRED_POOL_KEYS)
         self.assertEqual(dp.capacity_for('qodercn:DeepSeek-Flash'), 2)
@@ -279,12 +282,13 @@ class ModePolicyTests(unittest.TestCase):
         all_slots = sum(dp.capacity_for(k) for k in dm.ALL_POOL_KEYS)
         self.assertEqual(all_slots, 17, all_slots)
         weak_slots = sum(dp.capacity_for(k) for k in dm.WEAK_POOL_KEYS)
-        self.assertEqual(weak_slots, 11, weak_slots)
+        self.assertEqual(weak_slots, 10, weak_slots)
 
     def test_gated_pools_per_mode(self):
         self.assertEqual(tuple(dm.window_gated_pools_for_mode('strong')), ())
         self.assertEqual(set(dm.window_gated_pools_for_mode('medium')),
-                         {'qoder:HungerG', 'claude:deepseek-flash'}, 'medium')
+                         {'qoder:Qwen4-Max-Preview', 'claude:deepseek-flash'},
+                         'medium')
         self.assertEqual(tuple(dm.window_gated_pools_for_mode('weak')),
                          (dm.QMAX_CN_CUSTOM_POOL_KEY,), 'weak')
 
@@ -306,7 +310,7 @@ class ModePolicyTests(unittest.TestCase):
                                  (pk, now))
 
     def test_medium_weak_windows(self):
-        maxes = ('qoder:HungerG',)
+        maxes = ('qoder:Qwen4-Max-Preview',)
         ungated = ('zcode:GLM-5.3', 'codebuddy:deepseek-v4.1-flash',
                    'opencode:deepseek-v4.1-flash-free',
                    'codebuddy:glm-5.3-flash', 'qoder:Qwen3.8-Flash',
@@ -394,16 +398,16 @@ class ClaudeGateFailClosedTests(unittest.TestCase):
         # 依赖故障只关 claude 一个池。
         with unittest.mock.patch.dict(sys.modules, {'deepseek_offpeak': None}):
             self.assertTrue(
-                dm.window_blocks_for_mode('qoder:HungerG', PEAK_AM,
+                dm.window_blocks_for_mode('qoder:Qwen4-Max-Preview', PEAK_AM,
                                           'medium'))
             self.assertFalse(
-                dm.window_blocks_for_mode('qoder:HungerG', T0, 'medium'))
+                dm.window_blocks_for_mode('qoder:Qwen4-Max-Preview', T0, 'medium'))
             for pk in ('zcode:GLM-5.3',
                        'qodercn:Qwen3.8-Flash'):
                 self.assertFalse(
                     dm.window_blocks_for_mode(pk, PEAK_AM, 'medium'), pk)
         # BW-WEAK-TIER-ENFORCE-20261122：weak 纯队列无门——依赖故障不影响其恒 False。
-        for pk in ('qoder:HungerG', 'claude:deepseek-flash'):
+        for pk in ('qoder:Qwen4-Max-Preview', 'claude:deepseek-flash'):
             self.assertFalse(dm.window_blocks_for_mode(pk, PEAK_AM, 'weak'), pk)
 
 
@@ -452,16 +456,16 @@ class SingleModeReadPerAdjudicationTests(_AdjudicationBase):
     **只读一次**并全程线程传递——切档只影响下一次裁决，绝不令同一事务前后不一致。"""
 
     def test_reserve_reads_mode_exactly_once(self):
-        # 中档 T0 为北京 23:00 夜窗内，真实 reserve 国际 Qoder HungerG。
+        # 中档 T0 为北京 23:00 夜窗内，真实 reserve 国际 Qoder Qwen4-Max-Preview。
         calls, counting = self._counting_current_mode()
         with dispatch_mode('medium'), \
                 unittest.mock.patch.object(dm, 'current_mode', counting):
-            r = self._reserve('r1', 'qoder', 'HungerG', 'qoder')
+            r = self._reserve('r1', 'qoder', 'Qwen4-Max-Preview', 'qoder')
         self.assertTrue(r.get('reserved') or r.get('allowed'), r)
         self.assertEqual(calls, ['medium'], calls)
 
     def test_select_and_claim_reads_mode_exactly_once(self):
-        # 中档请求 ZCode，AUTO 路由到同档优先的国际 HungerG；整段只读一次档位。
+        # 中档请求 ZCode，AUTO 路由到同档优先的国际 Qwen4-Max-Preview；整段只读一次档位。
         calls, counting = self._counting_current_mode()
         with dispatch_mode('medium'), \
                 unittest.mock.patch.object(dm, 'current_mode', counting):
@@ -470,18 +474,18 @@ class SingleModeReadPerAdjudicationTests(_AdjudicationBase):
                                     workspace=str(self._ws('s1')),
                                     prompt_sha256='p', now=T0, _preclaim=False)
         self.assertTrue(r.get('routing_required'), r)
-        self.assertEqual(r['selected']['pool_key'], 'qoder:HungerG', r)
+        self.assertEqual(r['selected']['pool_key'], 'qoder:Qwen4-Max-Preview', r)
         self.assertEqual(calls, ['medium'], calls)
 
     def test_consume_reads_mode_exactly_once(self):
-        # 中档真实 reserve + consume 国际 Qoder HungerG。
+        # 中档真实 reserve + consume 国际 Qoder Qwen4-Max-Preview。
         with dispatch_mode('medium'):
-            tok = self._reserve('c1', 'qoder', 'HungerG', 'qoder')['token']
+            tok = self._reserve('c1', 'qoder', 'Qwen4-Max-Preview', 'qoder')['token']
         calls, counting = self._counting_current_mode()
         with dispatch_mode('medium'), \
                 unittest.mock.patch.object(dm, 'current_mode', counting):
             out = dp.consume_for_entry(self.store, task_id='c1',
-                                       runtime='qoder', model='HungerG',
+                                       runtime='qoder', model='Qwen4-Max-Preview',
                                        workspace=str(self._ws('c1')),
                                        prompt_sha256='p', claim_token=tok,
                                        wrapper_pid=4321, wrapper_created='w1',
@@ -558,17 +562,17 @@ class SonusRemoved20261115Tests(_AdjudicationBase):
         self.assertEqual(dp.capacity_for(SONUS_KEY), 1)
         self.assertEqual(dm.STRONG_PRIORITY[SONUS_KEY], 1)
         self.assertNotIn(SONUS_KEY, dp.LEGACY_RETIRED_POOL_KEYS)
-        # Sonus 去除后 strong/medium 均为 3 池/4 槽，weak 为 8 池/11 槽。
+        # Sonus 去除后 strong/medium 均为 3 池/4 槽，weak 为 7 池/10 槽。
         self.assertEqual(dp.DOMESTIC_TOTAL_CAPACITY, 18)
         self.assertEqual(sum(dp.capacity_for(k)
                              for k in dm.allowed_pools_for_mode('strong')), 4)
         self.assertEqual(sum(dp.capacity_for(k)
                              for k in dm.allowed_pools_for_mode('medium')), 4)
         self.assertEqual(sum(dp.capacity_for(k)
-                             for k in dm.allowed_pools_for_mode('weak')), 11)
+                             for k in dm.allowed_pools_for_mode('weak')), 10)
         self.assertEqual(len(dm.allowed_pools_for_mode('strong')), 3)
         self.assertEqual(len(dm.allowed_pools_for_mode('medium')), 3)
-        self.assertEqual(len(dm.allowed_pools_for_mode('weak')), 8)
+        self.assertEqual(len(dm.allowed_pools_for_mode('weak')), 7)
         # 强档无时段门。Sonus 的历史层号不参与派发。
         strong = dm.priority_map_for_mode('strong')
         self.assertEqual(strong[SONUS_KEY], 1)
@@ -716,13 +720,13 @@ class Qwen4RenameLegacyCompatTests(_AdjudicationBase):
             self.assertNotIn(legacy, dm.MAX_POOL_KEYS)
             for m in ('strong', 'medium', 'weak'):
                 self.assertNotIn(legacy, dm.allowed_pools_for_mode(m), (m, legacy))
-        # 国际 HungerG 1 槽且在强/中/弱档；CN HungerG 已 0 容量 retired。
+        # 国际 Qwen4-Max-Preview 1 槽且在强/中档（不在弱档）；CN HungerG 已 0 容量 retired。
         self.assertEqual(dp.capacity_for(dm.QMAX_INTL_POOL_KEY), 1)
         self.assertEqual(dp.capacity_for(dm.QMAX_CN_POOL_KEY), 0)
         self.assertIn(dm.QMAX_INTL_POOL_KEY, dm.allowed_pools_for_mode('strong'))
         self.assertIn(dm.QMAX_INTL_POOL_KEY, dm.allowed_pools_for_mode('medium'))
-        self.assertIn(dm.QMAX_INTL_POOL_KEY, dm.allowed_pools_for_mode('weak'))
-        self.assertEqual(dm.QMAX_INTL_POOL_KEY, 'qoder:HungerG')
+        self.assertNotIn(dm.QMAX_INTL_POOL_KEY, dm.allowed_pools_for_mode('weak'))
+        self.assertEqual(dm.QMAX_INTL_POOL_KEY, 'qoder:Qwen4-Max-Preview')
         self.assertEqual(dm.QMAX_CN_POOL_KEY, 'qodercn:HungerG')
         # 带短横线自定义池独立保留：weak 专属夜间池，不与旧内置名冲突。
         self.assertEqual(dm.QMAX_CN_CUSTOM_POOL_KEY, 'qodercn:Qwen-3.8-Max')

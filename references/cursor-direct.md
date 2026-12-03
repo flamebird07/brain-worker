@@ -1,0 +1,132 @@
+# Cursor CLI 正式直连入口（cursor-direct，BW-CURSOR-CLI-20261203）
+
+正式入口 `scripts/cursor_direct.py` 服务一个精确模型：`cursor:auto`（弱档层2，runtime
+`cursor`），独立 1 槽、无时段门、无付费回退。用户明确指令：弱档第二位优先级加入
+Cursor CLI，模型选 `auto`。
+
+## 无进展看门狗
+
+总墙钟默认 1800 秒。入口同时按 stdout JSONL 观察有效事件；连续 300 秒没有任何可解析且
+带 `type` 的事件时终止本次子进程，记录 `stalled_no_progress=true`、
+`termination_reason=stalled_no_progress`，保留原始 stdout/stderr，已确认终态后释放本槽。
+普通噪声、半行和不可解析文本不冒充进展。用户明确要求继续等待时可传
+`--no-progress-timeout-seconds 0` 关闭无进展门，但总墙钟仍保留；负值在 Popen 前拒绝。
+
+## 精确模型硬门
+
+- 传入 `--model auto` 时 CLI 收到 `--model auto`，这是当前唯一受支持模型。
+- 其它模型在读配置、创建输出目录、申请容量或启动进程前以 `cli_model_rejected` 拒绝，
+  退出码 2。
+- 弱档层序：OpenCode DeepSeek（层1）→ **Cursor auto（层2）** → CodeBuddy GLM（层3）→
+  Claude（层4）→ ZCode Flash（层5）→ CN Qwen-3.8-Max（层6）→ CN DeepSeek-Flash（层7）。
+  仍受国内总容量（18）、task ID 去重、同一工作区单写与 unknown 保占位约束。
+  见 [全局派工](global-dispatch.md)。
+
+## 工作区与权限
+
+可从任意目录运行 `python /engine/brain-worker/scripts/cursor_direct.py`，并传绝对
+`--workspace /project`、`--prompt-file /path/to/task.md` 和
+`--output-dir /path/to/new-evidence`。子进程 cwd 和 PWD 均固定为工作区真实路径。
+
+权限按用户明确指令使用 `--force`（等价 `-f/--yolo`，全工具）并 `--trust` 当前工作区，
+与仓库内 Claude `bypassPermissions` 同口径。**这是整工具开关，不是逐文件沙箱**；入口
+不宣称任何 per-file 隔离能力，也不改写用户全局 Cursor 权限配置。
+
+## 凭据边界
+
+入口沿用本机既有 Cursor 登录（`~/.cursor` 等），**绝不重定向 HOME、绝不复制、不注入、
+不输出任何凭据**；凭据不进 argv/request/异常/证据，也不在 `summary.json` 出现。
+这与 OpenCode 入口的"私有空配置"不同：Cursor 的登录态就在用户目录，复制/隔离会导致
+入口无法工作，因此只做如实披露，不假装隔离。
+
+## CLI 形态与传输
+
+- argv：`<executable> -p --force --trust --model auto --output-format stream-json`，
+  `shell=False`。
+- **完整九节契约 + 任务原文经 stdin 发送**（`prompt_contract` 组合后的 payload 原字节，
+  不裁剪、不进 argv）；每个 run 恰好一次 `communicate(input=payload, timeout=...)`。
+  非交互 `-p` 模式下 stdin 非 TTY 即作为任务正文。
+- 有界墙钟：默认 `DEFAULT_TIMEOUT_SECONDS=1800`，可 `--timeout-seconds` 显式覆盖（正整
+  数），0/负值拒绝（`timeout_out_of_bounds`）。超时后 kill + 收集真实输出，**如实定为
+  失败，绝不记 healthy**。
+
+## 可执行文件与配置（公开示例用通用路径）
+
+- 配置发现顺序（fail-closed）：显式 `--config` 最高优先，路径不存在/非 JSON 对象一律
+  拒绝、绝不回退；未显式指定时，仓库相邻 `scripts/cursor-entry.json` 存在即优先；其次
+  本用户已安装 brain-worker 引擎的同名配置（`install_desktop_skill` 引擎根 + `Path.home()`
+  推导，无用户名/本机路径硬编码）；都不存在 → 空配置。
+- 可执行文件解析顺序：入口配置 `executable`/`exe`（绝对路径或 PATH 名）→ 环境变量
+  `CURSOR_EXE` → PATH 中的 `cursor-agent`；全部缺失即如实抛错、0 副作用。
+  公开 example 一律用通用可配置名（`scripts/cursor-entry.json.example`：
+  `{"executable": "cursor-agent"}`）。
+
+## 生命周期（复用既有原子容量生命周期，零新增服务/表/后台重试）
+
+1. 预检失败（模型/超时/outdir 已存在/prompt SHA 复核/config/argv/`--dispatch-plan`
+   preflight）⇒ **零 claim、零 Popen**。
+2. `dp.consume_for_entry(..., executor='cursor')` 原子消费/自动路由 claim → `mark_running`
+   （真实 wrapper PID）→ `dp.bind_child`（真实子进程 PID + 创建身份；**`bound` 必须显式
+   `true`**）。
+3. bind 未明确成功：**绝不写 stdin、不杀进程、不假释放**，`mark_unknown` 保留占位
+   （`launch_unknown=True`），交 `reconcile` 对账。
+4. 子进程已确认退出（含非零退出、超时 kill、异常路径）：无条件 `dp.finish(terminal=
+   'finished', success=<真实判定>)` 释放**本 attempt 自己的槽**，并保留真实释放结果；
+   Popen 前失败则 `finish(start_failed)`。绝不泄漏、绝不抢占别人名额。
+5. `engineering_success/passed` 仅在 协议成功 ∧ 报告绑定 ∧ `execution_evidence_ok` ∧
+   未超时 ∧ 无落盘错误 ∧ bind/释放真实成功 时才为真；CLI exit 0 **不证明**任务成功。
+
+## stream-json 语义（逐行事件）
+
+- 事件类型：`system`（init）/ `user` / `assistant` / `tool_call`（started/completed）/
+  `result` / `thinking` / `retry` / `connection` / `interaction_query`。
+- `tool_call.subtype=started` **不是完成**；started/completed 按 `call_id` 配对，只有始终
+  没有 completed/error 回执的 started 才是缺失回执。
+- 协议成功要求：进程 exit 0、末尾出现 `result` 事件且 `is_error=false`、无顶层结构化
+  error、无逐行 JSON 解析错误。
+- 工具 error / 权限拒绝（`permissionDenied`/`rejected`/`denied` 或结构化文本）与顶层
+  协议错误**分开记录**；错误分类（permission/auth/quota/transport/protocol_parse_failure/
+  model_execution_failure）**只扫描结构化错误字段**，绝不扫描正常 prompt、报告正文或
+  工具 output——正常 Read 正文里的 429/ECONNRESET 不会误报。
+- 最终 `result.result` 才是原始报告载体；缺失时回退到最后一个 assistant 文本，中间
+  assistant 文字原样保留进 `summary.intermediate_text_parts`，**绝不删前言制造绑定**。
+  失败时**绝不生成假九节报告**。
+
+## 证据文件（每 run 落盘，完整保存，不含 token）
+
+`stdout.jsonl`、`stderr.log`、`events.jsonl`、`sent-payload-stdin.bin`（stdin 原字节）、
+`response.md`（有报告载体时，写后回读 SHA 比对 `readback_match`）、`report-state.json`、
+`summary.json`、`request.json`（argv/shell=false/stdin_payload/超时配置、prompt/contract/
+sent_payload SHA-256、entry 配置摘要、`permission_mode=force`、`no_paid_fallback:true`、
+真实起止时间）、`process.json`（PID/exit_code/timed_out/stalled_no_progress）。
+`summary.json` 另含逐工具回执（成功/失败/权限拒绝/缺回执）、`observed_models`、原始
+`usage_parts`（`usage_billing_basis='unknown'`，只存不解释，不当账单）。证据不含 Cookie、
+密钥、令牌或账务原文。
+
+## 诚实边界（不得夸大）
+
+- `execution_evidence_ok` 只表示原始工具调用有成功匹配回执且无失败/权限拒绝/缺回执，
+  **不代表业务验收**，也不是独立文件系统真相。
+- `business_verified` 恒 `false`；`model_backend_identity_verified` 恒 `false`——无后端
+  身份回执时只写 `requested_model`，绝不冒充已验证后端身份或账单。`report_bound` 独立。
+- CAPABILITY：`execution_control.CAPABILITY['cursor'] = fine_grained=False、
+  read_dirs=False`——整工具 profile；要求逐文件 Edit/逐字 Bash 或外部只读目录的任务在
+  preflight 即拒，**不得为过测放宽**。
+- **已验证的真实世界事实（本轮之前）**：本机 `cursor-agent 2026.11.30` 已安装于 PATH，
+  官方帮助确认上述 flag 形状；这**不等于**本正式入口已现场验证——正式入口的真实一次
+  Read/Write 验收由主脑独立执行；worker 不运行任何真实 CLI/模型。离线回归
+  `tests/test_cursor_direct.py` 零网络、零凭据、零真实启动。
+
+## CLI
+
+```text
+python scripts/cursor_direct.py --workspace <abs ws> --prompt-file <abs> \
+  --output-dir <abs, must not exist> --stage S --task-id T \
+  --model auto \
+  [--config <entry.json>] [--dispatch-claim TOKEN] [--dispatch-store <abs>] \
+  [--dispatch-plan <json>] [--active-tasks <json>] [--timeout-seconds N] \
+  [--no-progress-timeout-seconds N]
+```
+
+退出码：0 = 工程通过（含真实释放）；2 = 任何派发前拒绝（零 Popen）；3 = 已派发但工程判定
+未通过（真实终态与释放结果仍如实落盘）。

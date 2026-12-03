@@ -191,13 +191,13 @@ class _SpawnMixin(unittest.TestCase):
 
     def _fill_full_via_api(self):
         """真实 API 填满物理 18 槽基线。
-        weak 档 11 槽按纯优先级队列序逐一真实 claim；strong 专属 zcode:GLM-5.3 1 槽；
-        禁用的历史 Sonus 1 槽与已移出所有档位的 5 个历史槽按真实在途直插。
-        返回 weak 档首个 token（opencode-go），释放后由 weak domestic_reclaim 回收队首。"""
+        weak 档 10 槽按纯优先级队列序逐一真实 claim；strong 档 zcode:GLM-5.3 1 槽与国际
+        Qwen4-Max-Preview 1 槽；禁用的历史 Sonus 1 槽与已移出所有档位的 5 个历史槽按
+        真实在途直插。返回 weak 档首个 token（opencode:deepseek-free），释放后由 weak
+        domestic_reclaim 回收队首。"""
         toks = []
-        weak_plan = [('opencode-go', dp.OPENCODE_GO_MODEL, 'opencode-go'),
-                     ('qoder', dp.QMAX_MODEL, 'qoder'),
-                     ('opencode', dp.OPENCODE_DEEPSEEK_MODEL, 'opencode'),
+        weak_plan = [('opencode', dp.OPENCODE_DEEPSEEK_MODEL, 'opencode'),
+                     ('cursor', dp.CURSOR_MODEL, 'cursor'),
                      ('codebuddy', 'glm-5.3-flash', 'codebuddy'),
                      ('claude', 'deepseek-flash', 'claude'),
                      ('claude', 'deepseek-flash', 'claude'),
@@ -206,8 +206,9 @@ class _SpawnMixin(unittest.TestCase):
                      ('qodercn', 'Qwen-3.8-Max', 'qodercn'),
                      ('qodercn', 'DeepSeek-Flash', 'qodercn'),
                      ('qodercn', 'DeepSeek-Flash', 'qodercn')]
-        strong_plan = [('zcode', 'GLM-5.3', 'zcode')]
-        # weak 档 11 槽按队列序先填（toks[0]=opencode-go:hungerg-free）。
+        strong_plan = [('zcode', 'GLM-5.3', 'zcode'),
+                       ('qoder', dp.QMAX_MODEL, 'qoder')]
+        # weak 档 10 槽按队列序先填（toks[0]=opencode:deepseek-free）。
         with dispatch_mode('weak'):
             for i, (rt, md, ex) in enumerate(weak_plan):
                 out = dp.select_and_claim(self.store, task_id=f'base-{i}', runtime=rt,
@@ -276,7 +277,7 @@ class TestConcurrentClaims(_SpawnMixin, unittest.TestCase):
             results = self._drain(q, n)
             allowed = [r for r in results if r['allowed']]
             denied = [r for r in results if not r['allowed']]
-            # strong 只有 ZCode 与 qoder HungerG 两个合法请求池，12 个竞争者必有人被拒。
+            # strong 只有 ZCode 与国际 Qwen4-Max-Preview 两个合法请求池，12 个竞争者必有人被拒。
             self.assertLessEqual(len(allowed), dp.DOMESTIC_TOTAL_CAPACITY)
             self.assertTrue(denied, f'with {n} racers on a '
                                     f'{dp.DOMESTIC_TOTAL_CAPACITY}-slot pool some must be denied')
@@ -295,8 +296,8 @@ class TestConcurrentClaims(_SpawnMixin, unittest.TestCase):
                 self.assertLessEqual(act, dp.capacity_for(pk), f'{pk} over capacity: {act}')
             for row in rows:
                 self.assertEqual(row['pool_key'], f"{row['runtime']}:{row['model']}")
-            # committed_qoder 等于当前 qoder HungerG 真实 claim 数；退役 CN Max 不计入。
-            qq = sum(1 for r in rows if r['pool_key'] == 'qoder:HungerG')
+            # committed_qoder 等于当前国际 Qwen4-Max-Preview 真实 claim 数；退役 CN Max 不计入。
+            qq = sum(1 for r in rows if r['pool_key'] == dp.QMAX_POOL_KEY)
             z = sum(1 for r in rows if r['pool_key'] == 'zcode:GLM-5.3')
             st = dp.status(self.store, now=T0)['rotation']
             self.assertEqual(st['committed_zcode'], z)
@@ -376,7 +377,7 @@ class TestSixFullRace(_SpawnMixin, unittest.TestCase):
             self.assertEqual(ticket['claimed_token'], fin['token'])
         else:
             self.assertEqual(fin['mode'], 'domestic_reclaim')
-        # 国内总量不超总容量（BW-QODER-CN-20261010-A2 起为 8）。
+        # 国内总量不超总容量（当前 DOMESTIC_TOTAL_CAPACITY=18）。
         dom = dp.status(self.store, now=T0 + timedelta(seconds=301))['domestic']
         self.assertLessEqual(dom['active'], dp.DOMESTIC_TOTAL_CAPACITY)
 
@@ -699,7 +700,7 @@ class TestAdoptLegacyRealSchemaZ4(_SpawnMixin, unittest.TestCase):
         # 真实旧 Qoder 原件：runtime 是 {node, qodercli} 对象（不是字符串），模型在
         # model_requested；task 来自 dispatch_plan.task_id。process.json 只有 pid/state。
         rp.write_text(json.dumps({
-            'model_requested': 'HungerG',
+            'model_requested': dp.QMAX_MODEL,
             'runtime': {'node': 'SYNTHETIC_NODE', 'qodercli': 'SYNTHETIC_QODER_CLI'},
             'workspace': 'C:/legacy-q', 'prompt_sha256': 'f' * 64,
             'stage': 'qs', 'chat_id': 'qc',
@@ -733,7 +734,7 @@ class TestAdoptLegacyRealSchemaZ4(_SpawnMixin, unittest.TestCase):
                               process_path=str(pp), prober=prober, now=T0,
                               child_created='vb-1')
         self.assertTrue(out['adopted'], out)
-        self.assertEqual(out['pool_key'], 'qoder:HungerG')
+        self.assertEqual(out['pool_key'], dp.QMAX_POOL_KEY)
         row = self._rows("SELECT * FROM attempts WHERE token=?", (out['token'],))[0]
         self.assertEqual(row['child_pid'], 5555)
         self.assertEqual(row['child_created'], 'vb-1')
@@ -761,7 +762,7 @@ class TestAdoptLegacyRealSchemaZ4(_SpawnMixin, unittest.TestCase):
     def test_legacy_drift_and_missing_identity_refused(self):
         rp, pp = self._qoder_receipts(self._tmp.name)
         prober = lambda pid: {'pid': pid, 'state': 'alive', 'created': 'vb-1'}
-        # 调用组合漂移：原 request 是 HungerG，不能按 GLM-5.3 计入。
+        # 调用组合漂移：原 request 是 Qwen4-Max-Preview，不能按 GLM-5.3 计入。
         bad = dp.adopt_legacy(self.store, task_id='dq1', runtime='zcode',
                               model='GLM-5.3', request_path=str(rp),
                               process_path=str(pp), prober=prober, now=T0,

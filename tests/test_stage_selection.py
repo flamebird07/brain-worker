@@ -47,17 +47,18 @@ T_DAY = datetime(2026, 10, 8, 2, 0, 0, tzinfo=timezone.utc)     # 北京 10:00�
 ALL_MAINS = list(dp.MAIN_FORCE_KEYS)
 ALL_FLASH = list(dp.OVERFLOW_KEYS)
 # BW-CODEBUDDY-MAIN-S3 + BW-CB-REORDER-20261020：本文件大量用例验证的是不含 CodeBuddy 的
-# 层序（三 Qoder Max > claude）。BW-ZCODE-RETIRE-20261020：ZCode 已全局退役、不再属于
-# MAIN_FORCE_KEYS，本列表自动不含它。这些用例把授权候选明确收窄为”不含 CodeBuddy”的
-# 集合，从而原样验证既有层序而不放宽任何断言；CodeBuddy（层=3，claude 之后、两 OpenCode
-# 之前）由独立 tests/test_codebuddy_reactivation.py 验证（含自动/显式入口与容量），
+# 层序（strong/medium：国际 Max > claude > zcode）。BW-HUNGERG-REMOVE-20261201：HungerG
+# 三键已 0 容量 legacy-retired。这些用例把授权候选明确收窄为“不含 CodeBuddy”的
+# 集合，从而原样验证既有层序而不放宽任何断言；CodeBuddy 由独立
+# tests/test_codebuddy_reactivation.py 验证（含自动/显式入口与容量），
 # 新 AUTO 选择顺序另见本文件 ReorderTierTests。
 LEGACY_MAINS = [k for k in ALL_MAINS if k not in (dp.CODEBUDDY_POOL_KEY, dp.CODEBUDDY_GLM_POOL_KEY)]
 CN_MAINS = [k for k in ALL_MAINS if k.startswith('qodercn:')]
 CN_FLASH = 'qodercn:Qwen3.8-Flash'
 CN_DEEPSEEK = dp.CN_DEEPSEEK_POOL_KEY
-WEAK_CANDIDATES = [dp.OPENCODE_GO_POOL_KEY, dp.QMAX_POOL_KEY,
-                   dp.OPENCODE_DEEPSEEK_POOL_KEY, dp.CODEBUDDY_GLM_POOL_KEY,
+WEAK_CANDIDATES = [dp.OPENCODE_DEEPSEEK_POOL_KEY,
+                   dp.CURSOR_POOL_KEY,
+                   dp.CODEBUDDY_GLM_POOL_KEY,
                    dp.CLAUDE_POOL_KEY, dp.ZCODE_FLASH_POOL_KEY,
                    dp.CN_CUSTOM_MAX_POOL_KEY, CN_DEEPSEEK]
 
@@ -160,7 +161,8 @@ class AuthorizationTests(_Base):
 
     def test_auto_rejects_stale_partial_candidate_set(self):
         self.build_store()
-        stale = [dp.OPENCODE_DEEPSEEK_POOL_KEY, dp.CODEBUDDY_GLM_POOL_KEY,
+        stale = [dp.OPENCODE_DEEPSEEK_POOL_KEY, dp.CURSOR_POOL_KEY,
+                 dp.CODEBUDDY_GLM_POOL_KEY,
                  dp.CLAUDE_POOL_KEY, dp.ZCODE_FLASH_POOL_KEY]
         with dispatch_mode('weak'):
             r = ss.plan_stage_selection(
@@ -170,14 +172,12 @@ class AuthorizationTests(_Base):
         self.assertEqual(r['refused'], 'incomplete_auto_candidate_set', r)
         self.assertIsNone(r['selected'], r)
         self.assertEqual(r['candidate_scope_missing'],
-                         sorted([dp.OPENCODE_GO_POOL_KEY,
-                                 dp.QMAX_POOL_KEY, dp.CN_CUSTOM_MAX_POOL_KEY,
-                                 CN_DEEPSEEK]))
+                         sorted([dp.CN_CUSTOM_MAX_POOL_KEY, CN_DEEPSEEK]))
         self.assertFalse(r['candidate_scope_complete'])
 
     def test_auto_accepts_complete_set_minus_declared_host_exclusions(self):
         self.build_store()
-        host_excluded = [dp.CN_CUSTOM_MAX_POOL_KEY, dp.QMAX_POOL_KEY]
+        host_excluded = [dp.CN_CUSTOM_MAX_POOL_KEY]
         with dispatch_mode('weak'):
             allowed = [pk for pk in dm.allowed_pools_for_mode('weak')
                        if pk not in host_excluded]
@@ -189,27 +189,29 @@ class AuthorizationTests(_Base):
         self.assertIsNone(r['refused'], r)
         self.assertTrue(r['candidate_scope_complete'])
         self.assertEqual(r['host_excluded_candidates'], host_excluded)
-        self.assertEqual(r['selected']['pool_key'], dp.OPENCODE_GO_POOL_KEY)
+        self.assertEqual(r['selected']['pool_key'], dp.OPENCODE_DEEPSEEK_POOL_KEY)
 
     def test_auto_rejects_undeclared_authorization_narrowing(self):
         self.build_store()
         with dispatch_mode('weak'):
             allowed = [pk for pk in dm.allowed_pools_for_mode('weak')
-                       if pk != dp.OPENCODE_GO_POOL_KEY]
+                       if pk != dp.OPENCODE_DEEPSEEK_POOL_KEY]
             r = ss.plan_stage_selection(
                 self.auth('auto', 'T', 's2', allowed), store_path=self.store,
                 task_id='T', stage='s2', workspace=self._ws('T'), now=T_NIGHT,
                 require_complete_candidate_set=True)
             self.assertEqual(r['refused'], 'incomplete_auto_candidate_set', r)
-            self.assertEqual(r['candidate_scope_missing'], [dp.OPENCODE_GO_POOL_KEY])
+            self.assertEqual(r['candidate_scope_missing'],
+                             [dp.OPENCODE_DEEPSEEK_POOL_KEY])
             r = ss.plan_stage_selection(
                 self.auth('auto', 'T', 's2', allowed), store_path=self.store,
                 task_id='T', stage='s2', workspace=self._ws('T'), now=T_NIGHT,
                 require_complete_candidate_set=True,
-                authorization_excluded_candidates=[dp.OPENCODE_GO_POOL_KEY])
+                authorization_excluded_candidates=[dp.OPENCODE_DEEPSEEK_POOL_KEY])
         self.assertIsNone(r['refused'], r)
         self.assertTrue(r['candidate_scope_complete'])
-        self.assertEqual(r['selected']['pool_key'], dp.QMAX_POOL_KEY)
+        # 声明排除层1 后，弱档层2 Cursor auto 当选（CBGLM 已顺延到层3）。
+        self.assertEqual(r['selected']['pool_key'], dp.CURSOR_POOL_KEY)
 
     def test_receipt_explains_priority_eligible_excluded_and_next(self):
         self.build_store()
@@ -223,8 +225,8 @@ class AuthorizationTests(_Base):
             r = self.plan(self.auth('auto', 'T', 's2', allowed), now=T_DAY)
             self.assertIsNone(r['refused'], r)
             self.assertEqual(r['dispatch_mode'], 'weak', r)
-            # Weak order: OpenCode Go > international HungerG > OpenCode DeepSeek >
-            # CodeBuddy GLM > Claude > ZCode Flash > CN Qwen Max > CN DeepSeek.
+            # Weak order: OpenCode DeepSeek > Cursor auto > CodeBuddy GLM > Claude >
+            # ZCode Flash > CN Qwen Max > CN DeepSeek.
             self.assertEqual(r['dispatch_mode_allowed_pools'], WEAK_CANDIDATES)
             self.assertEqual(r['selected_priority'], 1, r)
             self.assertIn(r['selected']['pool_key'], dp.OPENCODE_POOL_KEYS, r)
@@ -234,15 +236,12 @@ class AuthorizationTests(_Base):
                              {pk: p for pk, p in expected.items()
                               if pk != dp.CN_CUSTOM_MAX_POOL_KEY})
             self.assertEqual(eligible[dp.ZCODE_FLASH_POOL_KEY]['capacity'], 1)
-            self.assertEqual(eligible[dp.OPENCODE_DEEPSEEK_POOL_KEY]['priority'], 3)
-            self.assertEqual(eligible[CN_DEEPSEEK]['priority'], 8)
-            self.assertEqual(eligible[dp.QMAX_POOL_KEY]['priority'], 2)
-            self.assertEqual(eligible[dp.QMAX_POOL_KEY]['capacity'], 1)
-            self.assertEqual(eligible[dp.CODEBUDDY_GLM_POOL_KEY]['priority'], 4)
+            self.assertEqual(eligible[dp.OPENCODE_DEEPSEEK_POOL_KEY]['priority'], 1)
+            self.assertEqual(eligible[CN_DEEPSEEK]['priority'], 7)
+            self.assertEqual(eligible[dp.CODEBUDDY_GLM_POOL_KEY]['priority'], 3)
             self.assertEqual(eligible[dp.CODEBUDDY_GLM_POOL_KEY]['capacity'], 1)
-            self.assertEqual(eligible[dp.CLAUDE_POOL_KEY]['priority'], 5)
+            self.assertEqual(eligible[dp.CLAUDE_POOL_KEY]['priority'], 4)
             self.assertEqual(eligible[dp.CLAUDE_POOL_KEY]['capacity'], 2)
-            self.assertEqual(eligible[CN_DEEPSEEK]['priority'], 8)
             self.assertNotIn(dp.CN_CUSTOM_MAX_POOL_KEY, eligible)
             for pk in (dp.ZCODE_POOL_KEY, dp.SONUS_POOL_KEY):
                 self.assertNotIn(pk, eligible, pk)
@@ -264,7 +263,7 @@ class AuthorizationTests(_Base):
             # Selected layer 1 is already the weak maximum: no higher exclusions.
             self.assertEqual(r['higher_priority_exclusions'], [], r)
             self.assertEqual(r['next_candidate']['priority'], 2)
-            self.assertEqual(r['next_candidate']['pool_key'], dp.QMAX_POOL_KEY)
+            self.assertEqual(r['next_candidate']['pool_key'], dp.CURSOR_POOL_KEY)
         with dispatch_mode('strong'):
             r = self.plan(self.auth('auto', 'T', 's2', allowed), now=T_DAY)
             self.assertEqual(r['dispatch_mode'], 'strong', r)
@@ -429,21 +428,23 @@ class AuthorizationTests(_Base):
                 'INSERT INTO main_force_limits(pool_key, limited, recorded_at_utc) '
                 'VALUES(?,1,?)', (dp.CLAUDE_POOL_KEY, dp._iso(T_DAY)))
             conn.execute('PRAGMA journal_mode=DELETE')
-        # Fill weak priorities 1-3; CodeBuddy GLM (4) is the next eligible pool.
-        self.reserve('og1', 'opencode-go', dp.OPENCODE_GO_MODEL, executor='opencode')
-        self.reserve('intl1', 'qoder', 'HungerG', executor='qoder')
+        # Fill weak priorities 1-2; Claude (3) is the next eligible pool.
         self.reserve('o1', 'opencode', dp.OPENCODE_DEEPSEEK_MODEL, executor='opencode')
+        # BW-CURSOR-CLI-20261203：弱档层2 Cursor auto 必须先按真实形态占满，CBGLM（层3）
+        # 才会因自身 1 槽满而回执 capacity_full。
+        self.reserve('c1', 'cursor', dp.CURSOR_MODEL, executor='cursor')
+        self.reserve('g1', 'codebuddy', 'glm-5.3-flash', executor='codebuddy')
         r = self.plan(self.auth('auto', 'T', 's2', ALL_MAINS + ALL_FLASH), now=T_DAY)
         self.assertIsNone(r['refused'], r)
         self.assertEqual(r['candidate_filters'][dp.CLAUDE_POOL_KEY],
                          'eligible')
-        self.assertEqual(r['candidate_filters'][dp.CODEBUDDY_GLM_POOL_KEY], 'eligible')
+        self.assertEqual(r['candidate_filters'][dp.CODEBUDDY_GLM_POOL_KEY], 'capacity_full')
         # BW-WEAK-RESTRUCTURE-20261116: zcode:GLM-5.3 与旧 codebuddy deepseek 已移出弱档
-        # （mode_excluded）；弱档新表下 OpenCode（层1）仍先于 zcode GLM-5.3-Flash（层4）。
+        # （mode_excluded）；弱档新表下 Claude（层3）先于 zcode GLM-5.3-Flash（层4）。
         self.assertEqual(r['candidate_filters'][dp.ZCODE_POOL_KEY], 'mode_excluded', r)
         self.assertEqual(r['candidate_filters'][dp.CODEBUDDY_POOL_KEY], 'mode_excluded')
         self.assertEqual(r['candidate_filters'][dp.ZCODE_FLASH_POOL_KEY], 'eligible', r)
-        self.assertEqual(r['selected']['pool_key'], dp.CODEBUDDY_GLM_POOL_KEY, r)
+        self.assertEqual(r['selected']['pool_key'], dp.CLAUDE_POOL_KEY, r)
         self.assertNotIn(r['selected']['pool_key'], dp.OVERFLOW_KEYS)
 
     def test_fixed_cn_flash_kept_even_with_free_main(self):
@@ -490,7 +491,7 @@ class AuthorizationTests(_Base):
         # 'qoder' 自区主力（国际 Max）占满后不再有同区 Flash 兜底：strong 档如实
         # no_eligible_candidate 拒绝，绝不跨区落到 CN Flash / CN Max。
         with dispatch_mode('strong'):
-            self.reserve('im', 'qoder', 'HungerG', executor='qoder')
+            self.reserve('im', 'qoder', 'Qwen4-Max-Preview', executor='qoder')
             auth = self.auth('executor', 'T', 's2', ALL_MAINS + ALL_FLASH,
                              executor='qoder')
             r = self.plan(auth, now=T_DAY)
@@ -501,13 +502,13 @@ class AuthorizationTests(_Base):
 
     def test_unknown_pool_matrix_rejects_luna_and_retired(self):
         self.build_store()
-        for bad in ('luna:native', 'qoder:Qwen4-Max-Preview', 'qoder:GLM-5.3'):
+        for bad in ('luna:native', 'qoder:HungerG', 'qoder:GLM-5.3'):
             r = self.plan(self.auth('auto', 'T', 's2', [bad]))
             self.assertEqual(r['refused'], 'unauthorized_candidate', bad)
         known = self.plan(self.auth('auto', 'T', 's2', [CN_DEEPSEEK]))
         self.assertIsNone(known['refused'], known)
         self.assertEqual(known['selected']['pool_key'], CN_DEEPSEEK, known)
-        self.assertEqual(known['selected_priority'], 8, known)
+        self.assertEqual(known['selected_priority'], 7, known)
 
     def test_no_quote_and_empty_allowed_rejected(self):
         self.build_store()
@@ -540,10 +541,8 @@ class AuthorizationTests(_Base):
 
     def test_executor_opencode_full_refuses_never_crosses(self):
         self.build_store()
-        # BW-HUNGERG-SWAP-20261128: 两 OpenCode 独立槽都真实占满后，executor='opencode'
+        # BW-HUNGERG-REMOVE-20261201: OpenCode 唯一独立槽真实占满后，executor='opencode'
         # 规划如实拒绝，绝不借别的执行器/别的模型（包括同区 Flash）顶替。
-        self.reserve('og1', 'opencode-go', dp.OPENCODE_GO_MODEL, executor='opencode')
-        self.reserve('intl1', 'qoder', 'HungerG', executor='qoder')
         self.reserve('o1', 'opencode', dp.OPENCODE_DEEPSEEK_MODEL, executor='opencode')
         auth = self.auth('executor', 'T2', 's2', ALL_MAINS + ALL_FLASH,
                          executor='opencode')
@@ -763,17 +762,17 @@ class RoundTransitionIdentityTests(_Base):
 
 
 class ReorderTierTests(_Base):
-    """Weak mode is a nine-pool priority queue; CN Qwen Max alone is night-gated."""
+    """Weak mode is a six-pool priority queue; CN Qwen Max alone is night-gated."""
 
     def test_pool_priority_authoritative_numbers(self):
-        # The authoritative weak table is nine ordered pools (thirteen slots).
+        # The authoritative weak table is seven ordered pools (ten slots).
         self.assertEqual(dp.POOL_PRIORITY, dict(dm.WEAK_PRIORITY))
         self.assertEqual(dp.POOL_PRIORITY, {
             pk: priority for priority, pk in enumerate(WEAK_CANDIDATES, 1)})
         self.assertEqual(dp.priority_for_pool(dp.ZCODE_POOL_KEY, 'weak'), None)
         self.assertEqual(dp.priority_for_pool(dp.CODEBUDDY_POOL_KEY, 'weak'), None)
-        self.assertEqual(dp.priority_for_pool(dp.ZCODE_FLASH_POOL_KEY, 'weak'), 6)
-        self.assertEqual(dp.priority_for_pool(CN_DEEPSEEK, 'weak'), 8)
+        self.assertEqual(dp.priority_for_pool(dp.ZCODE_FLASH_POOL_KEY, 'weak'), 5)
+        self.assertEqual(dp.priority_for_pool(CN_DEEPSEEK, 'weak'), 7)
         # medium/strong 的 Max 夜间层序（权威数字）。
         self.assertEqual(dp.priority_for_pool(dp.QMAX_POOL_KEY, 'medium'), 1)
         self.assertEqual(dp.priority_for_pool(dp.QMAX_POOL_KEY, 'medium'), 1)
@@ -782,8 +781,8 @@ class ReorderTierTests(_Base):
         self.assertEqual(dp.priority_for_pool(dp.SONUS_POOL_KEY, 'strong'), 1)
 
     def test_auto_night_max_before_codebuddy(self):
-        # Weak order: CodeBuddy GLM(4) > Claude(5) > ZCode Flash(6).
-        # Max/HungerG pools remain eligible in weak mode as well.
+        # Weak order: CodeBuddy GLM(3) > Claude(4) > ZCode Flash(5).
+        # Max pools remain eligible in medium mode as well.
         self.build_store()
         with dispatch_mode('medium'):
             allowed = [dp.QMAX_POOL_KEY, dp.CLAUDE_POOL_KEY]
@@ -798,36 +797,37 @@ class ReorderTierTests(_Base):
             r = self.plan(self.auth('auto', 'T', 's2', allowed), now=T_NIGHT)
             self.assertIsNone(r['refused'], r)
             self.assertEqual(r['selected']['pool_key'], dp.CODEBUDDY_GLM_POOL_KEY, r)
-            self.assertEqual(r['selected_priority'], 4, r)
+            self.assertEqual(r['selected_priority'], 3, r)
 
     def test_auto_order_claude_then_codebuddy_then_opencode(self):
         # Same authorized set, descending through the authoritative weak order:
-        # OpenCode DeepSeek(3) > CodeBuddy GLM(4) > Claude(5) > ZCode Flash(6).
+        # OpenCode DeepSeek(1) > CodeBuddy GLM(3) > Claude(4) > ZCode Flash(5).
+        # （Cursor auto 不在本授权集合，故层号留 2 空位。）
         self.build_store()
         allowed = [dp.OPENCODE_DEEPSEEK_POOL_KEY, dp.CODEBUDDY_GLM_POOL_KEY,
                    dp.CLAUDE_POOL_KEY, dp.ZCODE_FLASH_POOL_KEY]
         r = self.plan(self.auth('auto', 'T', 's2', allowed), now=T_NIGHT)
         self.assertIsNone(r['refused'], r)
         self.assertEqual(r['selected']['pool_key'], dp.OPENCODE_DEEPSEEK_POOL_KEY, r)
-        self.assertEqual(r['selected_priority'], 3, r)
+        self.assertEqual(r['selected_priority'], 1, r)
         r2 = self.plan(self.auth('auto', 'T', 's2', allowed,
                                  round_failed_candidates=[dp.OPENCODE_DEEPSEEK_POOL_KEY]),
                        now=T_NIGHT)
         self.assertEqual(r2['selected']['pool_key'], dp.CODEBUDDY_GLM_POOL_KEY, r2)
-        self.assertEqual(r2['selected_priority'], 4, r2)
+        self.assertEqual(r2['selected_priority'], 3, r2)
         r3 = self.plan(self.auth('auto', 'T', 's2', allowed,
                                  round_failed_candidates=[dp.OPENCODE_DEEPSEEK_POOL_KEY,
                                                           dp.CODEBUDDY_GLM_POOL_KEY]),
                        now=T_NIGHT)
         self.assertEqual(r3['selected']['pool_key'], dp.CLAUDE_POOL_KEY, r3)
-        self.assertEqual(r3['selected_priority'], 5, r3)
+        self.assertEqual(r3['selected_priority'], 4, r3)
         r4 = self.plan(self.auth('auto', 'T', 's2', allowed,
                                  round_failed_candidates=[dp.OPENCODE_DEEPSEEK_POOL_KEY,
                                                           dp.CODEBUDDY_GLM_POOL_KEY,
                                                           dp.CLAUDE_POOL_KEY]),
                        now=T_NIGHT)
         self.assertEqual(r4['selected']['pool_key'], dp.ZCODE_FLASH_POOL_KEY, r4)
-        self.assertEqual(r4['selected_priority'], 6, r4)
+        self.assertEqual(r4['selected_priority'], 5, r4)
 
 
 class WindowAndLimitTests(_Base):
@@ -835,28 +835,29 @@ class WindowAndLimitTests(_Base):
         self.build_store()
         r = self.plan(self.auth('auto', 'T', 's2', LEGACY_MAINS + ALL_FLASH), now=T_DAY)
         # Weak ignores recent limits; only CN Qwen Max is window_closed by day.
-        # Claude and both HungerG pools remain eligible.
+        # 国际 Qwen4-Max-Preview 已不在弱档（mode_excluded），Claude 在弱档无时段门。
         self.assertEqual(r['candidate_filters'][dp.CLAUDE_POOL_KEY], 'eligible', r)
-        self.assertEqual(r['candidate_filters'][dp.QMAX_POOL_KEY], 'eligible')
+        self.assertEqual(r['candidate_filters'][dp.QMAX_POOL_KEY], 'mode_excluded')
         self.assertEqual(r['candidate_filters'][dp.CN_CUSTOM_MAX_POOL_KEY],
                          'window_closed')
         self.assertEqual(r['candidate_filters'][dp.ZCODE_POOL_KEY], 'mode_excluded', r)
         self.assertEqual(r['candidate_filters'][dp.ZCODE_FLASH_POOL_KEY], 'eligible', r)
         self.assertIn(r['selected']['pool_key'], dp.OPENCODE_POOL_KEYS, r)
-        # Weak priority: OpenCode Go > international HungerG > OpenCode DeepSeek >
-        # CN HungerG. CN Qwen Max alone is window_closed during the day.
-        self.reserve('og1', 'opencode-go', dp.OPENCODE_GO_MODEL, executor='opencode')
+        # Weak priority: OpenCode DeepSeek > (CodeBuddy GLM 不在本授权集) > Claude >
+        # ZCode Flash > (CN Qwen Max window_closed by day) > CN DeepSeek.
+        self.reserve('o1', 'opencode', dp.OPENCODE_DEEPSEEK_MODEL, executor='opencode')
+        # BW-CURSOR-CLI-20261203：弱档层2 Cursor auto 必须先按真实形态占满，CBGLM（层3）
+        # 才会因自身 1 槽满而回执 capacity_full。
+        self.reserve('c1', 'cursor', dp.CURSOR_MODEL, executor='cursor')
+        self.reserve('g1', 'codebuddy', 'glm-5.3-flash', executor='codebuddy')
         r2 = self.plan(self.auth('auto', 'T2', 's2', LEGACY_MAINS + ALL_FLASH),
                        task='T2', now=T_DAY)
-        self.assertEqual(r2['selected']['pool_key'], dp.QMAX_POOL_KEY, r2)
-        self.reserve('intl1', 'qoder', 'HungerG', executor='qoder')
-        r3 = self.plan(self.auth('auto', 'T3', 's2', LEGACY_MAINS + ALL_FLASH),
-                       task='T3', now=T_DAY)
-        self.assertEqual(r3['selected']['pool_key'], dp.OPENCODE_DEEPSEEK_POOL_KEY, r3)
-        self.reserve('o1', 'opencode', dp.OPENCODE_DEEPSEEK_MODEL, executor='opencode')
-        self.reserve('g1', 'codebuddy', 'glm-5.3-flash', executor='codebuddy')
+        self.assertEqual(r2['selected']['pool_key'], dp.CLAUDE_POOL_KEY, r2)
         self.reserve('a', 'claude', 'deepseek-flash', executor='claude')
         self.reserve('b', 'claude', 'deepseek-flash', executor='claude')
+        r3 = self.plan(self.auth('auto', 'T3', 's2', LEGACY_MAINS + ALL_FLASH),
+                       task='T3', now=T_DAY)
+        self.assertEqual(r3['selected']['pool_key'], dp.ZCODE_FLASH_POOL_KEY, r3)
         self.reserve('z1', 'zcode', 'GLM-5.3-Flash', executor='zcode')
         r4 = self.plan(self.auth('auto', 'T4', 's2', LEGACY_MAINS + ALL_FLASH),
                        task='T4', now=T_DAY)
@@ -906,7 +907,7 @@ class WindowAndLimitTests(_Base):
         r = self.plan(self.auth('auto', 'T', 's2', ALL_MAINS + ALL_FLASH), now=T_NIGHT)
         self.assertEqual(r['candidate_filters'][dp.CLAUDE_POOL_KEY], 'eligible')
         self.assertEqual(r['candidate_filters'][dp.ZCODE_FLASH_POOL_KEY], 'eligible')
-        self.assertEqual(r['candidate_filters'][dp.QMAX_POOL_KEY], 'eligible')
+        self.assertEqual(r['candidate_filters'][dp.QMAX_POOL_KEY], 'mode_excluded')
         self.assertEqual(r['candidate_filters'][dp.ZCODE_POOL_KEY], 'mode_excluded')
 
     def test_explicit_limit_no_longer_blocks_new_round(self):
@@ -925,22 +926,23 @@ class WindowAndLimitTests(_Base):
 
     def test_capacity_full_filter_and_fallback(self):
         self.build_store()
-        # Fill weak layers 1-5 (including both Claude slots). ZCode Flash (6) wins
+        # Fill weak layers 1-3 (including both Claude slots). ZCode Flash (4) wins
         # before the CN tail; those lower-priority pools remain honestly eligible.
-        self.reserve('og1', 'opencode-go', dp.OPENCODE_GO_MODEL, executor='opencode')
-        self.reserve('intl1', 'qoder', 'HungerG', executor='qoder')
         self.reserve('o1', 'opencode', dp.OPENCODE_DEEPSEEK_MODEL, executor='opencode')
+        # BW-CURSOR-CLI-20261203：弱档层2 Cursor auto 必须先按真实形态占满，CBGLM（层3）
+        # 才会因自身 1 槽满而回执 capacity_full。
+        self.reserve('c1', 'cursor', dp.CURSOR_MODEL, executor='cursor')
         self.reserve('g1', 'codebuddy', 'glm-5.3-flash', executor='codebuddy')
         self.reserve('a', 'claude', 'deepseek-flash', executor='claude')
         self.reserve('b', 'claude', 'deepseek-flash', executor='claude')
         r = self.plan(self.auth('auto', 'T', 's2', ALL_MAINS + ALL_FLASH), now=T_NIGHT)
         for pk in (dp.CLAUDE_POOL_KEY, dp.CODEBUDDY_GLM_POOL_KEY,
-                   dp.OPENCODE_DEEPSEEK_POOL_KEY, dp.OPENCODE_GO_POOL_KEY,
-                   dp.QMAX_POOL_KEY):
+                   dp.OPENCODE_DEEPSEEK_POOL_KEY):
             self.assertEqual(r['candidate_filters'][pk], 'capacity_full', pk)
         for pk in (dp.CN_CUSTOM_MAX_POOL_KEY, CN_DEEPSEEK):
             self.assertEqual(r['candidate_filters'][pk], 'eligible', pk)
         self.assertEqual(r['candidate_filters'][dp.ZCODE_POOL_KEY], 'mode_excluded')
+        self.assertEqual(r['candidate_filters'][dp.QMAX_POOL_KEY], 'mode_excluded')
         self.assertEqual(r['candidate_filters'][dp.QFLASH_POOL_KEY], 'mode_excluded')
         self.assertEqual(r['selected']['pool_key'], dp.ZCODE_FLASH_POOL_KEY, r)
 
@@ -963,10 +965,11 @@ class NightAutoCustomMaxRegression(_Base):
             r = self.plan(self.auth('auto', 'T', 's2', allowed), now=T_NIGHT)
         self.assertEqual(r['refused'], None, r)
         self.assertEqual(sorted(r['allowed_candidates']), sorted(allowed))  # 不缩权
-        self.assertEqual(r['candidate_filters'][dp.QMAX_POOL_KEY], 'eligible')
+        # 国际 Qwen4-Max-Preview 不在弱档：如实 mode_excluded（不是 explicit limit）。
+        self.assertEqual(r['candidate_filters'][dp.QMAX_POOL_KEY], 'mode_excluded')
         self.assertEqual(r['candidate_filters'][dp.CN_CUSTOM_MAX_POOL_KEY], 'eligible')
         self.assertNotIn('explicitly_limited', set(r['candidate_filters'].values()))
-        self.assertEqual(r['selected']['pool_key'], dp.OPENCODE_GO_POOL_KEY, r)
+        self.assertEqual(r['selected']['pool_key'], dp.OPENCODE_DEEPSEEK_POOL_KEY, r)
         self.assertNotEqual(r['selected']['pool_key'], dp.CLAUDE_POOL_KEY)
         self.assertNotIn(r['selected']['pool_key'], ALL_FLASH)
 
@@ -1023,7 +1026,7 @@ class PreviousAndConflictTests(_Base):
         # BW-WEAK-RESTRUCTURE-20261116: qoder Max 只属 strong/medium——换档 strong 保持
         # 在途守卫验证（守卫先于档位过滤，语义不变）。
         with dispatch_mode('strong'):
-            self.reserve('T', 'qoder', 'HungerG', executor='qoder')
+            self.reserve('T', 'qoder', 'Qwen4-Max-Preview', executor='qoder')
             r = self.plan(self.auth('auto', 'T', 's2', ALL_MAINS + ALL_FLASH))
         self.assertEqual(r['refused'], 'task_in_flight')
 
@@ -1033,7 +1036,7 @@ class PreviousAndConflictTests(_Base):
         # BW-WEAK-RESTRUCTURE-20261116: qoder Max 只属 strong/medium——换档 strong 保持
         # 工作区冲突守卫验证（守卫先于档位过滤，语义不变）。
         with dispatch_mode('strong'):
-            self.reserve('a', 'qoder', 'HungerG', ws=shared, executor='qoder')
+            self.reserve('a', 'qoder', 'Qwen4-Max-Preview', ws=shared, executor='qoder')
             r = self.plan(self.auth('auto', 'T', 's2', ALL_MAINS + ALL_FLASH), ws=shared)
         self.assertEqual(r['refused'], 'workspace_conflict')
 
@@ -1238,7 +1241,7 @@ class ContextAndReadOnlyTests(_Base):
             dp._rotation_row(writer)
             with dispatch_mode('strong'):
                 r = dp.reserve(self.store, task_id='Q', runtime='qoder',
-                               model='HungerG',
+                               model='Qwen4-Max-Preview',
                                workspace=self._ws('Q'), prompt_sha256='p',
                                executor='qoder', now=T_NIGHT, _preclaim=False)
                 self.assertTrue(r.get('reserved') or r.get('allowed'), r)
@@ -1359,10 +1362,10 @@ class PermissionGrantsTests(_Base):
         self.assertEqual(r['refused'], None, r)
         self.assertEqual(r['permission_requirements'],
                          {'fine_grained': True, 'read_dirs': False})
-        # International HungerG is the highest weak-tier candidate with fine-grained ability.
-        self.assertEqual(r['selected']['pool_key'], dp.QMAX_POOL_KEY, r)
+        # CodeBuddy GLM is the highest weak-tier candidate with fine-grained ability.
+        self.assertEqual(r['selected']['pool_key'], dp.CODEBUDDY_GLM_POOL_KEY, r)
         self.assertEqual(r['selected_reason'], 'main_force_selected', r)
-        self.assertEqual(r['selected_priority'], 2, r)
+        self.assertEqual(r['selected_priority'], 3, r)
         # 精确需求下无逐文件能力的现役候选如实 permission_incompatible。
         self.assertEqual(r['candidate_filters'][dp.OPENCODE_DEEPSEEK_POOL_KEY],
                          'permission_incompatible')
@@ -1377,13 +1380,13 @@ class PermissionGrantsTests(_Base):
 
     def test_day_same_window_without_exact_rules_z_still_eligible(self):
         """Weak filters by priority and permissions while ZCode Flash stays eligible.
-        zcode:GLM-5.3 is mode_excluded; international HungerG is priority 2."""
+        zcode:GLM-5.3 is mode_excluded; CodeBuddy GLM is priority 2."""
         self.build_store()
-        # Fill weak priorities 1-4; Claude (5) is the next eligible pool.
-        self.reserve('og1', 'opencode-go', dp.OPENCODE_GO_MODEL, executor='opencode')
-        # Strict weak queue order: higher-priority slots must be occupied before CN.
-        self.reserve('intl1', 'qoder', 'HungerG', executor='qoder')
+        # Fill weak priorities 1-2; Claude (3) is the next eligible pool.
         self.reserve('o1', 'opencode', dp.OPENCODE_DEEPSEEK_MODEL, executor='opencode')
+        # BW-CURSOR-CLI-20261203：弱档层2 Cursor auto 必须先按真实形态占满，CBGLM（层3）
+        # 才会因自身 1 槽满而回执 capacity_full。
+        self.reserve('c1', 'cursor', dp.CURSOR_MODEL, executor='cursor')
         self.reserve('g1', 'codebuddy', 'glm-5.3-flash', executor='codebuddy')
         r = self.plan(self.auth('auto', 'T', 's2', LEGACY_MAINS + ALL_FLASH), now=T_DAY)
         self.assertEqual(r['selected']['pool_key'], dp.CLAUDE_POOL_KEY, r)
@@ -1435,12 +1438,12 @@ class PermissionGrantsTests(_Base):
                          'permission_incompatible')
         self.assertEqual(r['candidate_filters'][dp.OPENCODE_DEEPSEEK_POOL_KEY],
                          'permission_incompatible')
-        # International HungerG is the highest weak-tier read_dirs-compatible candidate.
+        # Claude is the highest weak-tier read_dirs-compatible candidate.
         self.assertEqual(r['candidate_filters'][dp.CLAUDE_POOL_KEY], 'eligible')
         self.assertEqual(r['candidate_filters'][dp.CODEBUDDY_POOL_KEY], 'mode_excluded')
         self.assertEqual(r['candidate_filters'][dp.ZCODE_POOL_KEY], 'mode_excluded')
         self.assertIsNone(r['refused'], r)
-        self.assertEqual(r['selected']['pool_key'], dp.QMAX_POOL_KEY, r)
+        self.assertEqual(r['selected']['pool_key'], dp.CLAUDE_POOL_KEY, r)
         # BW-WEAK-RESTRUCTURE-20261116: read_dirs 能力候选（qoder Max 层=1）在 strong
         # 白天（无时段门）真实选中——能力过滤与档位/时段各自如实、互不冒充。
         with dispatch_mode('strong'):
@@ -1509,7 +1512,7 @@ class PermissionGrantsTests(_Base):
         self.build_store()
         shared = self._ws('shared')
         with dispatch_mode('strong'):
-            self.reserve('a', 'qoder', 'HungerG', ws=shared, executor='qoder')
+            self.reserve('a', 'qoder', 'Qwen4-Max-Preview', ws=shared, executor='qoder')
             r = self.plan(self.auth('auto', 'T', 's2', ALL_MAINS + ALL_FLASH),
                           ws=shared, permission_grants=self.FINE)
             self.assertEqual(r['refused'], 'workspace_conflict')
@@ -1594,7 +1597,7 @@ class PermissionGrantsTests(_Base):
                          'permission_incompatible')
         self.assertEqual(r['candidate_filters'][dp.ZCODE_FLASH_POOL_KEY],
                          'permission_incompatible')
-        # Current grants apply: international HungerG is the highest compatible weak pool.
+        # Current grants apply: CodeBuddy GLM is the highest compatible weak pool.
         # Old s1 requirements are neither inherited nor used to rewrite current requirements.
         parent = self.auth('auto', 'T', 's2', ALL_MAINS + ALL_FLASH)
         auth2 = self.auth('temporary_fallback', 'T', 's1', ALL_MAINS + ALL_FLASH,
@@ -1612,13 +1615,11 @@ class PermissionGrantsTests(_Base):
                          {'fine_grained': True, 'read_dirs': False})
         self.assertEqual(r['candidate_filters'][dp.OPENCODE_DEEPSEEK_POOL_KEY],
                          'permission_incompatible')
-        self.assertEqual(r['candidate_filters'][dp.OPENCODE_GO_POOL_KEY],
-                         'permission_incompatible')
         self.assertEqual(r['candidate_filters'][dp.ZCODE_FLASH_POOL_KEY],
                          'permission_incompatible')
         self.assertEqual(r['candidate_filters'][dp.CLAUDE_POOL_KEY], 'eligible')
         self.assertEqual(r['candidate_filters'][dp.ZCODE_POOL_KEY], 'mode_excluded')
-        self.assertEqual(r['selected']['pool_key'], dp.QMAX_POOL_KEY, r)
+        self.assertEqual(r['selected']['pool_key'], dp.CODEBUDDY_GLM_POOL_KEY, r)
         self.assertEqual(r['selected_reason'], 'main_force_selected', r)
 
     def test_edits_only_grants_select_zcode_with_controlled_profile(self):
@@ -1627,10 +1628,8 @@ class PermissionGrantsTests(_Base):
         （zcode:GLM-5.3 已移出弱档）；旧国际 qoder Max 占位已不在弱档可派集合，改占一个
         OpenCode 独立槽。"""
         self.build_store()
-        # BW-HUNGERG-SWAP-20261128: 按弱档队序占满两 OpenCode 与两 HungerG 后，
+        # BW-HUNGERG-REMOVE-20261201: 按弱档队序占满 OpenCode DeepSeek 后，
         # 受控文件 profile 的 zcode:GLM-5.3-Flash 当选。
-        self.reserve('og1', 'opencode-go', dp.OPENCODE_GO_MODEL, executor='opencode')
-        self.reserve('intl1', 'qoder', 'HungerG', executor='qoder')
         self.reserve('o1', 'opencode', dp.OPENCODE_DEEPSEEK_MODEL, executor='opencode')
         r = self.plan(self.auth('auto', 'T', 's2', [dp.ZCODE_FLASH_POOL_KEY, *dp.OPENCODE_POOL_KEYS]), now=T_DAY,
                       permission_grants={'edits': ['Edit(C:/a.py)'], 'bash': [],
@@ -1703,11 +1702,11 @@ class TaskScopeTests(_Base):
         task_scope remains receipt-only; zcode:GLM-5.3 is mode_excluded."""
         self.build_store()
         self.set_limit(dp.CLAUDE_POOL_KEY)
-        # Fill weak priorities 1-4; Claude (5) is the next eligible pool.
-        self.reserve('og1', 'opencode-go', dp.OPENCODE_GO_MODEL, executor='opencode')
-        # Strict weak queue order: higher-priority slots must be occupied before CN.
-        self.reserve('intl1', 'qoder', 'HungerG', executor='qoder')
+        # Fill weak priorities 1-2; Claude (3) is the next eligible pool.
         self.reserve('o1', 'opencode', dp.OPENCODE_DEEPSEEK_MODEL, executor='opencode')
+        # BW-CURSOR-CLI-20261203：弱档层2 Cursor auto 必须先按真实形态占满，CBGLM（层3）
+        # 才会因自身 1 槽满而回执 capacity_full。
+        self.reserve('c1', 'cursor', dp.CURSOR_MODEL, executor='cursor')
         self.reserve('g1', 'codebuddy', 'glm-5.3-flash', executor='codebuddy')
         r = self.plan(self.auth('auto', 'T', 's2', LEGACY_MAINS + ALL_FLASH), now=T_DAY,
                       task_scope=self.SCOPE)
@@ -1778,10 +1777,8 @@ class TaskScopeTests(_Base):
         （zcode:GLM-5.3 已移出弱档）；旧国际 qoder Max 占位已无档可派，改占一个 OpenCode
         独立槽。"""
         self.build_store()
-        # BW-HUNGERG-SWAP-20261128: 按弱档队序占满两 OpenCode 与两 HungerG 后，
+        # BW-HUNGERG-REMOVE-20261201: 按弱档队序占满 OpenCode DeepSeek 后，
         # 受控文件 profile 的 zcode:GLM-5.3-Flash 当选。
-        self.reserve('og1', 'opencode-go', dp.OPENCODE_GO_MODEL, executor='opencode')
-        self.reserve('intl1', 'qoder', 'HungerG', executor='qoder')
         self.reserve('o1', 'opencode', dp.OPENCODE_DEEPSEEK_MODEL, executor='opencode')
         r = self.plan(self.auth('auto', 'T', 's2', [dp.ZCODE_FLASH_POOL_KEY, *dp.OPENCODE_POOL_KEYS]), now=T_DAY,
                       permission_grants={'edits': ['Edit(source/f1.cjs)'], 'bash': [],
@@ -1819,7 +1816,7 @@ class TaskScopeTests(_Base):
                               now=T_DAY, task_scope=self.SCOPE)
                 self.assertEqual(r['zcode_blocked'], True)
                 self.assertEqual(r['candidate_filters'][dp.ZCODE_POOL_KEY], 'eligible', r)
-            self.reserve('T', 'qoder', 'HungerG', executor='qoder')
+            self.reserve('T', 'qoder', 'Qwen4-Max-Preview', executor='qoder')
             r = self.plan(self.auth('auto', 'T', 's2', ALL_MAINS + ALL_FLASH),
                           task_scope=self.SCOPE)
             self.assertEqual(r['refused'], 'task_in_flight')

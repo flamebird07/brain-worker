@@ -190,7 +190,8 @@ class GuardOnePoolKeyRealityTests(DesktopSkillTestBase):
         self.assertEqual(installer.HOST_EXCLUDED["zcode"],
                          ("zcode:GLM-5.3", "zcode:GLM-5.3-Flash"))
         self.assertIn("zcode:GLM-5.3", installer.HOST_EXCLUDED["qoder"])
-        self.assertIn("qoder:HungerG", installer.HOST_EXCLUDED["qoder"])
+        self.assertIn("qoder:Qwen4-Max-Preview", installer.HOST_EXCLUDED["qoder"])
+        self.assertNotIn("qoder:HungerG", installer.HOST_EXCLUDED["qoder"])
         self.assertIn("qodercn:Qwen-3.8-Max", installer.HOST_EXCLUDED["qoder"])
         self.assertNotIn("qodercn:HungerG", installer.HOST_EXCLUDED["qoder"])
         self.assertNotIn("qodercn:Qwen3.8-Flash", installer.HOST_EXCLUDED["qoder"])

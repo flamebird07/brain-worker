@@ -243,7 +243,8 @@ class ParallelRehearsalTests(unittest.TestCase):
             '        argv = [sys.executable, *argv]\n'
             '    return original_popen(argv, *args, **kwargs)\n'
             'qoder_direct.subprocess.Popen = fixture_popen\n'
-            'with dispatch_mode("weak"):\n'
+            'wrapper_mode = os.environ.get("BW_WRAPPER_MODE", "weak")\n'
+            'with dispatch_mode(wrapper_mode):\n'
             '    sys.exit(qoder_direct.main())\n',
             encoding='utf-8', newline='\n')
         return str(runner)
@@ -279,13 +280,14 @@ class ParallelRehearsalTests(unittest.TestCase):
         return p
 
     def _base_env(self, task_id: str, ws: Path, report: Path = None,
-                  barrier_total: int = 4) -> dict:
+                  barrier_total: int = 4, mode: str = 'weak') -> dict:
         env = os.environ.copy()
         for key in ('STUB_MODE', 'STUB_REPORT_FILE', 'CODEBUDDY_STUB_SPEC',
                     'CODEBUDDY_STUB_RECORD'):
             env.pop(key, None)
         env.update({'BARRIER_DIR': str(self.barrier), 'BARRIER_TOTAL': str(barrier_total),
                     'TASK_ID': task_id, 'WORKSPACE': str(ws),
+                    'BW_WRAPPER_MODE': mode,
                     'PYTHONIOENCODING': 'utf-8',
                     'SYSTEMROOT': os.environ.get('SYSTEMROOT', ''),
                     # CB 退休：旧链仅在合成 stub 下离线回放，harness 需显式隔离标记。
@@ -411,9 +413,9 @@ class ParallelRehearsalTests(unittest.TestCase):
         return cmd
 
     def test_four_task_parallel_rehearsal(self):
-        # zcode:GLM-5.3 在 strong/medium，国际 HungerG 与 CN 自定义 Max 在 medium，
+        # zcode:GLM-5.3 在 strong/medium，国际 Qwen4-Max-Preview 与 Claude 在 medium，
         # 故本演练父进程用 medium，子进程 wrapper 固定 weak 后消费已预留 claim（不重新派发）。
-        # 第二个 Qoder 家族并行腿使用 CN 自定义 Max，与国际 HungerG 各自独立容量。
+        # 第二个 Qoder 家族并行腿使用 CN 自定义 Max（weak 专属夜间池），与国际 Qwen4 各自独立容量。
         with dispatch_mode('medium'):
             specs = []
             # 1) CodeBuddy 结构化 429/6004
@@ -439,11 +441,10 @@ class ParallelRehearsalTests(unittest.TestCase):
                           self._base_env('zcok', ws, report, barrier_total=4), ws,
                           'BW-PARR-ZCOK'))
             # 3 & 4) 两个 Qoder 家族成功完整绑定报告（独立 workspace，同名 output.py）。
-            #    BW-HUNGERG-SWAP-20261128：国际 HungerG 只有 1 槽，第二个 qoder 家族并行
-            #    任务走 CN 内置 HungerG（qodercn:Qwen-3.8-Max，独立 1 槽，同区不跨执行器），
-            #    二者共存。
+            #    国际 Qwen4-Max-Preview 只有 1 槽，第二个 qoder 家族并行任务走 CN 自定义
+            #    Max（qodercn:Qwen-3.8-Max，weak 专属夜间池，独立 2 槽），二者共存。
             for tag, stage, runtime, qmodel, cmd_builder in (
-                    ('qa', 'BW-PARR-QA', 'qoder', 'HungerG', self._qoder_cmd),
+                    ('qa', 'BW-PARR-QA', 'qoder', 'Qwen4-Max-Preview', self._qoder_cmd),
                     ('qb', 'BW-PARR-QB', 'qodercn', 'Qwen-3.8-Max',
                      self._qodercn_cmd)):
                 ws = self._mk_workspace(tag)
@@ -456,7 +457,9 @@ class ParallelRehearsalTests(unittest.TestCase):
                                      build_bound_report(stage, str(ws)))
                 specs.append((tag, cmd_builder(ws, prompt, ws / 'out', stage, plan,
                                                qmodel, claim),
-                              self._base_env(tag, ws, report, barrier_total=4), ws, stage))
+                              self._base_env(tag, ws, report, barrier_total=4,
+                                             mode='medium' if runtime == 'qoder' else 'weak'),
+                              ws, stage))
 
             # 并发启动四适配器子进程（真实重叠由 barrier 门控完成证明）。
             procs = {tag: subprocess.Popen(cmd, env=env, cwd=str(ws),
@@ -574,7 +577,7 @@ class ParallelRehearsalTests(unittest.TestCase):
         return sha
 
     def test_fallback_after_429_keeps_other_tasks_unchanged(self):
-        # 在途两腿为国际 HungerG（ia）+ CN 自定义 Max（ib），父进程在 medium 预留；
+        # 在途两腿为国际 Qwen4-Max-Preview（ia）+ CN 自定义 Max（ib），父进程在 medium 预留；
         # 子进程消费已预留 claim。接管腿为 zcode:GLM-5.3——「另一入口接管」本意不变。
         with dispatch_mode('medium'):
             # 1) 先跑一个 CodeBuddy 429 任务并保存失败 summary + hash（fallback 前留证）。
@@ -596,12 +599,11 @@ class ParallelRehearsalTests(unittest.TestCase):
             self.barrier.mkdir()
 
             # 2) 起两个 Qoder 家族成功任务（barrier_total=3），此刻它们仍卡在 barrier 内。
-            #    BW-HUNGERG-SWAP-20261128：国际 HungerG 与 CN 内置 HungerG 各自独立 1 槽
-            #    （strong 常态、无时段门），ia 走国际、ib 走 CN。各腿本就显式 claim，
-            #    绝不突破任一池上限。
+            #    国际 Qwen4-Max-Preview 与 CN 自定义 Max 各自独立容量，ia 走国际、ib 走 CN
+            #    （弱档夜间池由 helper 在弱档预留）。各腿本就显式 claim，绝不突破任一池上限。
             inflight = {}
             for tag, stage, runtime, qmodel, cmd_builder in (
-                    ('ia', 'BW-FB-IA', 'qoder', 'HungerG', self._qoder_cmd),
+                    ('ia', 'BW-FB-IA', 'qoder', 'Qwen4-Max-Preview', self._qoder_cmd),
                     ('ib', 'BW-FB-IB', 'qodercn', 'Qwen-3.8-Max',
                      self._qodercn_cmd)):
                 wsi = self._mk_workspace(tag)
@@ -617,7 +619,8 @@ class ParallelRehearsalTests(unittest.TestCase):
                                                          self._write(f'report-{tag}.txt',
                                                                      build_bound_report(
                                                                          stage, str(wsi))),
-                                                         barrier_total=3),
+                                                         barrier_total=3,
+                                                         mode='medium' if runtime == 'qoder' else 'weak'),
                                       cwd=str(wsi), stdout=subprocess.PIPE,
                                       stderr=subprocess.PIPE)
                 self._live_procs.append(pr)
@@ -807,20 +810,22 @@ class ParallelRehearsalTests(unittest.TestCase):
         # Popen 前被容量门拒绝（claim_invalid），零输出目录、零子进程，原预留仍 reserved
         # （漂移拒绝绝不消费/释放名额，也绝不改派绕过）。这同时证明 --chat-id 确实被
         # 透传进 consume_for_entry 并参与精确绑定校验。
-        # BW-HUNGERG-SWAP-20261128: qoder:HungerG 已移出弱档，本用例改在 strong 档验证
+        # BW-HUNGERG-REMOVE-20261201：国际主力恢复 Qwen4-Max-Preview，在 medium 档验证
         # （子进程消费窗口内档位文件持续存在）。
         with dispatch_mode('medium'):
             ws = self._mk_workspace('chatdrift')
             prompt = self._write('prompt-chatdrift.txt', 'Qoder chat 漂移演练任务。\n')
             stage = 'BW-FB-CHATDRIFT'
-            plan = self._plan('T-CHAT', stage, 'qoder', 'HungerG', ws, prompt, ['Read'])
+            plan = self._plan('T-CHAT', stage, 'qoder', 'Qwen4-Max-Preview', ws, prompt,
+                              ['Read'])
             res = dp.reserve(self.dispatch_store, task_id='T-CHAT', runtime='qoder',
-                             model='HungerG', workspace=str(ws),
+                             model='Qwen4-Max-Preview', workspace=str(ws),
                              prompt_sha256=hashlib.sha256(prompt.read_bytes()).hexdigest(),
                              stage=stage, chat_id='C-ORIG', executor='qoder', now=WINDOW_T0)
             self.assertTrue(res['allowed'], res)
             out = ws / 'out'
-            cmd = self._qoder_cmd(ws, prompt, out, stage, plan, 'HungerG', res['token'])
+            cmd = self._qoder_cmd(ws, prompt, out, stage, plan, 'Qwen4-Max-Preview',
+                                  res['token'])
             cmd += ['--chat-id', 'C-WRONG']
             proc = subprocess.run(cmd, env=self._base_env('chatdrift', ws), cwd=str(ws),
                                   capture_output=True, timeout=120)
@@ -835,7 +840,7 @@ class ParallelRehearsalTests(unittest.TestCase):
                                    (res['token'],)).fetchone()
             self.assertEqual(row['state'], 'reserved')
             self.assertEqual(
-                dp.status(self.dispatch_store)['pools']['qoder:HungerG']['active'], 1)
+                dp.status(self.dispatch_store)['pools']['qoder:Qwen4-Max-Preview']['active'], 1)
 
 
 if __name__ == '__main__':

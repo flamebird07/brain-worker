@@ -1,6 +1,6 @@
 # Claude Code / deepseek-flash 直连入口（claude-direct）
 
-> **当前权威覆盖：手动三档（2026-11-29，覆盖本文件全部旧层序/时段/容量口径）**：全宿主共享 strong／medium／weak，**默认 weak**，唯一策略来源 `scripts/dispatch_mode.py`。本池 `claude:deepseek-flash` 容量 2：strong/medium 均为 3 池/4 槽，顺序国际 Qoder HungerG > Claude > ZCode；strong 无时段门，medium 仅国际 Qoder HungerG 受上海夜间门，Claude 受工作日高峰门。weak 为 8 池/11 槽，顺序 OpenCode Go HungerG Free > Qoder 国际 HungerG > OpenCode DeepSeek > CodeBuddy GLM > Claude > ZCode GLM-5.3-Flash > Qoder CN Qwen-3.8-Max > Qoder CN DeepSeek-Flash；weak 仅 CN Qwen-3.8-Max 受上海夜间门，Claude 在 weak 不应用高峰门。物理总容量 18，`ALL_POOL_KEYS` 12 池/17 槽。`qodercn:HungerG` 仅为 0 容量 retired 历史键，不参与新派、限额或活动行。切档只影响新派发，在途不中断；缺文件/畸形/非法/不可读安全回落 weak；时段判定异常 fail-closed。1800 秒真实限额短窗、容量 2、总容量守卫、同工作区单写、权限门、轮次预算与连接重试不变。
+> **当前权威覆盖：手动三档（2026-12-01，覆盖本文件全部旧层序/时段/容量口径）**：全宿主共享 strong／medium／weak，**默认 weak**，唯一策略来源 `scripts/dispatch_mode.py`。本池 `claude:deepseek-flash` 容量 2：strong/medium 均为 3 池/4 槽，顺序国际 Qwen4-Max-Preview > Claude > ZCode；strong 无时段门，medium 仅国际 Qwen4-Max-Preview 受北京时间夜间门，Claude 受工作日高峰门。weak 为 6 池/9 槽，顺序 OpenCode DeepSeek > CodeBuddy GLM > Claude > ZCode GLM-5.3-Flash > Qoder CN Qwen-3.8-Max > Qoder CN DeepSeek-Flash；weak 仅 CN Qwen-3.8-Max 受上海夜间门，Claude 在 weak 不应用高峰门。物理总容量 17，`ALL_POOL_KEYS` 11 池/16 槽。`opencode-go:hungerg-free`、`qoder:HungerG`、`qodercn:HungerG` 仅为 0 容量 retired 历史键，不参与新派、限额或活动行。切档只影响新派发，在途不中断；缺文件/畸形/非法/不可读安全回落 weak；时段判定异常 fail-closed。1800 秒真实限额短窗、容量 2、总容量守卫、同工作区单写、权限门、轮次预算与连接重试不变。
 
 > **当前轮次预算覆盖（BW-CLAUDE-TURN-BUDGET-20261021）：** 普通工程默认 120 轮，简单非工程默认 40；任务可显式覆盖，证据记录 `max_turns_configured` 与 `max_turns_source`。一次性 system prompt 指令预留最后 10 轮用于 diff、关键测试和九节报告。`error_max_turns` 是独立的 `turn_budget_exhausted`，不属于 429/认证/权限/网络，也不触发连接重试；有成功工具回执或显式受控文件哈希变化时生成事实型 `continuation.json`，零进展不伪造接续成果。下文旧“40 轮”仅作历史配置档案。
 
@@ -40,21 +40,20 @@ python scripts/claude_direct.py \
   `MAIN_FORCE_CAPACITY[CLAUDE_POOL_KEY] = 2`。
 - **已登记入主力体系**：`claude:deepseek-flash` 在 `MAIN_FORCE_POOLS`/`MAIN_FORCE_KEYS`/
   `MAIN_FORCE_CAPACITY` 内。国内总容量由 `dispatch_pool.DOMESTIC_TOTAL_CAPACITY` 提供，
-  当前为 18；`ALL_POOL_KEYS` 为 12 池/17 槽。
+  当前为 17；`ALL_POOL_KEYS` 为 11 池/16 槽。
   `_domestic_active` 统计所有非 Luna 在途 attempt，**claude 在途计入国内总额**。
 - **独立组 claude**：committed 由 attempts 真实提交历史
   `_count_committed_claude` 统计，**绝不污染** committed_zcode/committed_qoder；
-  当前口径（2026-11-29）：strong/medium 国际 `qoder:HungerG`（层=1）>
-  claude（层=2）> `zcode:GLM-5.3`（层=3）；weak `opencode-go:hungerg-free`(1) >
-  Qoder 国际 HungerG(2) > `opencode:deepseek-v4.1-flash-free`(3) >
-  `codebuddy:glm-5.3-flash`(4) > claude(5) > `zcode:GLM-5.3-Flash`(6) >
-  `qodercn:Qwen-3.8-Max`(7) > `qodercn:DeepSeek-Flash`(8)。CN HungerG 已 retired。
+  当前口径（2026-12-01）：strong/medium 国际 `qoder:Qwen4-Max-Preview`（层=1）>
+  claude（层=2）> `zcode:GLM-5.3`（层=3）；weak `opencode:deepseek-v4.1-flash-free`(1) >
+  `codebuddy:glm-5.3-flash`(2) > claude(3) > `zcode:GLM-5.3-Flash`(4) >
+  `qodercn:Qwen-3.8-Max`(5) > `qodercn:DeepSeek-Flash`(6)。HungerG 三键已 retired。
   旧"三 Qoder Max 同层 / codebuddy 层=0"与跨层 1:1 属历史、已被覆盖，历史 committed 计数照旧保留记账但不再参与跨层竞争。
 - `AUTO` **可选** claude：AUTO 的 claude 入口请求**不绕过统一选择**，经同一权威 `_select_main_force`
   优先级排序（先过滤真实空位与限额，再按优先级层选择、同层内在途平衡；claude 在 strong/weak 无时段门，medium 受工作日高峰门）；
   显式 `executor='claude'` 保持精确组合、绝不跨到其它池或回退模型。
-- `_domestic_policy` claude 分支当前语义：`executor_conflict` → **物理总 18 守卫先于一切**
-  （迁移债务满 18 时 `full`，**绝不派第 19 个**）→ medium 时段门判定（strong/weak 不应用 Claude 高峰门）→
+- `_domestic_policy` claude 分支当前语义：`executor_conflict` → **物理总 17 守卫先于一切**
+  （迁移债务满 17 时 `full`，**绝不派第 18 个**）→ medium 时段门判定（strong/weak 不应用 Claude 高峰门）→
   限额 `full` → 有空位 `claim` → 满 `full`。
 - 未配置（缺 local/example 配置或 executable）时**不得读作就绪**：`build_argv` 缺
   `executable` 直接 `ValueError`（零 Popen）。旧 runs/unknown 记录一律保留、不迁移、不清库。
@@ -293,7 +292,7 @@ python scripts/claude_direct.py \
 - `_counts_domestic_concurrency` 排除 `claude`（low=='claude' 不计入本快照并发闸的
   qoder/zcode 活进程计数；claude 的容量 2 由 `dispatch_pool` 原子池权威强制）。
   **注意与总额守卫区分**：claude 在途**仍计入** `dispatch_pool._domestic_active`
-  的国内总在途（当前总容量 18，含 ZCode 两档各 1 槽与两个 CodeBuddy 精确模型各 1 槽），二者不矛盾——前者是二级业务快照闸、后者是原子总额守卫。
+  的国内总在途（当前总容量 17，含 ZCode 两档各 1 槽与两个 CodeBuddy 精确模型各 1 槽），二者不矛盾——前者是二级业务快照闸、后者是原子总额守卫。
 
 ## 8. 离线回归
 

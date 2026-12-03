@@ -46,10 +46,11 @@ try:
 except Exception:  # noqa: BLE001 - 隔离树无 quota_control 时该用例自动跳过
     qc = None
 
-QMAX = 'qoder:HungerG'
+QMAX = 'qoder:Qwen4-Max-Preview'
 CN_MAX = 'qodercn:Qwen-3.8-Max'
 CN_CUSTOM_MAX = 'qodercn:Qwen-3.8-Max'
 CN_FLASH = 'qodercn:Qwen3.8-Flash'
+CLAUDE = dp.CLAUDE_POOL_KEY
 OC_DS = dp.OPENCODE_DEEPSEEK_POOL_KEY
 ZCODE = dp.ZCODE_POOL_KEY  # zcode:GLM-5.3（BW-ZCODE-RETIRE-20261020 已退役：仅作诊断断言，不再入授权候选集合）
 PROVIDER = 'account:bigmodel-individual-coding-plan'  # 与 qc 受信任渠道一致（合成，无凭据）
@@ -142,61 +143,61 @@ class _Base(unittest.TestCase):
 
 
 class RoundFailedRetryTests(_Base):
-    # BW-WEAK-RESTRUCTURE-20261116: 弱档已移出全部 Qoder Max 与两区 Flash——Max 层内
-    # 「最高优先 → 本轮失败换下一个」语义改在 medium 档验证（两内置 Max 同层=1，
-    # 层内子优先国际 Max(0) 先于 CN 内置(1)）。
+    # BW-HUNGERG-REMOVE-20261201: 两区 HungerG 已 0 容量退役，国际槽恢复
+    # qoder:Qwen4-Max-Preview（medium 层1）；「最高优先 → 本轮失败换下一个」语义改在
+    # medium 档（Qwen4 > claude > zcode）验证。
     def test_tried_combo_skipped_next_higher_priority_same_round(self):
-        """首轮从最高优先层选；把该组合记入本轮失败列表后，同一轮换下一个同层合格候选；
+        """首轮从最高优先层选；把该组合记入本轮失败列表后，同一轮换下一个合格候选；
         失败列表只剔本轮已试，不改授权集合。"""
-        allowed = [QMAX, CN_MAX, CN_FLASH]
-        with dispatch_mode('weak'):
+        allowed = [QMAX, CLAUDE, ZCODE]
+        with dispatch_mode('medium'):
             r1 = self.plan(allowed)
         self.assertEqual(r1['refused'], None, r1)
-        self.assertEqual(r1['selected']['pool_key'], QMAX, r1)   # 主力最高层优先
-        self.assertEqual(r1['selected_priority'], 2, r1)
+        self.assertEqual(r1['selected']['pool_key'], QMAX, r1)   # medium 最高层优先
+        self.assertEqual(r1['selected_priority'], 1, r1)
         self.assertEqual(r1['round_failed_candidates'], [])
 
-        with dispatch_mode('weak'):
+        with dispatch_mode('medium'):
             r2 = self.plan(allowed, round_failed=[QMAX])
         self.assertEqual(r2['refused'], None, r2)
         self.assertEqual(r2['candidate_filters'][QMAX], 'already_tried_this_round', r2)
-        self.assertEqual(r2['selected']['pool_key'], CN_MAX, r2)  # 本轮换下一个主力
-        self.assertEqual(r2['selected_priority'], 7, r2)
+        self.assertEqual(r2['selected']['pool_key'], CLAUDE, r2)  # 本轮换下一个
+        self.assertEqual(r2['selected_priority'], 2, r2)
         self.assertEqual(sorted(r2['allowed_candidates']), sorted(allowed))  # 不缩权
 
     def test_next_new_round_empty_list_restarts_top_priority(self):
         """下一新轮不传/传空列表 → 重新从最高优先级开始，绝不永久挡本轮已试组合。"""
-        allowed = [QMAX, CN_MAX]
+        allowed = [QMAX, CLAUDE]
         # 上一轮把两者都试尽 → 该轮诚实无候选。
-        with dispatch_mode('weak'):
-            drained = self.plan(allowed, round_failed=[QMAX, CN_MAX])
+        with dispatch_mode('medium'):
+            drained = self.plan(allowed, round_failed=[QMAX, CLAUDE])
         self.assertEqual(drained['refused'], 'no_eligible_candidate', drained)
         # 新轮：空列表重新最高优先
-        with dispatch_mode('weak'):
+        with dispatch_mode('medium'):
             fresh = self.plan(allowed, round_failed=[])
         self.assertEqual(fresh['refused'], None, fresh)
         self.assertEqual(fresh['selected']['pool_key'], QMAX, fresh)
-        with dispatch_mode('weak'):
+        with dispatch_mode('medium'):
             no_key = self.plan(allowed)  # 完全不传
         self.assertEqual(no_key['selected']['pool_key'], QMAX, no_key)
 
     def test_all_candidates_tried_this_round_honestly_no_dispatch(self):
         """本轮所有已授权候选都试过 → 诚实无候选（不再派），绝不偷偷复用已试组合、
         也绝不偷偷换到未授权池。"""
-        allowed = [QMAX, CN_MAX]
-        with dispatch_mode('weak'):
-            r = self.plan(allowed, round_failed=[QMAX, CN_MAX])
+        allowed = [QMAX, CLAUDE]
+        with dispatch_mode('medium'):
+            r = self.plan(allowed, round_failed=[QMAX, CLAUDE])
         self.assertIsNone(r['selected'], r)
         self.assertEqual(r['refused'], 'no_eligible_candidate', r)
         self.assertEqual(r['candidate_filters'][QMAX], 'already_tried_this_round')
-        self.assertEqual(r['candidate_filters'][CN_MAX], 'already_tried_this_round')
+        self.assertEqual(r['candidate_filters'][CLAUDE], 'already_tried_this_round')
         self.assertEqual(sorted(r['allowed_candidates']), sorted(allowed))
 
     def test_failed_item_outside_allowed_never_expands_authorization(self):
         """失败项若本就不在授权集合内只是被忽略，绝不因此把候选扩到别的池；
         完整授权集合原样回显。"""
-        allowed = [QMAX, CN_MAX]
-        with dispatch_mode('weak'):
+        allowed = [QMAX, CLAUDE]
+        with dispatch_mode('medium'):
             r = self.plan(allowed, round_failed=[CN_FLASH])
         self.assertEqual(r['refused'], None, r)
         self.assertEqual(sorted(r['allowed_candidates']), sorted(allowed))
@@ -246,29 +247,27 @@ class RoundFailedValidationTests(_Base):
 
     def test_keyword_round_failed_still_honored(self):
         """保留的关键字入参仍生效（与 JSON 入参一致），主脑当前轮可二选一维护。
-        BW-ZCODE-RETIRE-20261020：下一主力改用现役 CN Max（zcode 已退役不可选）。
-        BW-WEAK-RESTRUCTURE-20261116: Max 已移出弱档——改在 medium 档验证（国际 Max
-        本轮失败后换同层 CN 内置 Max）。"""
-        with dispatch_mode('weak'):
+        BW-HUNGERG-REMOVE-20261201：medium 档 Qwen4 本轮失败后换下一个 claude。"""
+        with dispatch_mode('medium'):
             r = ss.plan_stage_selection(
-                self.auth('auto', 'T', 's2', [QMAX, CN_MAX]), store_path=self.store,
+                self.auth('auto', 'T', 's2', [QMAX, CLAUDE]), store_path=self.store,
                 task_id='T', stage='s2', workspace=self.ws('T'), now=T_NIGHT,
                 round_failed_candidates=[QMAX])
-        self.assertEqual(r['selected']['pool_key'], CN_MAX, r)
+        self.assertEqual(r['selected']['pool_key'], CLAUDE, r)
         self.assertEqual(r['candidate_filters'][QMAX], 'already_tried_this_round')
 
     def test_structured_event_entries_accepted_and_strictly_validated(self):
         """BW-ROUND-TRANSITION-FIX：round_failed_candidates 兼容结构化失败事件对象
         （分类/时间/事件引用），与纯 pool_key 字符串可混用、既有调用方不破坏；畸形
         事件（缺分类/缺时间/未知键/无时区/不可解析/空白项）一律拒绝，绝不猜。
-        BW-WEAK-RESTRUCTURE-20261116: Max 已移出弱档——改在 medium 档验证。"""
+        BW-HUNGERG-REMOVE-20261201：Max 已不在弱档——改在 medium 档验证。"""
         good = {'pool_key': QMAX, 'failure_class': 'network_failure',
                 'failed_at_utc': dp._iso(T_NIGHT), 'event_ref': 'tk-net-1'}
-        with dispatch_mode('weak'):
-            r = self.plan([QMAX, CN_MAX], round_failed=[good, CN_FLASH])
+        with dispatch_mode('medium'):
+            r = self.plan([QMAX, CLAUDE], round_failed=[good, CN_FLASH])
         self.assertEqual(r['refused'], None, r)
         self.assertEqual(r['candidate_filters'][QMAX], 'already_tried_this_round', r)
-        self.assertEqual(r['selected']['pool_key'], CN_MAX, r)
+        self.assertEqual(r['selected']['pool_key'], CLAUDE, r)
         self.assertEqual(sorted(r['round_failed_candidates']), sorted([QMAX, CN_FLASH]))
         self.assertEqual(r['round_failed_events'][0]['failure_class'],
                          'network_failure', r)
@@ -288,8 +287,8 @@ class RoundFailedValidationTests(_Base):
             dict(good, event_ref=''),                             # 空白事件引用
         )
         for bad in bad_events:
-            with dispatch_mode('weak'):
-                r = self.plan([QMAX, CN_MAX], round_failed=[bad])
+            with dispatch_mode('medium'):
+                r = self.plan([QMAX, CLAUDE], round_failed=[bad])
             self.assertEqual(r['refused'], 'invalid_round_failed_candidates', bad)
 
 
@@ -297,10 +296,10 @@ class HistoryQuotaNoLongerBlocksFreshRoundTests(_Base):
     def test_explicit_limit_no_longer_blocks_new_round(self):
         """历史三 Qoder Max 明确限额不再挡新普通轮次：该池在新轮仍 eligible，
         授权集合完整保留（真实尝试失败才落诊断、CAS 结算不变）。
-        BW-WEAK-RESTRUCTURE-20261116: Max 已移出弱档——改在 medium 档验证。"""
+        BW-HUNGERG-REMOVE-20261201: Max 已不在弱档——改在 medium 档验证。"""
         self.set_limit(QMAX)
-        allowed = [QMAX, CN_CUSTOM_MAX]
-        with dispatch_mode('weak'):
+        allowed = [QMAX, CLAUDE]
+        with dispatch_mode('medium'):
             r = self.plan(allowed, now=T_NIGHT)
         self.assertEqual(r['refused'], None, r)
         self.assertEqual(r['candidate_filters'][QMAX], 'eligible', r)
@@ -313,7 +312,7 @@ class HistoryQuotaNoLongerBlocksFreshRoundTests(_Base):
         历史 availability 阻断仍只作只读诊断、绝不产生过滤原因。
         BW-WEAK-RESTRUCTURE-20261116: Max 已移出弱档——改在 medium 档验证（ZCode 在
         medium 仍可派但不在授权集合，not_authorized 断言原样成立）。"""
-        with _patch_zcode(False), dispatch_mode('weak'):
+        with _patch_zcode(False), dispatch_mode('medium'):
             r = self.plan([QMAX], now=T_NIGHT)
         self.assertEqual(r['refused'], None, r)
         self.assertEqual(r['zcode_blocked'], True)               # 诊断如实保留
@@ -329,20 +328,22 @@ class GuardsStillHonoredTests(_Base):
         BW-ZCODE-RETIRE-20261020：原 ZCode permission_incompatible 用例改用现役无精确
         规则能力的 OpenCode deepseek 免费池（同样无 fine_grained 能力，语义平移）。
         BW-QODER-INTL-MAX-ALLDAY-20261023：国际 Max 已全天可派，夜间门改由 CN Max 承载。
-        BW-WEAK-RESTRUCTURE-20261116: Max 已移出弱档——窗外/满池两段改在 medium 档验证；
+        BW-WEAK-RESTRUCTURE-20261116: Max 已移出弱档——满池段改在 medium 档验证；
         OpenCode 免费槽仍在弱档可派，permission_incompatible 段保持弱档（默认）验证。"""
         with dispatch_mode('weak'):
             r = self.plan([CN_MAX], now=T_DAY)
             self.assertEqual(r['candidate_filters'][CN_MAX], 'window_closed', r)
             self.assertEqual(r['refused'], 'no_eligible_candidate', r)
 
+        with dispatch_mode('medium'):
             self.fill(QMAX, 'occ-max')   # QMAX 容量 1 → 满
             r = self.plan([QMAX], now=T_NIGHT)
             self.assertEqual(r['candidate_filters'][QMAX], 'capacity_full', r)
 
-        r = self.plan([OC_DS], now=T_NIGHT,
-                      permission_grants={'edits': ['Edit(C:/a.py)'],
-                                         'bash': ['Bash(pytest)'], 'read_dirs': []})
+        with dispatch_mode('weak'):
+            r = self.plan([OC_DS], now=T_NIGHT,
+                          permission_grants={'edits': ['Edit(C:/a.py)'],
+                                             'bash': ['Bash(pytest)'], 'read_dirs': []})
         self.assertEqual(r['candidate_filters'][OC_DS], 'permission_incompatible', r)
 
     def test_workspace_single_write_and_inflight_not_bypassed(self):
@@ -350,7 +351,7 @@ class GuardsStillHonoredTests(_Base):
         fixture 必须用 dp 现有 workspace 规范化（normcase(realpath)）写入，与 planner/
         dp 运行时读回时同一口径（Windows 大小写 / 8.3 短名 / 斜杠别名）；不改运行时路径
         保护、不删断言。
-        BW-ZCODE-RETIRE-20261020：占用行组合由退役 zcode 改为现役 QMAX（守卫验的是
+        BW-HUNGERG-REMOVE-20261201：占用行组合为现役 QMAX（medium 层1；守卫验的是
         workspace 冲突拒绝，组合无关）。"""
         shared = self.ws('shared')
         shared_norm = dp._norm_workspace(shared)   # 与 _workspace_conflict 查询同一归一
@@ -361,13 +362,14 @@ class GuardsStillHonoredTests(_Base):
                          ('tk-oc', 'B', runtime, model, QMAX, 'running', shared_norm,
                           dp._iso(T_NIGHT)))
             conn.execute('PRAGMA journal_mode=DELETE')
-        r = self.plan([QMAX], ws=shared, round_failed=[CN_CUSTOM_MAX])
+        with dispatch_mode('medium'):
+            r = self.plan([QMAX], ws=shared, round_failed=[CN_CUSTOM_MAX])
         self.assertEqual(r['refused'], 'workspace_conflict', r)
 
     def test_history_unknown_inflight_not_preempted(self):
         """历史 unknown 在途仍占容量、绝不被重试抢占：把该池填成 unknown 在途，本轮该池
         capacity_full，绝不因 round_failed 把它当空闲抢派。
-        BW-WEAK-RESTRUCTURE-20261116: Max 已移出弱档——改在 medium 档验证。"""
+        BW-HUNGERG-REMOVE-20261201: Max 已不在弱档——改在 medium 档验证。"""
         with closing(dp.connect(self.store)) as conn:
             runtime, model = QMAX.split(':', 1)
             conn.execute('INSERT INTO attempts(token, task_id, runtime, model, pool_key, '
@@ -375,7 +377,7 @@ class GuardsStillHonoredTests(_Base):
                          ('tk-unk', 'B', runtime, model, QMAX, 'unknown',
                           dp._norm_workspace(self.ws('B')), dp._iso(T_NIGHT)))
             conn.execute('PRAGMA journal_mode=DELETE')
-        with dispatch_mode('weak'):
+        with dispatch_mode('medium'):
             r = self.plan([QMAX], now=T_NIGHT)
         self.assertEqual(r['candidate_filters'][QMAX], 'capacity_full', r)
         self.assertEqual(r['refused'], 'no_eligible_candidate', r)
@@ -396,38 +398,32 @@ class DispatchPoolAutoNotBlockedByHistoryTests(_Base):
         self.assertEqual(r['pool_key'], QMAX, r)
 
     def test_auto_prefers_highest_priority_without_probing_quota(self):
-        """AUTO 新轮直接从最高优先级层起（夜间两个内置 Max 同层优先），无需任何恢复
-        probe；绝不为绕限额把候选降到更低层。
-        BW-WEAK-RESTRUCTURE-20261116 + BW-CN-WEAK-TAIL: medium 验证两 HungerG 同层；
-        weak 验证 OpenCode Go 队首、国际 HungerG 先于 CN 尾部，且本轮失败后才降到
-        CN HungerG，绝不静默换模型。"""
-        allowed = [CN_MAX, QMAX, dp.CODEBUDDY_POOL_KEY]
+        """AUTO 新轮直接从最高优先级层起，无需任何恢复 probe；绝不为绕限额把候选降到
+        更低层。BW-HUNGERG-REMOVE-20261201：medium 为 Qwen4 > claude > zcode；weak
+        队首是 OpenCode DeepSeek，本轮失败后才降到 CodeBuddy GLM，绝不静默换模型。"""
+        with dispatch_mode('medium'):
+            r = self.plan([QMAX, CLAUDE, ZCODE], now=T_NIGHT)
+        medium_prio = dm.priority_map_for_mode('medium')
+        self.assertEqual(r['selected']['pool_key'], QMAX, r)
+        self.assertEqual(r['selected_priority'], medium_prio[QMAX], r)
+        self.assertLess(r['selected_priority'], medium_prio[CLAUDE], r)
+        self.assertLess(r['selected_priority'], medium_prio[ZCODE], r)
+        weak_allowed = [OC_DS, dp.CODEBUDDY_GLM_POOL_KEY, CN_MAX]
         with dispatch_mode('weak'):
-            r = self.plan(allowed, now=T_NIGHT)
-        weak_prio = dm.priority_map_for_mode('weak')
-        self.assertIn(r['selected']['pool_key'], {QMAX, CN_MAX}, r)
-        self.assertEqual(r['selected_priority'],
-                         weak_prio[r['selected']['pool_key']], r)
-        self.assertLess(r['selected_priority'],
-                        weak_prio[dp.CLAUDE_POOL_KEY], r)  # 绝不降到 claude(5) 更低层
-        self.assertLess(r['selected_priority'], weak_prio[dp.ZCODE_FLASH_POOL_KEY])
-        with dispatch_mode('weak'):
-            weak_first = self.plan([CN_MAX, QMAX], now=T_NIGHT)
-            weak_next = self.plan([CN_MAX, QMAX], now=T_NIGHT,
-                                  round_failed=[QMAX])
-        self.assertEqual(weak_first['selected']['pool_key'], QMAX, weak_first)
-        self.assertEqual(weak_first['selected_priority'], 2, weak_first)
-        self.assertEqual(weak_next['selected']['pool_key'], CN_MAX, weak_next)
-        self.assertEqual(weak_next['selected_priority'], 7, weak_next)
-        # CodeBuddy deepseek 已移出弱档——弱档层表不再持有其层号（仅保留容量登记）；
-        # BW-CN-WEAK-TAIL：OpenCode Go 队首，国际 HungerG 先于 CN 尾部；CN HungerG
-        # 容量为 2，但优先级在 ZCode Flash 与 CN Qwen Max 之后。
+            weak_first = self.plan(weak_allowed, now=T_NIGHT)
+            weak_next = self.plan(weak_allowed, now=T_NIGHT, round_failed=[OC_DS])
+        self.assertEqual(weak_first['selected']['pool_key'], OC_DS, weak_first)
+        self.assertEqual(weak_first['selected_priority'], 1, weak_first)
+        self.assertEqual(weak_next['selected']['pool_key'],
+                         dp.CODEBUDDY_GLM_POOL_KEY, weak_next)
+        self.assertEqual(weak_next['selected_priority'], 3, weak_next)
+        # CodeBuddy deepseek 已无任何档位可新派——弱档层表不再持有其层号（仅保留容量登记）。
         self.assertNotIn(dp.CODEBUDDY_POOL_KEY, dm.WEAK_PRIORITY)
-        self.assertEqual(dm.WEAK_PRIORITY[dp.OPENCODE_GO_POOL_KEY], 1)
-        self.assertEqual(dm.WEAK_PRIORITY[QMAX], 2)
-        self.assertEqual(dm.WEAK_PRIORITY[dp.ZCODE_FLASH_POOL_KEY], 6)
-        self.assertEqual(dm.WEAK_PRIORITY[CN_CUSTOM_MAX], 7)
-        self.assertEqual(dm.WEAK_PRIORITY[CN_MAX], 7)
+        self.assertEqual(dm.WEAK_PRIORITY[OC_DS], 1)
+        self.assertEqual(dm.WEAK_PRIORITY[dp.CODEBUDDY_GLM_POOL_KEY], 3)
+        self.assertEqual(dm.WEAK_PRIORITY[dp.ZCODE_FLASH_POOL_KEY], 5)
+        self.assertEqual(dm.WEAK_PRIORITY[CN_CUSTOM_MAX], 6)
+        self.assertEqual(dm.WEAK_PRIORITY[dp.CN_DEEPSEEK_POOL_KEY], 7)
         self.assertEqual(dp.capacity_for(CN_MAX), 2)
         self.assertEqual(dp.capacity_for('qodercn:HungerG'), 0)
         self.assertNotIn('qodercn:HungerG', dm.WEAK_PRIORITY)
@@ -470,11 +466,11 @@ class ZcodeEntryPassesUnderHardHoldTests(_Base):
         #    dp.consume_for_entry 消费成功，同一 dispatch 临时库上证明正式入口不再被
         #    consume_for_entry 里的 availability/main_force_limit 复核挡回（携带的
         #    quota_store 历史 hard_hold 只作诊断，绝不拦现役池）。
-        #    BW-WEAK-RESTRUCTURE-20261116: Max/zcode:GLM-5.3 已移出弱档——改在 medium
-        #    档（T_NIGHT 夜窗内，无门）真实预留/消费。
+        #    BW-HUNGERG-REMOVE-20261201: medium 国际槽为 qoder:Qwen4-Max-Preview
+        #    （T_NIGHT 夜窗内开），真实预留/消费。
         with dispatch_mode('medium'):
             r = dp.reserve(self.store, task_id='entry-z', runtime='qoder',
-                           model='HungerG',
+                           model='Qwen4-Max-Preview',
                            workspace=self.ws('entry-z'), prompt_sha256='p', stage='s',
                            chat_id='c', executor='qoder', quota_store=self.quota,
                            now=T_NIGHT, _preclaim=False)
@@ -483,7 +479,7 @@ class ZcodeEntryPassesUnderHardHoldTests(_Base):
             tok = r['token']
 
             c = dp.consume_for_entry(self.store, task_id='entry-z', runtime='qoder',
-                                     model='HungerG', workspace=self.ws('entry-z'),
+                                     model='Qwen4-Max-Preview', workspace=self.ws('entry-z'),
                                      prompt_sha256='p', stage='s', chat_id='c',
                                      claim_token=tok, executor='qoder',
                                      quota_store=self.quota, now=T_NIGHT)

@@ -584,11 +584,10 @@ S2_STAGE = 'BW-ZCODE-TASK-TOOLS-S2-OFFTEST'
 
 
 def _occupy_higher_weak_slots(store):
-    # 当前弱档队列中 ZCode Flash 之前共 6 槽：OpenCode Go、Qoder 国际 HungerG、
-    # OpenCode DeepSeek、CodeBuddy GLM、Claude×2。按精确顺序真实 claim，绝不跳队。
-    combos = [('opencode-go', dp.OPENCODE_GO_MODEL),
-              ('qoder', dp.QMAX_MODEL),
-              ('opencode', dp.OPENCODE_DEEPSEEK_MODEL),
+    # BW-CURSOR-CLI-20261203：当前弱档队列中 ZCode Flash（层5）之前共 5 槽：
+    # OpenCode DeepSeek、Cursor auto、CodeBuddy GLM、Claude×2。按精确顺序真实 claim。
+    combos = [('opencode', dp.OPENCODE_DEEPSEEK_MODEL),
+              ('cursor', dp.CURSOR_MODEL),
               ('codebuddy', dp.CODEBUDDY_GLM_MODEL),
               ('claude', 'deepseek-flash'),
               ('claude', 'deepseek-flash')]

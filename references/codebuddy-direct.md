@@ -2,9 +2,9 @@
 
 > **当前状态（2026-10-18，BW-CODEBUDDY-GLM-FALLBACK-20261018 + BW-WORKER-WIDGET-20261018-S3；
 > 2026-10-19 BW-LIMIT30-20261019-S3 覆盖旧 GLM 证据门——明确新要求覆盖旧条件，历史证据不改写）：
-> 恢复两个精确模型，二者不共享名额、各自独立物理 1 槽。当前物理总容量 18，`ALL_POOL_KEYS` 12 池容量和 17；DeepSeek 仅历史登记，GLM 为 weak 第 4 层。下文旧总 17/容量和 16 为历史。
+> 恢复两个精确模型，二者不共享名额、各自独立物理 1 槽。当前物理总容量 17，`ALL_POOL_KEYS` 11 池容量和 16；DeepSeek 仅历史登记，GLM 为 weak 第 2 层。下文旧总 16/17/18 与容量和 17 为历史。
 > - `codebuddy:deepseek-v4.1-flash`：物理登记 1 槽、无时段门；**2026-11-16 起三档均不参与新派**（`mode_excluded`），旧在途照常结算；
-> - `codebuddy:glm-5.3-flash`：**弱档层=4**（OpenCode DeepSeek 之后、Claude 之前），strong/medium 不参与；
+> - `codebuddy:glm-5.3-flash`：**弱档层=2**（OpenCode DeepSeek 之后、Claude 之前），strong/medium 不参与；
 >   **与 DeepSeek 额度独立，缺省候选即含，不再要求"当轮 DeepSeek 已真实失败且当轮
 >   `summary.json` 带明确 429/额度证据"前置门**（容量 1 独立槽不变）。
 >
@@ -22,13 +22,13 @@
 
 ## 当前正式入口（codebuddy_live，两个精确模型）
 
-- 池与优先级：两个逻辑模型**各自独立物理 `capacity=1`、互不占位互斥**（旧「共用同一物理 1 槽」口径作废、仅属历史）。当前只有 `glm-5.3-flash` 参与 weak、层=4；`deepseek-v4.1-flash` 仅保留 1 槽物理登记，三档均不新派。不同工作区两模型的历史在途可各计 1，同模型第 2 个
+- 池与优先级：两个逻辑模型**各自独立物理 `capacity=1`、互不占位互斥**（旧「共用同一物理 1 槽」口径作废、仅属历史）。当前只有 `glm-5.3-flash` 参与 weak、层=2；`deepseek-v4.1-flash` 仅保留 1 槽物理登记，三档均不新派。不同工作区两模型的历史在途可各计 1，同模型第 2 个
   `reserved`/`running`/`unknown` 仍拒绝；一个结束只释放自己的槽。显式 `executor='codebuddy'`
-  只认这两个精确组合，绝不跨模型回退。**当前物理总容量 18，`ALL_POOL_KEYS` 12 池/17 槽**；旧总 14、CN Max 旧恢复顺序与“DeepSeek AUTO 最高层”均属历史，不指导当前派发。
+  只认这两个精确组合，绝不跨模型回退。**当前物理总容量 17，`ALL_POOL_KEYS` 11 池/16 槽**；旧总 14/16/18、CN Max 旧恢复顺序与“DeepSeek AUTO 最高层”均属历史，不指导当前派发。
 - 额度独立（BW-LIMIT30-20261019-S3 覆盖旧"当轮证据"条件）：GLM 与 deepseek-v4.1-flash
   额度独立，规划/正式入口/池**不再要求**本轮 `round_failed_candidates` 含 DeepSeek、也不再
   要求 `--codebuddy-quota-evidence` / `codebuddy_quota_evidence` 复验通过；该参数若保留仅作
-  兼容诊断，缺省/畸形不拒绝派发。缺省候选即含 GLM（层=4 不变，未减容量、未改优先级；GLM
+  兼容诊断，缺省/畸形不拒绝派发。缺省候选即含 GLM（层=2 不变，未减容量、未改优先级；GLM
   仍 ZCode 后、两区 Flash 前）。证据回执（若提供）仍只含路径/SHA-256/原因码/白名单分类，
   不回显原始错误、headers、Cookie、密钥或令牌。历史证据不改写；正常授权/容量/工作区/同任务/
   真实权限拒绝门不动。旧 DB 限额标记与取消码/正文 429 等仍不构成任何派发依据。

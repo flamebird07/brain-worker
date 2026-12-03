@@ -12,16 +12,16 @@
   eligible 才限制范围；
 - 独立名额（BW-WORKER-WIDGET-20261018-S3 用户最新明确，覆盖旧共享 1 槽口径）：
   DeepSeek 与 GLM 各独立 1 槽、互不占位互斥；同模型第 2 个在途仍拒绝；并发同模型只有
-  一个赢家、两模型可同时各赢一个；finish 只释放自己的槽；物理总 18（ALL_POOL_KEYS
-  12 池 17 槽，另有禁用但登记的 Sonus 1 槽）、不双计、status 按各自独立容量口径；
+  一个赢家、两模型可同时各赢一个；finish 只释放自己的槽；物理总 17（ALL_POOL_KEYS
+  12 池 16 槽，另有禁用但登记的 Sonus 1 槽）、不双计、status 按各自独立容量口径；
 - planner 与正式 reserve/consume 裁决一致（均不要求 DeepSeek 限额证据）；正式 GLM 无
   proof 仍可进入配置读取并 Popen；带 proof 的 CLI argv/model/pool/evidence 正确，不硬记
   DeepSeek；
 - 其它旧 CodeBuddy 模型与 WorkBuddy 仍退休。
-- BW-CN-WEAK-TAIL（当前权威）：弱档为 8 池 11 槽纯优先级队列（OpenCode Go >
-  qoder:HungerG > OpenCode DeepSeek > CodeBuddy GLM > Claude×2 > ZCode Flash >
-  qodercn:Qwen-3.8-Max×2（仅上海夜间）> qodercn:DeepSeek-Flash×2）；
-  国内物理容量 18。qodercn:HungerG 已退役为 0 容量，不参与新派。
+- BW-CN-WEAK-TAIL（当前权威）：弱档为 6 池 9 槽纯优先级队列（OpenCode DeepSeek >
+  CodeBuddy GLM > Claude×2 > ZCode Flash > qodercn:Qwen-3.8-Max×2（仅上海夜间）>
+  qodercn:DeepSeek-Flash×2）；国内物理容量 17。两区 HungerG 与 OpenCode Go 已 0 容量
+  legacy-retired，不参与新派。
 """
 import io
 import json
@@ -56,15 +56,15 @@ CB = 'codebuddy:deepseek-v4.1-flash'
 GLM = 'codebuddy:glm-5.3-flash'
 CB_MODEL = 'deepseek-v4.1-flash'
 GLM_MODEL = 'glm-5.3-flash'
-QMAX = 'qoder:HungerG'
+QMAX = 'qoder:Qwen4-Max-Preview'
 CN_CUSTOM_MAX = 'qodercn:Qwen-3.8-Max'
 CLAUDE = 'claude:deepseek-flash'
 ZCODE = 'zcode:GLM-5.3'
 QFLASH = 'qoder:Qwen3.8-Flash'
 CN_FLASH = 'qodercn:Qwen3.8-Flash'
 MAXES = (QMAX, CN_CUSTOM_MAX)
-# Pools ahead of CodeBuddy GLM in the authoritative 11-slot weak queue.
-HIGHER_THAN_GLM = (dp.OPENCODE_GO_POOL_KEY, QMAX, dp.OPENCODE_DEEPSEEK_POOL_KEY)
+# Pools ahead of CodeBuddy GLM in the authoritative 9-slot weak queue.
+HIGHER_THAN_GLM = (dp.OPENCODE_DEEPSEEK_POOL_KEY, dp.CURSOR_POOL_KEY)
 ALL_CANDIDATES = list(dp.MAIN_FORCE_KEYS) + list(dp.OVERFLOW_KEYS)
 SHA = 'p' + '0' * 63
 SECRET = 'SYNTHETIC_SECRET_SHOULD_NOT_BE_ECHOED'
@@ -313,9 +313,8 @@ class TestPlannerGlmCondition(_Base):
             workspace=self.ws('T'), now=T_NIGHT, **kw)
 
     def test_max_still_before_glm_when_evidence_valid(self):
-        # BW-HUNGERG-SWAP-20261128: 弱档队首是 OpenCode Go HungerG Free——「更高层优先于
-        # GLM（证据有效也不改层序）」的对照继续用更高层的 OpenCode Go 复现；GLM（层5）
-        # 绝不越过更高合格层。
+        # BW-HUNGERG-REMOVE-20261201: 弱档队首是 OpenCode DeepSeek——「更高层优先于
+        # GLM（证据有效也不改层序）」的对照继续用它复现；GLM（层2）绝不越过更高合格层。
         receipt = self.plan(self.auth(),
                             round_failed_candidates=[CB],
                             codebuddy_quota_evidence=self.evidence())
@@ -324,12 +323,12 @@ class TestPlannerGlmCondition(_Base):
                       dp.OPENCODE_POOL_KEYS,
                       receipt)
         self.assertNotEqual(receipt['selected']['pool_key'], GLM)
-        # CN custom Max is weak-only and eligible at 23:00; retired pools remain excluded.
-        for removed in (CB, ZCODE):
+        # CodeBuddy deepseek 与 zcode:GLM-5.3 不在弱档；国际 Qwen4 也不在弱档。
+        for removed in (CB, ZCODE, QMAX):
             self.assertEqual(receipt['candidate_filters'][removed],
                              'mode_excluded', receipt)
-        for eligible in (QMAX, CN_CUSTOM_MAX,
-                         dp.CN_DEEPSEEK_POOL_KEY, dp.OPENCODE_GO_POOL_KEY):
+        for eligible in (CN_CUSTOM_MAX, dp.CN_DEEPSEEK_POOL_KEY,
+                         dp.OPENCODE_DEEPSEEK_POOL_KEY):
             self.assertEqual(receipt['candidate_filters'][eligible], 'eligible',
                              receipt)
 
@@ -627,12 +626,12 @@ class TestIndependentModelSlots(_Base):
         self.seed(dp.ZCODE_FLASH_POOL_KEY, 1)
         self.seed(CB, 1)
         self.seed(GLM, 1)
+        self.seed(dp.CURSOR_POOL_KEY, 1)
         self.seed(QMAX, 1)
         self.seed(CN_CUSTOM_MAX, 2)
         self.seed(dp.CN_DEEPSEEK_POOL_KEY, 2)
         self.seed(CLAUDE, 2)
         self.seed(dp.OPENCODE_DEEPSEEK_POOL_KEY, 1)
-        self.seed(dp.OPENCODE_GO_POOL_KEY, 1)
         self.seed(QFLASH, 2)
         self.seed(CN_FLASH, 2)
         self.seed(dp.SONUS_POOL_KEY, 1)

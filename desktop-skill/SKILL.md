@@ -34,7 +34,7 @@ ZCode、Qoder 与 TRAE 桌面端共用的**同一份**入口，安装到各宿�
 
 | 宿主 | 识别信号 | 本宿主不可派发的精确组合 |
 |---|---|---|
-| Qoder 桌面 | `QODER_CONFIG_DIR` 或 `QODERCN_CONFIG_DIR` 或 `QODER_PRODUCT_ID` | `qoder:HungerG`、`qodercn:Qwen-3.8-Max`、`qodercn:DeepSeek-Flash`、`zcode:GLM-5.3`、`qoder:Sonus` |
+| Qoder 桌面 | `QODER_CONFIG_DIR` 或 `QODERCN_CONFIG_DIR` 或 `QODER_PRODUCT_ID` | `qoder:Qwen4-Max-Preview`、`qodercn:Qwen-3.8-Max`、`qodercn:DeepSeek-Flash`、`zcode:GLM-5.3`、`qoder:Sonus` |
 | ZCode 桌面 | `ZCODE_SKILL_DIR` 或 `ZCODE_DESKTOP_CONTEXT_PROMPT_ENABLED` 或 `ZCODE_APP_VERSION` | 所有 `zcode:*` 组合；当前包括 `zcode:GLM-5.3` 与 `zcode:GLM-5.3-Flash` |
 | TRAE 国际版（仅 macOS） | 注入的 Skill 源文件路径 `~/.trae/skills/brain-worker/SKILL.md` | 无额外组合 |
 | TRAE CN（仅 macOS） | 注入的 Skill 源文件路径 `~/.trae-cn/skills/brain-worker/SKILL.md` | 无额外组合 |
