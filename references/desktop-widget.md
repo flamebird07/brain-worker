@@ -1,6 +1,6 @@
 # 桌面状态浮窗（只读牛马看板）
 
-**2026-12-04 派工策略（Windows 与 macOS 共用）**。强档独立配置，3 池/4 槽，顺序为 Qoder 国际 Qwen4-Max → Claude Code → ZCode GLM-5.4，全天可派。中档与弱档共用 7 池/9 槽，顺序为 OpenCode DeepSeek → Cursor auto → CodeBuddy GLM → Claude Code → ZCode GLM-5.3-Flash → Qoder CN Qwen-3.8-Max → Qoder CN DeepSeek-Flash。中档直接沿用弱档候选、层序与容量，全天可派。弱档按北京时间，Claude Code 在工作日 09:00–12:00 和 14:00–18:00 暂停新派，Qoder CN Qwen-3.8-Max 仅 22:00（含）至次日 08:00（不含）可新派。Qwen-3.8-Max 在中档和弱档共用 1 槽，国内物理容量为 17 槽。Windows 和 macOS 的派工入口与浮窗统一读取 `scripts/dispatch_mode.py`，在各自主机保存当前档位。
+**2026-12-04 派工策略（Windows 与 macOS 共用）**。强档独立配置，4 池/5 槽，顺序为 Qoder 国际 Qwen4-Max → Claude Code → ZCode GLM-5.4 → Codex CLI GPT-6 Luna，全天可派。中档与弱档共用 7 池/9 槽，顺序为 OpenCode DeepSeek → Cursor auto → CodeBuddy GLM → Claude Code → ZCode GLM-5.3-Flash → Qoder CN Qwen-3.8-Max → Qoder CN DeepSeek-Flash。中档直接沿用弱档候选、层序与容量，全天可派。弱档按北京时间，Claude Code 在工作日 09:00–12:00 和 14:00–18:00 暂停新派，Qoder CN Qwen-3.8-Max 仅 22:00（含）至次日 08:00（不含）可新派。Qwen-3.8-Max 在中档和弱档共用 1 槽，国内物理容量为 17 槽。Windows 和 macOS 的派工入口与浮窗统一读取 `scripts/dispatch_mode.py`，在各自主机保存当前档位。
 
 **模型名称**。强档使用精确池键 `qoder:Qwen4-Max` 和 `zcode:GLM-5.4`。旧池键 `qoder:Qwen4-Max-Preview` 和 `zcode:GLM-5.3` 用于历史在途的识别与结算。
 
@@ -30,11 +30,13 @@ macOS 版沿用同一共享派发数据库。标题栏省去右上角关闭叉�
 一个小巧的 Windows/macOS 桌面浮窗，实时只读显示各牛马（跨对话调度池）的工作状态。
 **纯标准库 + 本机已有 Python/Tk，无任何新依赖；不新增服务/HTTP/API，不查余额，不调度、
 不派工、不杀进程、不改共享库一个字节。** 默认是精简小卡片，只列有真实运行 attempt 的模型行；
-单击标题栏展开**当前快照可见行**。强档显示 3 个候选池，中档和弱档各显示 7 个候选池；
+单击标题栏展开**当前快照可见行**。强档显示 4 个候选池，中档和弱档各显示 7 个候选池；
 行定义总计 14 行（含 Sonus、Qwen4、CodeBuddy 两模型、OpenCode、Cursor、两区 Flash 与 ZCode 两档等），可见行按当前档过滤。被本档排除且无真实 reserved/running/unknown 在途的池整行隐藏；有真实在途时
 整行保留并标「本档不参与」，直到真实终态。Sonus 全档不新派，空闲整行隐藏，遗留在途仅按真实
 状态显示；`opencode-go:hungerg-free`、`qoder:HungerG`、`qodercn:HungerG` 只保留 0 容量历史识别，不作活动行。鼠标 Enter/Leave 与跨控件移动
 对展开状态零副作用，也没有 200ms 自动收回；完整点击语义见「窗口操作与点击展开/收起」。
+
+弱档的 Claude 与 Qoder CN Qwen-3.8-Max 在各自行显示北京时间时段，开放时仍可见。中档全天开放。
 
 ## 最简单启动
 

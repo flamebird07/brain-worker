@@ -371,9 +371,8 @@ class MainForceRotationTests(_PoolBase):
             self.reserve_exec('c0', 'claude', 'deepseek-flash', 'claude')
             self.reserve_exec('c1', 'claude', 'deepseek-flash', 'claude')
             r3 = self.select('t3', 'qoder', dp.QMAX_MODEL)
-            # medium 主力全满且两 Flash 兜底不在该档 → mode_excluded（绝不跨档兜底）。
-            self.assertFalse(r3.get('allowed'), r3)
-            self.assertRejected(r3, 'mode_excluded')
+            self.assertRouting(r3, dp.CODEX_POOL_KEY)
+            self.assertFalse(r3.get('sent', True))
         # weak 档（BW-HUNGERG-REMOVE-20261201）：层1 opencode:deepseek-free 是队首；
         # AUTO 请求它即真实 claim。
         r4 = self.select('t4w', 'opencode', dp.OPENCODE_DEEPSEEK_MODEL)
@@ -634,7 +633,7 @@ class ConsumeForEntryTests(_PoolBase):
                                         workspace=str(self._ws_for('new')),
                                         prompt_sha256='p', wrapper_pid=4321,
                                         wrapper_created='w1', now=T0)
-        self.assertRejected(over, 'capacity_full')
+        self.assertRouting(over, dp.CODEX_POOL_KEY)
         # 防重断言用在途的 fq（qoder Qwen4-Max，fill 的第三个 token）。
         dup = dp.consume_for_entry(self.store, task_id='fq', runtime='qoder',
                                    model=dp.QMAX_MODEL, workspace=str(self._ws_for('fq')),

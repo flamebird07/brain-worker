@@ -41,7 +41,7 @@ import dispatch_mode as dmode  # noqa: E402  手动三档（strong/medium/weak�
 SELECTION_MODES = ('auto', 'fixed', 'executor', 'temporary_fallback')
 USER_DIRECT_SELECTION_FIELD = 'user_direct_selection'
 EXECUTORS = ('auto', 'qoder', 'zcode', dp.CN_RUNTIME, 'claude', dp.CODEBUDDY_RUNTIME,
-             dp.OPENCODE_RUNTIME, dp.CURSOR_RUNTIME)
+             dp.OPENCODE_RUNTIME, dp.CURSOR_RUNTIME, dp.CODEX_RUNTIME)
 TERMINAL_PREVIOUS_STATES = ('finished', 'start_failed', 'cancelled', 'reconciled_exit',
                             'native_failed', 'failed')
 BLOCKING_PREVIOUS_STATES = ('reserved', 'running', 'unknown', 'executing',
@@ -337,7 +337,7 @@ def _permission_incompatibility_details(filters, requirements):
 def _filter_candidates(conn, allowed, zcode_blocked, now, requirements=None,
                        controlled_file_ok=False, round_failed=None,
                        codebuddy_glm_allowed=False, entry_missing=None, mode=None,
-                       explicit_codex=False):
+                       domestic_full=False):
     """逐候选只读过滤，返回 (通过集合, {pk: 拒绝原因})。
     未授权/权限能力/本轮已试/时段/容量 分开记录。
     `permission_incompatible`（能力冲突）与 `not_authorized`（不在授权集合）分别为可辨
@@ -374,12 +374,11 @@ def _filter_candidates(conn, allowed, zcode_blocked, now, requirements=None,
             continue
         # BW-MANUAL-THREE-MODE-20261023：档位硬策略先于权限/时段/容量——本档排除的池一律
         # `mode_excluded`（绝不是 not_authorized，也不是 window_closed）。
-        if pk == dp.CODEX_POOL_KEY:
-            if not explicit_codex:
-                filters[pk] = 'explicit_selection_required'
-                continue
-        elif pk not in mode_allowed:
+        if pk not in mode_allowed:
             filters[pk] = dp.MODE_EXCLUDED
+            continue
+        if domestic_full and pk != dp.CODEX_POOL_KEY:
+            filters[pk] = 'domestic_total_full'
             continue
         if _permission_incompatible(pk, requirements, controlled_file_ok):
             filters[pk] = 'permission_incompatible'
@@ -422,8 +421,6 @@ def _per_candidate_view(allowed, filters, mode=None):
             view[pk] = dp.MODE_EXCLUDED
         else:
             view[pk] = filters.get(pk, 'eligible')
-    if dp.CODEX_POOL_KEY in aset:
-        view[dp.CODEX_POOL_KEY] = filters.get(dp.CODEX_POOL_KEY, 'eligible')
     if dp.OPENCODE_GLM_POOL_KEY in aset:
         view[dp.OPENCODE_GLM_POOL_KEY] = 'retired_pool'
     return view
@@ -887,7 +884,11 @@ def plan_stage_selection(authorization, *, previous=None, store_path=None, quota
         explicit_codex = (eff_mode == 'fixed'
                           and eff_auth.get('runtime') == dp.CODEX_RUNTIME
                           and eff_auth.get('model') == dp.CODEX_MODEL)
-        if not explicit_codex and dp._domestic_active(conn) >= dp.DOMESTIC_TOTAL_CAPACITY:
+        domestic_full = dp._domestic_active(conn) >= dp.DOMESTIC_TOTAL_CAPACITY
+        codex_authorized = (dispatch_mode == 'strong' and dp.CODEX_POOL_KEY in eff_allowed
+                            and (explicit_codex or eff_mode == 'auto'
+                                 or eff_mode == 'executor' and eff_auth.get('executor') == dp.CODEX_RUNTIME))
+        if domestic_full and not codex_authorized:
             return _refuse('domestic_total_full')
 
         # executor 限定用 dp._scope_allowed_candidates 给出的本地区集合交集，绝不跨区。
@@ -916,7 +917,7 @@ def plan_stage_selection(authorization, *, previous=None, store_path=None, quota
                                              codebuddy_glm_allowed=glm_allowed,
                                              entry_missing=set(entry_missing),
                                              mode=dispatch_mode,
-                                             explicit_codex=explicit_codex)
+                                             domestic_full=domestic_full)
         receipt['candidate_filters'] = _per_candidate_view(eff_allowed, filters,
                                                            dispatch_mode)
         eligible_rows = []

@@ -179,10 +179,10 @@ class TestModuleDiscipline(_WidgetBase):
                        if r['pool_key'] != dp.LUNA_KEY]
         self.assertNotIn(dp.SONUS_POOL_KEY, [r['pool_key'] for r in strong_rows])
         self.assertEqual([r['pool_key'] for r in strong_rows], [
-            dp.QMAX_POOL_KEY, dp.CLAUDE_POOL_KEY, dp.ZCODE_POOL_KEY])
+            dp.QMAX_POOL_KEY, dp.CLAUDE_POOL_KEY, dp.ZCODE_POOL_KEY, dp.CODEX_POOL_KEY])
         strong_prios = [r['priority'] for r in strong_rows]
         self.assertEqual(strong_prios, sorted(strong_prios), strong_prios)
-        self.assertEqual(strong_prios, [1, 2, 3])
+        self.assertEqual(strong_prios, [1, 2, 3, 4])
         # 弱档 7 池按层序（层内平票按静态行序）。
         weak_prios = [dp.POOL_PRIORITY[pk] for pk in dm.WEAK_POOL_KEYS]
         self.assertEqual(weak_prios, sorted(weak_prios), weak_prios)
@@ -231,10 +231,9 @@ class TestModuleDiscipline(_WidgetBase):
             self.assertNotIn('共用', note)
             # OpenCode Go 行已删除；任何行注释都不得再写「最高优先」。
             self.assertNotIn('最高优先', note)
-        # Claude 行文案明确「全天 / 无时段门」，不得再写"空闲时段门"。
+        # Claude 时间提示由当前档位生成，固定行文案只记录容量。
         notes = dict((pk, note) for pk, _label, note in wsw.ROW_DEFS)
-        self.assertIn('全天', notes[dp.CLAUDE_POOL_KEY])
-        self.assertIn('无时段门', notes[dp.CLAUDE_POOL_KEY])
+        self.assertIn('2 槽', notes[dp.CLAUDE_POOL_KEY])
         self.assertNotIn('空闲时段门', notes[dp.CLAUDE_POOL_KEY])
         self.assertIn('全天', notes[dp.QMAX_POOL_KEY])
 
@@ -477,6 +476,7 @@ class TestSnapshotStates(_WidgetBase):
             self.assertEqual(row['state'], 'window_closed')
             self.assertTrue(row['window_blocked'])
             self.assertEqual(row['state_label'], wsw.CLAUDE_PEAK_CLOSED_LABEL)
+            self.assertEqual(row['schedule_label'], wsw.WEAK_SCHEDULE_LABELS[dp.CLAUDE_POOL_KEY])
         with dispatch_mode('medium'):
             snap = self._snap(now=PEAK, probe=probe)
             self.assertFalse(self._row(snap, dp.CN_CUSTOM_MAX_POOL_KEY)['window_blocked'])
@@ -533,7 +533,8 @@ class TestModeExcludedRowVisibility(_WidgetBase):
     该可见性规则（空闲整行隐藏、遗留在途整行保留并标「本档不参与」）。过滤只影响 rows：
     汇总计数、容量、activity 签名语义全部不变。"""
 
-    NARROW = frozenset((dp.ZCODE_POOL_KEY, dp.CLAUDE_POOL_KEY, dp.QMAX_POOL_KEY))
+    NARROW = frozenset((dp.ZCODE_POOL_KEY, dp.CLAUDE_POOL_KEY, dp.QMAX_POOL_KEY,
+                        dp.CODEX_POOL_KEY))
     # BW-WEAK-RESTRUCTURE-20261116：弱档专用 zcode:GLM-5.3-Flash 在 strong/medium 也是
     # 排除池（strong/medium 只保留 zcode:GLM-5.4），一并纳入整行隐藏断言。
     EXCLUDED = (dp.CODEBUDDY_POOL_KEY, dp.CODEBUDDY_GLM_POOL_KEY,

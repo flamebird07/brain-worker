@@ -1,11 +1,11 @@
 ---
 name: brain-worker
-description: 主脑负责规划与独立验收，工程执行交已授权外部 Agent。支持 CodeBuddy GLM 当前可派（DeepSeek 仅保留独立 1 槽登记、不新派）、Qoder 国际 Qwen4-Max、Qoder CN 显式自定义模型 Qwen-3.8-Max 与 DeepSeek-Flash、Claude/deepseek-flash、OpenCode/deepseek-v4.1-flash-free、ZCode/GLM-5.4 与 GLM-5.3-Flash、Cursor CLI/auto、Codex CLI/gpt-6.2-sol（显式认领）；HungerG（opencode-go:hungerg-free、qoder:HungerG、qodercn:HungerG）均为 0 容量 retired 历史键，Sonus 全档去除新派，Luna 已删除并强制禁用。手动三档 strong/medium/weak 共享派发策略（默认 weak，仅影响新派发）；常态可新派 strong/medium/weak 分别为 3/7/7 池、4/9/9 槽，国内物理总容量 17，ALL_POOL_KEYS 12 池容量和 16。weak 按优先级推进（OpenCode DeepSeek > Cursor auto > CodeBuddy GLM > Claude > ZCode GLM-5.3-Flash > Qoder CN Qwen-3.8-Max > Qoder CN DeepSeek-Flash），弱档 Claude 有工作日高峰门，Qoder CN Qwen-3.8-Max 仅上海时区 22:00（含）至次日 08:00（不含）可新派，其它 weak 池不受该时段门。Qoder CN 缺少 --model 或请求 HungerG 均零 Popen 拒绝且不静默替换。精确模型、优先级、时段、30分钟限额展示/重派规则、权限边界与收尾要求以正文和 references 为准。
+description: 主脑负责规划与独立验收，工程执行交已授权外部 Agent。支持 CodeBuddy GLM 当前可派（DeepSeek 仅保留独立 1 槽登记、不新派）、Qoder 国际 Qwen4-Max、Qoder CN 显式自定义模型 Qwen-3.8-Max 与 DeepSeek-Flash、Claude/deepseek-flash、OpenCode/deepseek-v4.1-flash-free、ZCode/GLM-5.4 与 GLM-5.3-Flash、Cursor CLI/auto、Codex CLI/gpt-6-luna（强档末位，独立 1 槽）；HungerG（opencode-go:hungerg-free、qoder:HungerG、qodercn:HungerG）均为 0 容量 retired 历史键，Sonus 全档去除新派，Luna 已删除并强制禁用。手动三档 strong/medium/weak 共享派发策略（默认 weak，仅影响新派发）；常态可新派 strong/medium/weak 分别为 4/7/7 池、5/9/9 槽，国内物理总容量 17，ALL_POOL_KEYS 12 池容量和 16。weak 按优先级推进（OpenCode DeepSeek > Cursor auto > CodeBuddy GLM > Claude > ZCode GLM-5.3-Flash > Qoder CN Qwen-3.8-Max > Qoder CN DeepSeek-Flash），弱档 Claude 有工作日高峰门，Qoder CN Qwen-3.8-Max 仅上海时区 22:00（含）至次日 08:00（不含）可新派，其它 weak 池不受该时段门。Qoder CN 缺少 --model 或请求 HungerG 均零 Popen 拒绝且不静默替换。精确模型、优先级、时段、30分钟限额展示/重派规则、权限边界与收尾要求以正文和 references 为准。
 ---
 
-**Codex CLI 执行端**：显式授权 `codex:gpt-6.2-sol` 时，经共享容量门认领独立 1 槽，由 `scripts/codex_direct.py` 启动。三档 AUTO 与国内 17 槽按下述策略运行。该入口每次只启动一个会话。见 [Codex 直连](references/codex-direct.md)。
+**Codex CLI 执行端**在强档排最后，经 `scripts/codex_direct.py` 和共享容量门使用 `codex:gpt-6-luna` 独立 1 槽。旧 `codex:gpt-6.2-sol` 只做历史结算，遗留在途占同一槽。原生 Luna 救援仍禁用。见 [Codex 直连](references/codex-direct.md)。
 
-**2026-12-04 派工策略（Windows 与 macOS 共用）**。强档独立配置，3 池/4 槽，顺序为 Qoder 国际 Qwen4-Max → Claude Code → ZCode GLM-5.4，全天可派。中档与弱档共用 7 池/9 槽，顺序为 OpenCode DeepSeek → Cursor auto → CodeBuddy GLM → Claude Code → ZCode GLM-5.3-Flash → Qoder CN Qwen-3.8-Max → Qoder CN DeepSeek-Flash。中档直接沿用弱档候选、层序与容量，全天可派。弱档按北京时间，Claude Code 在工作日 09:00–12:00 和 14:00–18:00 暂停新派，Qoder CN Qwen-3.8-Max 仅 22:00（含）至次日 08:00（不含）可新派。Qwen-3.8-Max 在中档和弱档共用 1 槽，国内物理容量为 17 槽。Windows 和 macOS 的派工入口与浮窗统一读取 `scripts/dispatch_mode.py`，在各自主机保存当前档位。
+**2026-12-04 派工策略（Windows 与 macOS 共用）**。强档独立配置，4 池/5 槽，顺序为 Qoder 国际 Qwen4-Max → Claude Code → ZCode GLM-5.4 → Codex CLI GPT-6 Luna，全天可派。中档与弱档共用 7 池/9 槽，顺序为 OpenCode DeepSeek → Cursor auto → CodeBuddy GLM → Claude Code → ZCode GLM-5.3-Flash → Qoder CN Qwen-3.8-Max → Qoder CN DeepSeek-Flash。中档直接沿用弱档候选、层序与容量，全天可派。弱档按北京时间，Claude Code 在工作日 09:00–12:00 和 14:00–18:00 暂停新派，Qoder CN Qwen-3.8-Max 仅 22:00（含）至次日 08:00（不含）可新派。Qwen-3.8-Max 在中档和弱档共用 1 槽，国内物理容量为 17 槽。Windows 和 macOS 的派工入口与浮窗统一读取 `scripts/dispatch_mode.py`，在各自主机保存当前档位。
 
 **模型名称**。强档使用精确池键 `qoder:Qwen4-Max` 和 `zcode:GLM-5.4`。旧池键 `qoder:Qwen4-Max-Preview` 和 `zcode:GLM-5.3` 用于历史在途的识别与结算。
 
@@ -51,7 +51,7 @@ description: 主脑负责规划与独立验收，工程执行交已授权外部 
 手动三档共享派发（BW-MANUAL-THREE-MODE-DOCS-20261023，结合 2026-10-28 精确禁用）：
 
 - 档位是**全宿主共享的手动三档**：strong（强）／medium（中）／weak（弱），**默认 weak**。唯一策略来源是 `scripts/dispatch_mode.py`（档位持久化在 `~/.brain-worker/dispatch-mode.json`，可用 `BRAIN_WORKER_DISPATCH_MODE_FILE` 覆盖；`dispatch_pool`/`stage_selection`/浮窗消费同一份，每次裁决现读、绝不缓存）。浮窗手动切换后原子保存，**只影响之后的新派发**：在途 attempt（reserved/running/unknown）绝不追杀、不假释放、不改派，按原状态自然结束。缺文件/畸形 JSON/非法值/不可读一律**安全回落 weak** 并如实回报来源与错误短码；Claude 时段门依赖 `deepseek_offpeak` 加载/运行异常一律 **fail-closed**（当作窗口关闭），绝不 fail-open。单次 reserve/select-and-claim/consume/claim-due 事务内档位只读一次，切档不会令同一事务前后不一致。
-- **strong（强档）**独立维护，使用 `qoder:Qwen4-Max`、`claude:deepseek-flash`、`zcode:GLM-5.4`，按此顺序派工，全天开放。
+- **strong（强档）**独立维护，使用 `qoder:Qwen4-Max`、`claude:deepseek-flash`、`zcode:GLM-5.4`、`codex:gpt-6-luna`，按此顺序派工，全天开放。
 - **medium（中档）**直接读取弱档的候选、层序和容量。以后修改弱档时自动生效，唯一差别是中档全天开放。
 - **weak（弱档，默认）**使用本文件顶部的共享七池队列。Claude Code 与 Qoder CN Qwen-3.8-Max 在弱档按北京时间应用时段门。
 - 强档的候选筛选应用既有精确池额度短窗。中档和弱档共用队列，规划按候选优先级，已预留票据消费继续执行既有精确池守卫。

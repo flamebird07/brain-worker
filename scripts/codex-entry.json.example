@@ -1,4 +1,4 @@
 {
   "executable": "/opt/homebrew/bin/codex",
-  "model": "gpt-6.2-sol"
+  "model": "gpt-6-luna"
 }

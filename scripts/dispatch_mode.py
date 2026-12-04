@@ -8,7 +8,7 @@ BW-MANUAL-THREE-MODE-20261023（用户明确指令，当前权威）：
 - 缺文件 / 畸形 / 读失败一律**安全回落 weak**，并把真实来源与读取错误如实回报（
   `source` / `error`），绝不把错误冒充成用户选过的 strong/medium。
 
-2026-12-04：强档独立为国际 Qwen4-Max > Claude > ZCode GLM-5.4（3 池/4 槽）。
+2026-12-04：强档独立为国际 Qwen4-Max > Claude > ZCode GLM-5.4 > Codex GPT-6 Luna（4 池/5 槽）。
 中档和弱档共用 7 池/9 槽及同一优先级。仅弱档应用 Claude 工作日高峰门和
 CN Qwen-3.8-Max 夜间门。Windows 与 macOS 共用本模块；国内物理容量为 17。
 HungerG 三键、国际旧 Qwen4-Max-Preview、CN 旧 Qwen4-Max-Preview 和 ZCode 旧 GLM-5.3
@@ -77,7 +77,7 @@ DEFAULT_MODE = 'weak'
 MODE_ENV_VAR = 'BRAIN_WORKER_DISPATCH_MODE_FILE'
 MODE_LABELS = {'strong': '强', 'medium': '中', 'weak': '弱'}
 MODE_NOTES = {
-    'strong': '强档 · Qoder 国际 Qwen4-Max／Claude／ZCode · 全部无时段门',
+    'strong': '强档 · Qoder 国际 Qwen4-Max／Claude／ZCode／Codex Luna · 全部无时段门',
     'medium': '中档 · 与弱档同序 · 全部无时段门',
     'weak': '弱档 · Cursor CLI 第二 · Claude 工作日高峰门 · Qwen-3.8-Max 仅上海夜间',
 }
@@ -85,7 +85,7 @@ MODE_NOTES = {
 _SHARED_SCOPE_TEXT = ('OpenCode DeepSeek／Cursor CLI auto／CodeBuddy GLM／Claude／'
                       'ZCode GLM-5.3-Flash／Qoder CN Qwen-3.8-Max／Qoder CN DeepSeek-Flash')
 MODE_SCOPE_TEXT = {
-    'strong': 'Qoder 国际 Qwen4-Max／Claude／ZCode（3 池）',
+    'strong': 'Qoder 国际 Qwen4-Max／Claude／ZCode／Codex Luna（4 池）',
     'medium': _SHARED_SCOPE_TEXT,
     'weak': _SHARED_SCOPE_TEXT,
 }
@@ -121,6 +121,9 @@ OPENCODE_DEEPSEEK_POOL_KEY = 'opencode:deepseek-v4.1-flash-free'
 CURSOR_RUNTIME = 'cursor'
 CURSOR_MODEL = 'auto'
 CURSOR_POOL_KEY = f'{CURSOR_RUNTIME}:{CURSOR_MODEL}'
+CODEX_RUNTIME = 'codex'
+CODEX_MODEL = 'gpt-6-luna'
+CODEX_POOL_KEY = f'{CODEX_RUNTIME}:{CODEX_MODEL}'
 # BW-HUNGERG-REMOVE-20261201：OpenCode Go／HungerG Free 已退出档位，仅保留历史键识别。
 OPENCODE_GO_POOL_KEY = 'opencode-go:hungerg-free'
 QFLASH_INTL_POOL_KEY = 'qoder:Qwen3.8-Flash'
@@ -141,15 +144,15 @@ SONUS_TEMP_DISABLED = True
 
 # 国际与 CN Max 使用不同的池键。时段门按档位在下方单独定义。
 MAX_POOL_KEYS = (QMAX_CN_CUSTOM_POOL_KEY, QMAX_INTL_POOL_KEY)
-# 强档独立三池；登记的 Sonus 由全档禁用开关过滤。
+# 强档主力三池与末位 Codex；登记的 Sonus 由全档禁用开关过滤。
 NARROW_POOL_KEYS = (ZCODE_POOL_KEY, CLAUDE_POOL_KEY,
                     QMAX_INTL_POOL_KEY)
 # strong 的登记集合 = Sonus + 原三池；Sonus 当前由 SONUS_TEMP_DISABLED 硬过滤。
-STRONG_POOL_KEYS = (SONUS_POOL_KEY,) + NARROW_POOL_KEYS
-# strong 专属、medium/weak 排除的池（当前只有 Sonus）。供一致性自检与浮窗「本档不参与」
+STRONG_POOL_KEYS = (SONUS_POOL_KEY,) + NARROW_POOL_KEYS + (CODEX_POOL_KEY,)
+# 强档专属登记，包含停用的 Sonus 和末位 Codex。供一致性自检与浮窗「本档不参与」
 # 判定使用；这些池必须在 dispatch_pool.CAPACITY 里真实登记（tests/test_dispatch_mode.py
 # 断言），否则就是键名漂移。
-STRONG_ONLY_POOL_KEYS = (SONUS_POOL_KEY,)
+STRONG_ONLY_POOL_KEYS = (SONUS_POOL_KEY, CODEX_POOL_KEY)
 # weak 的完整可派集合：Qoder CN 两池整体置尾，CN 内部 Qwen Max > DeepSeek。
 # Claude 与 CN Qwen Max 仅在弱档应用时段门。
 # BW-HUNGERG-REMOVE-20261201：不再含任何 HungerG 池。
@@ -177,6 +180,7 @@ STRONG_PRIORITY = {
     QMAX_INTL_POOL_KEY: 1,
     CLAUDE_POOL_KEY: 2,
     ZCODE_POOL_KEY: 3,
+    CODEX_POOL_KEY: 4,
 }
 # Qoder CN 两池固定为 weak 尾部；Qwen Max 白天由时段门跳过。
 WEAK_PRIORITY = {

@@ -230,7 +230,7 @@ class SameOrderAndGuardsTests(_Base):
         self.assertEqual(sum(dp.capacity_for(k) for k in dm.ALL_POOL_KEYS), 16)
         self.assertEqual(sum(dp.capacity_for(k)
                              for k in dm.allowed_pools_for_mode('weak')), 9)
-        for mode, count, slots in (('strong', 3, 4), ('medium', 7, 9), ('weak', 7, 9)):
+        for mode, count, slots in (('strong', 4, 5), ('medium', 7, 9), ('weak', 7, 9)):
             pools = dm.allowed_pools_for_mode(mode)
             self.assertEqual((len(pools), sum(dp.capacity_for(pk) for pk in pools)),
                              (count, slots), mode)

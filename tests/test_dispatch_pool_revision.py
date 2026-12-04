@@ -214,14 +214,13 @@ class TestUnifiedPolicy(TempStoreMixin, unittest.TestCase):
                          dp.DOMESTIC_TOTAL_CAPACITY)
         self.assertEqual(dp.status(self.store, now=T0)['domestic']['active'], 17)
         with dispatch_mode('strong'):
-            # 全部槽已满 → 再一个 AUTO 现役国内组合 capacity_full 且 domestic_full
-            # （物理总守卫 18 先于一切候选选择）；点名 ZCode（容量 1 已占满）同样
-            # capacity_full，绝不冒充其它理由。
+            # 国内满时 AUTO 仍可路由到独立 Codex 槽。点名已满的 ZCode 仍拒绝。
             out = dp.select_and_claim(self.store, task_id='t9', runtime='qoder',
                                       model='Qwen4-Max', workspace='C:/w/t9',
                                       prompt_sha256='9' * 64, now=T0, _preclaim=False)
             self.assertFalse(out['allowed'], out)
-            self.assertEqual(out['reason'], 'capacity_full', out)
+            self.assertEqual(out['reason'], 'routing_required', out)
+            self.assertEqual(out['selected']['pool_key'], dp.CODEX_POOL_KEY)
             self.assertTrue(out['domestic_full'], out)
             zfull = dp.select_and_claim(self.store, task_id='t10', runtime='zcode',
                                         model='GLM-5.4', workspace='C:/w/t10',

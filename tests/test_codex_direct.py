@@ -39,9 +39,9 @@ class CodexDirectTests(unittest.TestCase):
                           prompt_sha256=pc.sha256_hex(self.prompt.read_bytes()),
                           runtime=dp.CODEX_RUNTIME, model=dp.CODEX_MODEL)
         self.enterContext(patch.dict(os.environ, {'BRAIN_WORKER_QUOTA_STORE': str(self.quota)}))
-        self.enterContext(dispatch_mode('weak'))
-        with contextlib.closing(dp.connect(self.store)):
-            pass
+        self.enterContext(dispatch_mode('strong'))
+        with contextlib.closing(dp.connect(self.store)) as conn:
+            dp._rotation_row(conn)
 
     def reserve(self, **overrides):
         return dp.reserve(self.store, executor='codex', **(self.facts | overrides))
@@ -52,32 +52,41 @@ class CodexDirectTests(unittest.TestCase):
             'stage': 'S1', 'task_id': 'COD-1', 'model': cd.MODEL, 'dispatch_store': self.store,
         } | overrides))
 
-    def test_exact_pool_is_independent_and_claimable_across_modes(self):
-        for mode, pools, slots in (('strong', 3, 4), ('medium', 7, 9), ('weak', 7, 9)):
+    def test_exact_pool_has_one_independent_slot_in_strong_only(self):
+        for mode in ('medium', 'weak'):
             with self.subTest(mode=mode), dispatch_mode(mode):
-                allowed = dm.allowed_pools_for_mode(mode)
-                self.assertNotIn(dp.CODEX_POOL_KEY, allowed)
-                self.assertEqual((len(allowed), sum(dp.capacity_for(k) for k in allowed)),
-                                 (pools, slots))
-                claim = self.reserve()
-                self.assertTrue(claim['allowed'], claim)
-                snapshot = dp.status(self.store)
-                self.assertEqual(snapshot['pools'][dp.CODEX_POOL_KEY],
-                                 {'capacity': 1, 'active': 1, 'free': 0})
-                self.assertEqual(snapshot['domestic']['capacity'], 17)
-                self.assertEqual(snapshot['domestic']['active'], 0)
-                denied = self.reserve(task_id='COD-2', workspace=str(self.other))
-                self.assertEqual(denied['reason'], 'capacity_full')
-                self.assertFalse(denied['routing_required'])
-                dp.finish(self.store, claim['token'], terminal='cancelled')
+                self.assertNotIn(dp.CODEX_POOL_KEY, dm.allowed_pools_for_mode(mode))
+                self.assertEqual(self.reserve()['reason'], dp.MODE_EXCLUDED)
+        self.assertEqual(dm.priority_for_pool(dp.CODEX_POOL_KEY, 'strong'), 4)
+        claim = self.reserve()
+        self.assertTrue(claim['allowed'], claim)
+        snapshot = dp.status(self.store)
+        self.assertEqual(snapshot['pools'][dp.CODEX_POOL_KEY],
+                         {'capacity': 1, 'active': 1, 'free': 0})
+        self.assertEqual(snapshot['domestic']['active'], 0)
+        denied = self.reserve(task_id='COD-2', workspace=str(self.other))
+        self.assertEqual(denied['reason'], 'capacity_full')
 
-    def test_select_and_claim_explicit_only_and_unknown_fail_closed(self):
+    def test_legacy_sol_child_occupies_slot_until_settled(self):
+        with contextlib.closing(dp.connect(self.store)) as conn:
+            legacy = dp._insert_claim(
+                conn, task_id='previous', stage='S1', chat_id=None,
+                prompt_sha256=self.facts['prompt_sha256'], workspace=str(self.other),
+                runtime='codex', model='gpt-6.2-sol', pk=dp.LEGACY_CODEX_POOL_KEY,
+                token=None, now=dp.utcnow(), origin='test_history')
+            conn.execute('UPDATE attempts SET child_pid=? WHERE token=?', (os.getpid(), legacy))
+        self.assertEqual(self.reserve()['reason'], 'capacity_full')
+        snap = dp.status(self.store)
+        self.assertEqual(snap['pools'][dp.CODEX_POOL_KEY]['free'], 0)
+        self.assertEqual(snap['domestic']['active'], 0)
+        self.assertEqual(wsw.read_snapshot(self.store)['codex_active'], 1)
+
+    def test_select_and_claim_mode_exclusion_and_unknown_fail_closed(self):
         for mode in ('strong', 'medium', 'weak'):
             with self.subTest(mode=mode), dispatch_mode(mode):
                 for api in (dp.reserve, dp.select_and_claim):
                     for runtime, model, executor, reason in (
-                        ('codex', cd.MODEL, 'auto', 'executor_conflict'),
-                        ('codex', 'gpt-6-luna', 'codex', 'unknown_pool'),
+                        ('codex', 'gpt-6.2-sol', 'codex', 'unknown_pool'),
                         ('codex', 'typo', 'auto', 'unknown_pool'),
                         ('luna', 'native', 'codex', 'luna_disabled'),
                         ('unregistered', 'unknown', 'auto', 'unknown_pool'),
@@ -87,24 +96,27 @@ class CodexDirectTests(unittest.TestCase):
                         }))
                         self.assertEqual(result['reason'], reason, result)
                 claim = dp.select_and_claim(self.store, executor='codex', **self.facts)
-                self.assertTrue(claim['allowed'], claim)
-                dp.finish(self.store, claim['token'], terminal='cancelled')
+                if mode == 'strong':
+                    self.assertTrue(claim['allowed'], claim)
+                    dp.finish(self.store, claim['token'], terminal='cancelled')
+                else:
+                    self.assertEqual(claim['reason'], dp.MODE_EXCLUDED)
 
-    def test_fixed_stage_can_claim_with_domestic_budget_full_and_auto_cannot(self):
+    def test_auto_stage_uses_codex_last_even_with_domestic_budget_full(self):
         auth = {
-            'selection_mode': 'auto', 'quote': '用 Codex gpt-6.2-sol',
+            'selection_mode': 'auto', 'quote': '授权强档四个模型',
             'authorization_scope': {'task_id': 'COD-1', 'stage': 'S1'},
-            'allowed_candidates': [dp.CODEX_POOL_KEY],
+            'allowed_candidates': list(dm.allowed_pools_for_mode('strong')),
         }
         args = dict(store_path=self.store, quota_store=self.quota, task_id='COD-1',
                     stage='S1', workspace=str(self.workspace))
         with patch.object(erp, 'probe_runtime', return_value=erp.PRESENT):
             preview = ss.plan_stage_selection(auth, **args)
-            self.assertIsNone(preview['selected'])
-            self.assertEqual(preview['candidate_filters'][dp.CODEX_POOL_KEY],
-                             'explicit_selection_required')
-            auth.update(selection_mode='fixed', user_direct_selection=True,
-                        runtime='codex', model=cd.MODEL)
+            self.assertIsNotNone(preview['selected'], preview)
+            self.assertEqual(preview['selected']['pool_key'], dp.QMAX_POOL_KEY, preview)
+            with dispatch_mode('weak'):
+                weak = ss.plan_stage_selection(auth, **args)
+            self.assertEqual(weak['candidate_filters'][dp.CODEX_POOL_KEY], dp.MODE_EXCLUDED)
             with contextlib.closing(dp.connect(self.store)) as conn, conn:
                 for i in range(dp.DOMESTIC_TOTAL_CAPACITY):
                     dp._insert_claim(conn, task_id=f'legacy-{i}', stage='S1', chat_id=None,
@@ -121,7 +133,7 @@ class CodexDirectTests(unittest.TestCase):
         claim = self.reserve()
         token = claim['token']
         for facts in (self.facts | {'prompt_sha256': 'wrong'},
-                      self.facts | {'model': 'gpt-6-luna'}):
+                      self.facts | {'model': 'gpt-6.2-sol'}):
             result = dp.consume_for_entry(self.store, claim_token=token, executor='codex', **facts)
             self.assertEqual(result['reason'], 'claim_invalid')
         other = dp.reserve(self.store, executor='auto', **(self.facts | {
@@ -137,25 +149,32 @@ class CodexDirectTests(unittest.TestCase):
 
     def test_widget_preserves_domestic_count_and_idle_protection(self):
         self.reserve()
-        snap = wsw.read_snapshot(self.store)
-        row = next(r for r in snap['rows'] if r['pool_key'] == dp.CODEX_POOL_KEY)
-        self.assertEqual(row['state'], 'reserved')
-        self.assertEqual(snap['codex_active'], 1)
-        self.assertEqual(snap['domestic_active'], 0)
-        self.assertEqual(snap['retired_active'], 0)
-        self.assertEqual(wsw.IdleShutdownController()._classify(snap)[0], 'busy')
+        for mode in dm.MODES:
+            with self.subTest(mode=mode), dispatch_mode(mode):
+                snap = wsw.read_snapshot(self.store)
+                rows = [r for r in snap['rows'] if r['pool_key'] == dp.CODEX_POOL_KEY]
+                if mode == 'strong':
+                    self.assertEqual(len(rows), 1)
+                    self.assertEqual(rows[0]['state'], 'reserved')
+                    self.assertTrue(rows[0]['participates'])
+                else:
+                    self.assertEqual(rows, [])
+                self.assertEqual(snap['codex_active'], 1)
+                self.assertEqual(snap['domestic_active'], 0)
+                self.assertEqual(snap['retired_active'], 0)
+                self.assertEqual(wsw.IdleShutdownController()._classify(snap)[0], 'busy')
 
     def test_wrong_config_or_cli_model_and_missing_cli_have_no_side_effects(self):
         args = ['--workspace', str(self.workspace), '--prompt-file', str(self.prompt),
                 '--output-dir', str(self.out), '--stage', 'S1', '--task-id', 'COD-1',
                 '--dispatch-store', str(self.store)]
         with patch.object(cd, 'load_entry_config') as load, contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(cd.main(args + ['--model', 'gpt-6-luna', '--model', cd.MODEL]), 2)
+            self.assertEqual(cd.main(args + ['--model', 'gpt-6.2-sol', '--model', cd.MODEL]), 2)
             load.assert_not_called()
         with patch.object(cd.subprocess, 'Popen') as launch:
             for result in (
                 self.run_entry(model='GPT-6.2-SOL'),
-                self.run_entry({'executable': sys.executable, 'model': 'gpt-6-luna'}),
+                self.run_entry({'executable': sys.executable, 'model': 'gpt-6.2-sol'}),
                 self.run_entry({'executable': str(self.root / 'missing')}),
                 self.run_entry(timeout_seconds=0),
             ):
@@ -229,7 +248,7 @@ class CodexDirectTests(unittest.TestCase):
         self.assertTrue(result['capacity_release']['released'], result)
 
     def test_model_drift_in_cli_events_fails_even_with_zero_exit(self):
-        events = '{"type":"turn.started","model":"gpt-6-luna"}\n{"type":"turn.completed"}'
+        events = '{"type":"turn.started","model":"gpt-6.2-sol"}\n{"type":"turn.completed"}'
         result = self.run_synthetic(f'print({events!r})')
         self.assertEqual(result['reason'], 'model_mismatch')
         self.assertFalse(result['protocol_success'])

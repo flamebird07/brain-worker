@@ -1,10 +1,10 @@
 """dispatch_pool — brain-worker 跨会话并发容量池与路由（标准库 sqlite3）。
 
 2026-12-04：
-- 强档独立为 Qoder 国际 Qwen4-Max > Claude > ZCode GLM-5.4（3 池/4 槽）。
+- 强档独立为 Qoder 国际 Qwen4-Max > Claude > ZCode GLM-5.4 > Codex GPT-6 Luna（4 池/5 槽）。
 - 中档和弱档共用 7 池/9 槽、层序和容量。仅弱档应用 Claude 工作日高峰门、
   CN Qwen-3.8-Max 夜间门。CN Qwen-3.8-Max 独立 1 槽，国内物理容量 17。
-- Codex 为显式认领的独立槽。旧池记录继续计数与结算，Sonus 与 Luna 保持禁用。
+- Codex 使用强档末位的独立槽。旧池记录继续计数与结算，Sonus 与原生 Luna 保持禁用。
 
 以下历史段落中的池名、容量与层序由 dispatch_mode 当前策略覆盖。
 """
@@ -261,7 +261,9 @@ CURSOR_CAPACITY = MAIN_FORCE_CAPACITY[CURSOR_POOL_KEY]
 # 已退役，仅用于识别历史账本记录及拒绝旧请求。
 OPENCODE_GLM_MODEL = 'glm-5.3-flash-free'
 OPENCODE_GLM_POOL_KEY = f'{OPENCODE_RUNTIME}:{OPENCODE_GLM_MODEL}'
-LEGACY_RETIRED_POOL_KEYS = (OPENCODE_GLM_POOL_KEY, OPENCODE_GO_POOL_KEY, 'zcode:GLM-5.3')
+LEGACY_CODEX_POOL_KEY = 'codex:gpt-6.2-sol'
+LEGACY_RETIRED_POOL_KEYS = (OPENCODE_GLM_POOL_KEY, OPENCODE_GO_POOL_KEY, 'zcode:GLM-5.3',
+                            LEGACY_CODEX_POOL_KEY)
 # 旧 Qwen Max 池键、Qoder 国际 HungerG 与 Qoder CN HungerG 以 0 容量保留历史计数与
 # 结算，不映射到其它模型。国际 Qwen4-Max 已恢复为活跃主力。
 # CN 自定义 Max 在中档全天可派，在弱档仅上海夜间可派。
@@ -279,10 +281,11 @@ DOMESTIC_TOTAL_CAPACITY = (sum(MAIN_FORCE_CAPACITY.values())
 CAPACITY = {}
 CAPACITY.update(MAIN_FORCE_CAPACITY)
 CAPACITY.update(OVERFLOW_CAPACITY)
-# Explicit-only pool. Its slot and attempts are outside the domestic budget.
-CODEX_RUNTIME = 'codex'
-CODEX_MODEL = 'gpt-6.2-sol'
-CODEX_POOL_KEY = f'{CODEX_RUNTIME}:{CODEX_MODEL}'
+# Codex uses its own slot outside the domestic budget.
+CODEX_RUNTIME = dm.CODEX_RUNTIME
+CODEX_MODEL = dm.CODEX_MODEL
+CODEX_POOL_KEY = dm.CODEX_POOL_KEY
+CODEX_SLOT_KEYS = (CODEX_POOL_KEY, LEGACY_CODEX_POOL_KEY)
 CAPACITY[CODEX_POOL_KEY] = 1
 for _rk in LEGACY_RETIRED_POOL_KEYS:
     CAPACITY[_rk] = 0
@@ -325,7 +328,7 @@ CODEBUDDY_GLM_CAPACITY = MAIN_FORCE_CAPACITY[CODEBUDDY_GLM_POOL_KEY]
 # 跨模型共享物理槽。旧同名常量仅保留空元组供既有 import 兼容，任何代码/文案都不得再据此
 # 推导共享容量或跨模型占位互斥。
 CODEBUDDY_SHARED_POOL_KEYS: tuple = ()
-MAIN_FORCE_KEYS = tuple(f'{r}:{m}' for r, m in MAIN_FORCE_POOLS)
+MAIN_FORCE_KEYS = tuple(f'{r}:{m}' for r, m in MAIN_FORCE_POOLS) + (CODEX_POOL_KEY,)
 OVERFLOW_KEYS = tuple(f'{r}:{m}' for r, m in OVERFLOW_POOLS)
 # 兼容既有引用名（CN_KEYS/CN_POOL_KEY 保留为空元组/空串，代码不再据此派工）；
 # CN_MAX_POOL_KEY 仅用于识别旧账本，已 0 容量 retired，绝不可新派。
@@ -857,7 +860,12 @@ def _has_own_capacity(conn, pk) -> bool:
     cap = capacity_for(pk)
     if cap is None:
         return True
-    return _count_active(conn, pk) < cap
+    return _capacity_occupied(conn, pk) < cap
+
+
+def _capacity_occupied(conn, pk) -> int:
+    keys = CODEX_SLOT_KEYS if pk == CODEX_POOL_KEY else (pk,)
+    return sum(_count_active(conn, key) for key in keys)
 
 
 def _count_committed_claude(conn) -> int:
@@ -918,8 +926,8 @@ def _workspace_busy_reject(task_id, pk, row):
 def _domestic_active(conn) -> int:
     """Count domestic attempts, including migration debt from retired pools."""
     row = conn.execute(
-        'SELECT COUNT(*) AS n FROM attempts WHERE pool_key NOT IN (?, ?) AND state IN (%s)'
-        % ','.join('?' * len(ACTIVE_STATES)), (LUNA_KEY, CODEX_POOL_KEY, *ACTIVE_STATES)).fetchone()
+        'SELECT COUNT(*) AS n FROM attempts WHERE pool_key NOT IN (?, ?, ?) AND state IN (%s)'
+        % ','.join('?' * len(ACTIVE_STATES)), (LUNA_KEY, *CODEX_SLOT_KEYS, *ACTIVE_STATES)).fetchone()
     return int(row['n']) if row else 0
 
 
@@ -1104,7 +1112,9 @@ def status(store_path=None, now=None) -> dict:
             # 容量独立计算，不再输出任何 shared_group/shared_capacity/shared_active 字段。
             active = _count_active(conn, pk)
             pools[pk] = {'capacity': cap, 'active': active,
-                         'free': (None if cap is None else max(0, cap - active))}
+                         'free': (None if cap is None else
+                                  max(0, cap - (_capacity_occupied(conn, pk)
+                                                if pk == CODEX_POOL_KEY else active)))}
         for lpk in QUOTA_LIMITABLE_POOLS:
             if lpk in pools:
                 pools[lpk]['limited'] = _main_force_limit_active(conn, lpk)
@@ -1410,9 +1420,12 @@ def _scope_allowed_candidates(scope, zcode_blocked, codebuddy_glm_allowed=False)
     if executor == CURSOR_RUNTIME:
         # 显式 Cursor CLI 入口：只有精确池 cursor:auto，绝不跨到其它池或换模型。
         return [CURSOR_POOL_KEY]
+    if executor == CODEX_RUNTIME:
+        return [CODEX_POOL_KEY]
     # 默认/auto 候选包含当前登记主力与旧 Flash；最终由 dispatch_mode 过滤档位。
+    # Older unscoped domestic tickets do not authorize the Codex slot.
     mains = [k for k in MAIN_FORCE_KEYS
-             if not (k == ZCODE_POOL_KEY and zcode_blocked)]
+             if k != CODEX_POOL_KEY and not (k == ZCODE_POOL_KEY and zcode_blocked)]
     return mains + list(OVERFLOW_KEYS)
 
 
@@ -1449,7 +1462,7 @@ def _select_main_force(conn, requested_pk, now, eligible=None, mode=None):
             continue
         # BW-WORKER-WIDGET-20261018-S3：所有池（含两个 CodeBuddy 模型）都按自身独立
         # 容量与自身在途数判断空位，绝不做跨模型占位互斥。
-        active = _count_active(conn, pk)
+        active = _capacity_occupied(conn, pk)
         if active < cap:
             avail.append((pk, active))
     if not avail:
@@ -1507,7 +1520,7 @@ def _domestic_policy(conn, requested_pk, now, executor='auto', eligible=None,
     已知池一律 mode_excluded，unknown 池一律 unknown_pool，Luna 永不启动。
     仅弱档应用时段门。各池容量、权限、工作区保护与真实额度诊断继续生效。
     国内真实在途达到物理总容量时拒绝国内新派，旧退役池仍计入总量。
-    Codex 只接受显式 executor，使用独立容量。
+    Codex 在强档末位，使用独立容量。
     """
     mode = dm.normalize_mode(mode) if mode is not None else dm.current_mode()
     if requested_pk == LUNA_KEY:
@@ -1515,12 +1528,13 @@ def _domestic_policy(conn, requested_pk, now, executor='auto', eligible=None,
     if requested_pk in LEGACY_RETIRED_POOL_KEYS:
         return 'unknown_pool', None
     if requested_pk == CODEX_POOL_KEY:
-        if executor != CODEX_RUNTIME:
+        if not dm.pool_allowed(requested_pk, mode):
+            return MODE_EXCLUDED, None
+        if executor not in ('auto', CODEX_RUNTIME):
             return 'executor_conflict', None
-        if not _has_own_capacity(conn, requested_pk):
-            return 'full', None
-        return 'claim', requested_pk
-    if requested_pk.startswith(CODEX_RUNTIME + ':'):
+        if executor == CODEX_RUNTIME:
+            return ('claim', requested_pk) if _has_own_capacity(conn, requested_pk) else ('full', None)
+    elif requested_pk.startswith(CODEX_RUNTIME + ':'):
         return 'unknown_pool', None
     if executor == CODEX_RUNTIME:
         return ('executor_conflict' if requested_pk in CAPACITY else 'unknown_pool'), None
@@ -1637,6 +1651,11 @@ def _domestic_policy(conn, requested_pk, now, executor='auto', eligible=None,
             return 'full', None
     # 物理总容量守卫适用于所有国内新派；旧任务按真实终态自然释放。
     if _domestic_active(conn) >= DOMESTIC_TOTAL_CAPACITY:
+        if executor == 'auto' and requested_pk in MAIN_FORCE_KEYS \
+                and dm.pool_allowed(CODEX_POOL_KEY, mode) \
+                and (eligible is None or CODEX_POOL_KEY in eligible) \
+                and _has_own_capacity(conn, CODEX_POOL_KEY):
+            return ('claim' if requested_pk == CODEX_POOL_KEY else 'routing'), CODEX_POOL_KEY
         return 'full', None
     elig = (set(eligible) if eligible is not None
             else {k for k in MAIN_FORCE_KEYS if k in dm.allowed_pools_for_mode(mode)})
@@ -2373,9 +2392,12 @@ def consume_for_entry(store_path=None, *, task_id, runtime, model, workspace,
                 custom_max_legacy_reserved = (row['pool_key'] == CN_CUSTOM_MAX_POOL_KEY
                                               and row['pool_key'] in dm.USER_DISABLED_POOL_KEYS
                                               and row['state'] == 'reserved')
-                if (row['pool_key'] != CODEX_POOL_KEY
-                        and row['pool_key'] not in dm.allowed_pools_for_mode(consume_mode)
+                if (row['pool_key'] not in dm.allowed_pools_for_mode(consume_mode)
                         and not custom_max_legacy_reserved):
+                    if row['pool_key'] in CODEX_SLOT_KEYS and row['child_pid'] is not None:
+                        conn.execute('ROLLBACK')
+                        return _reject(MODE_EXCLUDED, task_id, row['pool_key'],
+                                       ['existing Codex child retained for lifecycle reconciliation'])
                     cur = conn.execute(
                         "UPDATE attempts SET state='start_failed', "
                         "terminal='start_failed', ended_at_utc=? WHERE token=? "
@@ -3500,7 +3522,8 @@ def claim_due(store_path=None, *, task_id, now=None, scope=None,
                 if ticket_round_failed:
                     if allowed is not None:
                         allowed = allowed - ticket_round_failed
-                eligible2 = eligible if allowed is None else (eligible & allowed)
+                eligible2 = (eligible - {CODEX_POOL_KEY} if allowed is None
+                             else eligible & allowed)
                 if ticket_round_failed:
                     eligible2 = eligible2 - ticket_round_failed
                 target, _ = _select_main_force(conn, scope_combo, now, eligible=eligible2,

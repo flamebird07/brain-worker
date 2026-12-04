@@ -1,8 +1,8 @@
 # brain-worker
 
-**Codex CLI 执行端**独立登记 `codex:gpt-6.2-sol` 1 槽，通过显式授权认领。国内三档 AUTO 仍按下列策略运行。见 [Codex 直连](references/codex-direct.md)。
+**Codex CLI 执行端**使用精确模型 `gpt-6-luna`，仅参与强档，排在最后，独立 1 槽。见 [Codex 直连](references/codex-direct.md)。
 
-**2026-12-04 派工策略（Windows 与 macOS 共用）**。强档独立配置，3 池/4 槽，顺序为 Qoder 国际 Qwen4-Max → Claude Code → ZCode GLM-5.4，全天可派。中档与弱档共用 7 池/9 槽，顺序为 OpenCode DeepSeek → Cursor auto → CodeBuddy GLM → Claude Code → ZCode GLM-5.3-Flash → Qoder CN Qwen-3.8-Max → Qoder CN DeepSeek-Flash。中档直接沿用弱档候选、层序与容量，全天可派。弱档按北京时间，Claude Code 在工作日 09:00–12:00 和 14:00–18:00 暂停新派，Qoder CN Qwen-3.8-Max 仅 22:00（含）至次日 08:00（不含）可新派。Qwen-3.8-Max 在中档和弱档共用 1 槽，国内物理容量为 17 槽。Windows 和 macOS 的派工入口与浮窗统一读取 `scripts/dispatch_mode.py`，在各自主机保存当前档位。
+**2026-12-04 派工策略（Windows 与 macOS 共用）**。强档独立配置，4 池/5 槽，顺序为 Qoder 国际 Qwen4-Max → Claude Code → ZCode GLM-5.4 → Codex CLI GPT-6 Luna，全天可派。中档与弱档共用 7 池/9 槽，顺序为 OpenCode DeepSeek → Cursor auto → CodeBuddy GLM → Claude Code → ZCode GLM-5.3-Flash → Qoder CN Qwen-3.8-Max → Qoder CN DeepSeek-Flash。中档直接沿用弱档候选、层序与容量，全天可派。弱档按北京时间，Claude Code 在工作日 09:00–12:00 和 14:00–18:00 暂停新派，Qoder CN Qwen-3.8-Max 仅 22:00（含）至次日 08:00（不含）可新派。Qwen-3.8-Max 在中档和弱档共用 1 槽，国内物理容量为 17 槽。Windows 和 macOS 的派工入口与浮窗统一读取 `scripts/dispatch_mode.py`，在各自主机保存当前档位。
 
 **模型名称**。强档使用精确池键 `qoder:Qwen4-Max` 和 `zcode:GLM-5.4`。旧池键 `qoder:Qwen4-Max-Preview` 和 `zcode:GLM-5.3` 用于历史在途的识别与结算。
 
@@ -68,7 +68,7 @@
 
 后续规划、任务分解、执行器接入和范围判断均以这一核心为依据，避免项目偏离节省 GPT 额度的主旨。
 
-**当前直连口径（2026-12-04）**。国际 Qoder 使用 `Qwen4-Max`，ZCode 强档使用 `GLM-5.4`，中弱档 ZCode 使用 `GLM-5.3-Flash`。Qoder CN 入口要求显式指定受支持的模型。Cursor CLI 使用 `auto`。Codex CLI 的 `gpt-6.2-sol` 需要显式选择。各档候选、额度短窗和认领规则见 [全局派工](references/global-dispatch.md)。
+**当前直连口径（2026-12-04）**。国际 Qoder 使用 `Qwen4-Max`，ZCode 强档使用 `GLM-5.4`，中弱档 ZCode 使用 `GLM-5.3-Flash`。Qoder CN 入口要求显式指定受支持的模型。Cursor CLI 使用 `auto`。Codex CLI 在强档末位使用 `gpt-6-luna`。各档候选、额度短窗和认领规则见 [全局派工](references/global-dispatch.md)。
 
 以下为 **2026-10-08 历史决定**（已被上面的当前口径取代，仅存档，不再表述为“当前”）：当时 WorkBuddy 与独立 CodeBuddy CLI 均改为 human-relay only，不再从 Skill/CLI/控制面提交新的直接派发调用；选择它们时只生成完整可复制提示词，由客户人工交给外部 Agent，生成提示词不记成已派发。当时直连派发只保留 Qoder 与 ZCode，默认按可用主力 `zcode:GLM-5.3`/`qoder:Qwen4-Max-Preview` 的 1:1 轮换、明确 executor+model 组合授权优先，主力不可用时改用溢出 Flash 或已授权接续（不再表述为“ZCode 默认优先、Qoder 唯一模型”）。不再启动 WorkBuddy 的认证或测试。历史能力、原错误与模型信息与测试证据保留，仅作为离线证据回放/档案，不作为重新启用授权。
 

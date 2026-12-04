@@ -83,10 +83,10 @@ import dispatch_mode as dmode  # noqa: E402  手动三档（strong/medium/weak�
 # zcode:GLM-5.4 已按 BW-ZCODE-RESTORE-1-20261022 恢复为可派行。
 ROW_DEFS = (
     (dp.SONUS_POOL_KEY, 'Qoder 国际／Sonus', '强档独占 · 独立 1 槽 · 无时段门'),
-    (dp.CN_CUSTOM_MAX_POOL_KEY, 'Qoder CN／Qwen-3.8-Max', '弱档尾部 · 夜间窗 · 独立 2 槽'),
+    (dp.CN_CUSTOM_MAX_POOL_KEY, 'Qoder CN／Qwen-3.8-Max', '中弱档尾部 · 独立 1 槽'),
     ('qodercn:DeepSeek-Flash', 'Qoder CN／DeepSeek-Flash',
      '弱档最低优先 · 独立 2 槽 · 无时段门'),
-    (dp.CLAUDE_POOL_KEY, 'Claude Code／deepseek-flash', '主力 · 全天 · 无时段门'),
+    (dp.CLAUDE_POOL_KEY, 'Claude Code／deepseek-flash', '独立 2 槽'),
     (dp.QMAX_POOL_KEY, 'Qoder 国际／Qwen4-Max', '主力 · 国际内置 · 全天'),
     (dp.CODEBUDDY_POOL_KEY, 'CodeBuddy 国际／Deepseek-V4.1-Flash', '主力 · 无时段门'),
     (dp.OPENCODE_DEEPSEEK_POOL_KEY, 'OpenCode／deepseek-v4.1-flash-free',
@@ -100,7 +100,7 @@ ROW_DEFS = (
     (dp.ZCODE_POOL_KEY, 'ZCode／GLM-5.4', '主力 · 全天'),
     (dp.ZCODE_FLASH_POOL_KEY, 'ZCode／GLM-5.3-Flash',
      '弱档 · 独立 1 槽 · 无时段门'),
-    (dp.CODEX_POOL_KEY, 'Codex CLI／gpt-6.2-sol', '显式认领 · 独立 1 槽'),
+    (dp.CODEX_POOL_KEY, 'Codex CLI／gpt-6-luna', '强档末位 · 独立 1 槽'),
 )
 
 STATE_LABELS = {'running': '运行中', 'unknown': '待核实', 'reserved': '已预留',
@@ -139,6 +139,10 @@ def mode_note_text(mode, source_label=None, error=None):
 # 弱档用不同标签区分 Claude 工作日高峰和 CN Qwen Max 夜间窗口。
 MAX_WINDOW_CLOSED_LABEL = '时段外（22:00–次日08:00）'
 CLAUDE_PEAK_CLOSED_LABEL = '时段外（工作日高峰 09–12／14–18）'
+WEAK_SCHEDULE_LABELS = {
+    dp.CLAUDE_POOL_KEY: '工作日限派 09:00–12:00／14:00–18:00',
+    dp.CN_CUSTOM_MAX_POOL_KEY: '可派 22:00–次日 08:00',
+}
 
 
 def window_closed_display_label(pk, now, mode=None):
@@ -401,11 +405,12 @@ def read_snapshot(store_path=None, *, now=None, pid_probe=None):
     for row in active:
         by_pool.setdefault(row['pool_key'], []).append(row)
     domestic_active = sum(len(v) for k, v in by_pool.items()
-                          if k not in (dp.LUNA_KEY, dp.CODEX_POOL_KEY))
-    codex_active = len(by_pool.get(dp.CODEX_POOL_KEY, ()))
+                          if k != dp.LUNA_KEY and k not in dp.CODEX_SLOT_KEYS)
+    codex_attempts = [attempt for key in dp.CODEX_SLOT_KEYS for attempt in by_pool.get(key, ())]
+    codex_active = len(codex_attempts)
     luna_active = (0 if dp.LUNA_DISABLED else len(by_pool.get(dp.LUNA_KEY, [])))
     # 生产中已禁用且不再作为牛马状态展示；字段暂留给旧 UI 数据结构兼容。
-    shown_keys = {pk for pk, _, _ in ROW_DEFS}
+    shown_keys = {pk for pk, _, _ in ROW_DEFS} | set(dp.CODEX_SLOT_KEYS)
     retired_active = sum(len(v) for k, v in by_pool.items() if k not in shown_keys)
 
     def _annotated(row):
@@ -419,8 +424,10 @@ def read_snapshot(store_path=None, *, now=None, pid_probe=None):
     rows = []
     for index, (pk, label, note) in enumerate(ROW_DEFS):
         own = by_pool.get(pk, [])
-        if pk == dp.CODEX_POOL_KEY and not own:
-            continue
+        if pk == dp.CODEX_POOL_KEY:
+            if mode in dmode.QUEUE_MODES:
+                continue
+            own = codex_attempts
         # BW-WORKER-WIDGET-20261018-S3：两个 CodeBuddy 模型各自独立 1 槽，容量/占用
         # 只按自身 pool_key 计数，绝不合并、绝不跨模型互斥。
         capacity = dp.capacity_for(pk)
@@ -435,8 +442,7 @@ def read_snapshot(store_path=None, *, now=None, pid_probe=None):
         # 绝不冒充「本档不参与」。BW-STRONG-SONUS-20261024：strong 专属池（Sonus）也
         # 属于档位策略管辖（KNOWN_POLICY_POOL_KEYS）——medium/weak 空闲时整行隐藏，
         # 遗留在途时保留并标「本档不参与」。
-        participates = ((pk in mode_allowed)
-                        if pk in dmode.KNOWN_POLICY_POOL_KEYS else True)
+        participates = pk not in dmode.KNOWN_POLICY_POOL_KEYS or pk in mode_allowed
         window_blocked = bool(dp._max_window_blocks(pk, now, mode))
         if state is None and not participates:
             # BW-WIDGET-LEGACY-VISIBILITY-20261023：本档排除且 attempts 无任何在途
@@ -467,6 +473,7 @@ def read_snapshot(store_path=None, *, now=None, pid_probe=None):
                        if state == 'window_closed' else STATE_LABELS[state])
         rows.append({
             'pool_key': pk, 'label': label, 'note': note,
+            'schedule_label': WEAK_SCHEDULE_LABELS.get(pk) if mode == 'weak' else None,
             'capacity': capacity, 'active': len(own),
             'own_active': len(own), 'state': state,
             'db_state': db_state,
@@ -720,6 +727,8 @@ def detail_text(row):
     if not row:
         return '点击任意一行查看当前任务详情'
     lines = [f"{row['label']}（{row['pool_key']}） · {row['note']}"]
+    if row.get('schedule_label'):
+        lines.append(f"北京时间 · {row['schedule_label']}")
     cap = '∞' if row['capacity'] is None else str(row['capacity'])
     lines.append(f"占用 {row['active']}/{cap}"
                  + f" · 状态：{row['state_label']}"
@@ -1307,7 +1316,7 @@ def run_gui(store_path=None, interval=2.0):
         # wraplength 只在极窄屏被挤时兜底换行（≥最长名称宽度，正常一整行显示），
         # 绝不截断文本。
         name = tk.Label(inner, text=label, bg=_CARD, fg=_FG, font=font, anchor='w',
-                        wraplength=250, cursor='hand2')
+                        wraplength=250, justify='left', cursor='hand2')
         name.grid(row=0, column=0, sticky='w')
         # 徽标独占第二行（BW-WIDGET-CLICK-COMPACT-20261029）：最长名称（237px）与最宽
         # 两行状态（174px）同排 + 占用数在任何组合下都装进 480 宽，无需挤占/换行；
@@ -1319,6 +1328,8 @@ def run_gui(store_path=None, interval=2.0):
         occ = tk.Label(inner, text='', bg=_CARD, fg=_SUB, font=font, anchor='e',
                        cursor='hand2')
         occ.grid(row=0, column=2, sticky='e', padx=(5, 0))
+        schedule = tk.Label(inner, text='', bg=_CARD, fg=_SUB,
+                            font=font_badge, anchor='w', cursor='hand2')
         badge_widgets = {}
         for key, fg, bg in (('run', _BADGE_RUN_FG, _BADGE_RUN_BG),
                             ('mode', _DIM, _BADGE_MODE_BG),
@@ -1328,7 +1339,7 @@ def run_gui(store_path=None, interval=2.0):
                                           font=font_badge, padx=4, pady=1,
                                           cursor='hand2')
         row_widgets[pk] = {'card': card, 'accent': accent, 'inner': inner,
-                           'name': name, 'state': state, 'occ': occ,
+                           'name': name, 'state': state, 'occ': occ, 'schedule': schedule,
                            'badges': badges, 'badge_widgets': badge_widgets,
                            'badge_sig': ()}
 
@@ -1465,7 +1476,7 @@ def run_gui(store_path=None, interval=2.0):
         for key, w in row_widgets.items():
             bg = _CARD_SEL if key == pk else _CARD
             border = _BORDER_SEL if key == pk else _BORDER
-            for part in ('card', 'inner', 'name', 'state', 'occ', 'badges'):
+            for part in ('card', 'inner', 'name', 'state', 'occ', 'badges', 'schedule'):
                 w[part].configure(bg=bg)
             w['card'].configure(highlightbackground=border)
         row = next((r for r in selected['rows'] if r['pool_key'] == pk), None)
@@ -1533,7 +1544,7 @@ def run_gui(store_path=None, interval=2.0):
                 w['state'].configure(text='待核', fg=_RED)
                 w['occ'].configure(text='—', fg=_DIM)
                 w['accent'].configure(bg=_RED)
-                for part in ('card', 'inner', 'name', 'state', 'occ', 'badges'):
+                for part in ('card', 'inner', 'name', 'state', 'occ', 'badges', 'schedule'):
                     w[part].configure(bg=_CARD)
                 w['card'].configure(highlightbackground=_BORDER)
                 for badge in w['badge_widgets'].values():
@@ -1574,7 +1585,8 @@ def run_gui(store_path=None, interval=2.0):
             summary_items.append(('limit', f"限额 {counts['limited']}",
                                   _QUOTA_LIMIT_COLOR))
         if snap.get('codex_active'):
-            summary_items.append(('codex', f"Codex {snap['codex_active']}/1", _SUB))
+            label = '档外占用' if _mode in dmode.QUEUE_MODES else 'Codex'
+            summary_items.append(('codex', f"{label} {snap['codex_active']}/1", _SUB))
         if counts['luna']:
             summary_items.append(('luna', f"Luna {counts['luna']}", _SUB))
         if counts['retired']:
@@ -1595,7 +1607,13 @@ def run_gui(store_path=None, interval=2.0):
             color = state_color(row)
             name_fg = _FG if row['state'] in _STATE_PRIORITY else _SUB
             occ_fg = _FG if row['active'] else _DIM
+            schedule = row.get('schedule_label')
             w['name'].configure(fg=name_fg)
+            if schedule:
+                w['schedule'].configure(text=schedule)
+                w['schedule'].grid(row=2, column=0, columnspan=3, sticky='w', pady=(2, 0))
+            else:
+                w['schedule'].grid_forget()
             w['state'].configure(text=wrapped_state_text(compact_state_text(row)),
                                  fg=color)
             cap_text = '∞' if row['capacity'] is None else str(row['capacity'])
@@ -1685,7 +1703,7 @@ def run_gui(store_path=None, interval=2.0):
         widget.bind('<ButtonRelease-1>', _drag_end)
 
     for pk, w in row_widgets.items():
-        for part in ('card', 'accent', 'inner', 'name', 'state', 'occ', 'badges'):
+        for part in ('card', 'accent', 'inner', 'name', 'state', 'occ', 'badges', 'schedule'):
             widget = w[part]
             widget.bind('<Button-1>', lambda e, k=pk: _drag_start(e, k))
             widget.bind('<B1-Motion>', _drag_move)

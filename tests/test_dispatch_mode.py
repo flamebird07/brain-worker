@@ -44,7 +44,7 @@ OUT_0800 = datetime(2026, 10, 9, 0, 0, 0, tzinfo=timezone.utc)    # 北京 08:00
 THREE_POOLS = {'zcode:GLM-5.4', 'claude:deepseek-flash',
                'qoder:Qwen4-Max'}
 SONUS_KEY = 'qoder:Sonus'
-STRONG_POOLS = THREE_POOLS | {SONUS_KEY}
+STRONG_POOLS = THREE_POOLS | {SONUS_KEY, dp.CODEX_POOL_KEY}
 WEAK_POOLS = {
     'opencode:deepseek-v4.1-flash-free', 'cursor:auto',
     'codebuddy:glm-5.3-flash',
@@ -189,7 +189,7 @@ class ModePolicyTests(unittest.TestCase):
 
     def test_allowed_sets_per_mode(self):
         # Sonus 从所有档位去除；强档可新派 3 池，中档与弱档相同。
-        self.assertEqual(set(dm.allowed_pools_for_mode('strong')), THREE_POOLS)
+        self.assertEqual(set(dm.allowed_pools_for_mode('strong')), STRONG_POOLS - {SONUS_KEY})
         self.assertEqual(set(dm.allowed_pools_for_mode('medium')), WEAK_POOLS)
         # Qwen Max 与 CN DeepSeek 属于中档和弱档；codebuddy deepseek、zcode:GLM-5.4、
         # 两 Flash 仍不在弱档。
@@ -207,6 +207,7 @@ class ModePolicyTests(unittest.TestCase):
             'zcode:GLM-5.4': 3,
             'claude:deepseek-flash': 2,
             'qoder:Qwen4-Max': 1,
+            dp.CODEX_POOL_KEY: 4,
         })
         # medium/weak 层表完全不含 Sonus（档位排除，绝不给层号）。
         self.assertNotIn(SONUS_KEY, dm.priority_map_for_mode('medium'))
@@ -247,14 +248,14 @@ class ModePolicyTests(unittest.TestCase):
         self.assertTrue(set(dm.STRONG_ONLY_POOL_KEYS) <= set(dp.CAPACITY))
         # KNOWN = 策略并集 ∪ strong 专属 Sonus（12 池）；MAIN|OVERFLOW 正常池枚举与 KNOWN 相等。
         self.assertEqual(set(dm.KNOWN_POLICY_POOL_KEYS),
-                         ALL_POLICY_POOLS | {SONUS_KEY})
+                         ALL_POLICY_POOLS | {SONUS_KEY, dp.CODEX_POOL_KEY})
         self.assertEqual(set(dp.MAIN_FORCE_KEYS) | set(dp.OVERFLOW_KEYS),
                          set(dm.KNOWN_POLICY_POOL_KEYS))
         self.assertIn(dp.ZCODE_FLASH_POOL_KEY, dp.CAPACITY)
         self.assertIn(dp.ZCODE_FLASH_POOL_KEY, dp.MAIN_FORCE_KEYS)
         self.assertEqual(set(dm.NARROW_POOL_KEYS), THREE_POOLS)
         self.assertEqual(set(dm.STRONG_POOL_KEYS), STRONG_POOLS)
-        self.assertEqual(dm.STRONG_ONLY_POOL_KEYS, (SONUS_KEY,))
+        self.assertEqual(dm.STRONG_ONLY_POOL_KEYS, (SONUS_KEY, dp.CODEX_POOL_KEY))
         self.assertEqual(dm.SONUS_POOL_KEY, dp.SONUS_POOL_KEY)
         self.assertEqual(dp.capacity_for(SONUS_KEY), 1)
         self.assertNotIn(SONUS_KEY, dp.LEGACY_RETIRED_POOL_KEYS)
@@ -300,7 +301,7 @@ class ModePolicyTests(unittest.TestCase):
         # BW-STRONG-SONUS-20261024：strong 对 Sonus 同样不加任何时段门。
         # BW-WEAK-RESTRUCTURE-20261116: 覆盖面改为全档位策略池并集 12 池 + Sonus。
         for now in (PEAK_AM, PEAK_PM, LUNCH, T0, WEEKEND, OUT_0800):
-            for pk in ALL_POLICY_POOLS | {SONUS_KEY}:
+            for pk in ALL_POLICY_POOLS | {SONUS_KEY, dp.CODEX_POOL_KEY}:
                 self.assertFalse(dm.window_blocks_for_mode(pk, now, 'strong'),
                                  (pk, now))
 
@@ -537,12 +538,12 @@ class SonusRemoved20261115Tests(_AdjudicationBase):
         # Sonus 去除后 强档 3 池/4 槽，中档和弱档 7 池/10 槽。
         self.assertEqual(dp.DOMESTIC_TOTAL_CAPACITY, 17)
         self.assertEqual(sum(dp.capacity_for(k)
-                             for k in dm.allowed_pools_for_mode('strong')), 4)
+                             for k in dm.allowed_pools_for_mode('strong')), 5)
         self.assertEqual(sum(dp.capacity_for(k)
                              for k in dm.allowed_pools_for_mode('medium')), 9)
         self.assertEqual(sum(dp.capacity_for(k)
                              for k in dm.allowed_pools_for_mode('weak')), 9)
-        self.assertEqual(len(dm.allowed_pools_for_mode('strong')), 3)
+        self.assertEqual(len(dm.allowed_pools_for_mode('strong')), 4)
         self.assertEqual(len(dm.allowed_pools_for_mode('medium')), 7)
         self.assertEqual(len(dm.allowed_pools_for_mode('weak')), 7)
         # 强档无时段门。Sonus 的历史层号不参与派发。
