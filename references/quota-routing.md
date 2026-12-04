@@ -240,7 +240,7 @@ Coding Plan，`provider_code=1310`，wrapper 派生 `category=rate_limit`，但�
 - **物理满 vs 合格耗尽分列（缺陷 7）**：`ask_record` 的 capacity 降级改用
   `_scope_allowed_candidates(scope, zcode_blocked)` 客观核验**受信任候选是否真的排空**，不再仅凭
   auth/capacity 字符串+detail 就把全部授权候选判为不可用；物理满（当前总 17）与“合格候选耗尽”**分开报告**，
-  误报不自动 Luna；非容量降级仍需显式 Luna 授权；**Luna 当前已强制禁用，任何容量满、候选耗尽或等待超时都不得启动**。
+  误报不自动 Luna；非容量降级仍需显式 Luna 授权；**原生 Luna 已强制禁用，任何容量满、候选耗尽或等待超时都不得启动原生子 Agent**。
   domestic 回复**永不 Luna**，
   external/cancel 不自动 Luna。`reply` 保护 claimed/settled/cancelled/launch_unknown，只接受合法
   首次回复、重复确认幂等，settled 票据绝不因迟到/重复回复重开。

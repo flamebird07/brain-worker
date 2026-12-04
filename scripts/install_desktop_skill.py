@@ -89,7 +89,7 @@ DRIFT_PRONE_PATTERNS = (
     (re.compile(r"1[0-9]{2},?[0-9]{3}"), "byte-count figure"),
 )
 
-LUNA_RULE = "Luna 已删除并强制禁用"
+LUNA_RULE = "原生 Luna 已删除并强制禁用"
 
 # BW-MANUAL-THREE-MODE-INSTALL-REPAIR-20261023：模板正文新增段落后，裸 token
 # "fail-closed" 已在多处出现，仅校验该 token 无法发现未知宿主契约句被删。改为

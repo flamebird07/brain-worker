@@ -1,6 +1,6 @@
 ---
 name: brain-worker
-description: 主脑负责规划与独立验收，工程执行交已授权外部 Agent。支持 CodeBuddy GLM 当前可派（DeepSeek 仅保留独立 1 槽登记、不新派）、Qoder 国际 Qwen4-Max、Qoder CN 显式自定义模型 Qwen-3.8-Max 与 DeepSeek-Flash、Claude/deepseek-flash、OpenCode/deepseek-v4.1-flash-free、ZCode/GLM-5.4 与 GLM-5.3-Flash、Cursor CLI/auto、Codex CLI/gpt-6-luna（强档末位，独立 1 槽）；HungerG（opencode-go:hungerg-free、qoder:HungerG、qodercn:HungerG）均为 0 容量 retired 历史键，Sonus 全档去除新派，Luna 已删除并强制禁用。手动三档 strong/medium/weak 共享派发策略（默认 weak，仅影响新派发）；常态可新派 strong/medium/weak 分别为 4/7/7 池、5/9/9 槽，国内物理总容量 17，ALL_POOL_KEYS 12 池容量和 16。weak 按优先级推进（OpenCode DeepSeek > Cursor auto > CodeBuddy GLM > Claude > ZCode GLM-5.3-Flash > Qoder CN Qwen-3.8-Max > Qoder CN DeepSeek-Flash），弱档 Claude 有工作日高峰门，Qoder CN Qwen-3.8-Max 仅上海时区 22:00（含）至次日 08:00（不含）可新派，其它 weak 池不受该时段门。Qoder CN 缺少 --model 或请求 HungerG 均零 Popen 拒绝且不静默替换。精确模型、优先级、时段、30分钟限额展示/重派规则、权限边界与收尾要求以正文和 references 为准。
+description: 主脑负责规划与独立验收，工程执行交已授权外部 Agent。支持 CodeBuddy GLM 当前可派（DeepSeek 仅保留独立 1 槽登记、不新派）、Qoder 国际 Qwen4-Max、Qoder CN 显式自定义模型 Qwen-3.8-Max 与 DeepSeek-Flash、Claude/deepseek-flash、OpenCode/deepseek-v4.1-flash-free、ZCode/GLM-5.4 与 GLM-5.3-Flash、Cursor CLI/auto、Codex CLI/gpt-6-luna（强档末位，独立 1 槽）；HungerG（opencode-go:hungerg-free、qoder:HungerG、qodercn:HungerG）均为 0 容量 retired 历史键，Sonus 全档去除新派，原生 Luna 已删除并强制禁用。手动三档 strong/medium/weak 共享派发策略（默认 weak，仅影响新派发）；常态可新派 strong/medium/weak 分别为 4/7/7 池、5/9/9 槽，国内物理总容量 17，ALL_POOL_KEYS 12 池容量和 16。weak 按优先级推进（OpenCode DeepSeek > Cursor auto > CodeBuddy GLM > Claude > ZCode GLM-5.3-Flash > Qoder CN Qwen-3.8-Max > Qoder CN DeepSeek-Flash），弱档 Claude 有工作日高峰门，Qoder CN Qwen-3.8-Max 仅上海时区 22:00（含）至次日 08:00（不含）可新派，其它 weak 池不受该时段门。Qoder CN 缺少 --model 或请求 HungerG 均零 Popen 拒绝且不静默替换。精确模型、优先级、时段、30分钟限额展示/重派规则、权限边界与收尾要求以正文和 references 为准。
 ---
 
 **Codex CLI 执行端**在强档排最后，经 `scripts/codex_direct.py` 和共享容量门使用 `codex:gpt-6-luna` 独立 1 槽。旧 `codex:gpt-6.2-sol` 只做历史结算，遗留在途占同一槽。原生 Luna 救援仍禁用。见 [Codex 直连](references/codex-direct.md)。
@@ -95,13 +95,13 @@ CN 自定义 Max 恢复声明（历史，已被 2026-10-28 BW-QODERCN-TOKEN-MAX-
 
 # 主脑与苦力 Agent
 
-执行器范围（2026-12-03 更新）：WorkBuddy 与 CodeBuddy 其它旧模型仍 human-relay only，不再从当前 Skill/CLI/控制面提交新的直接派发调用；选择它们时只生成完整可复制提示词，由客户人工交给外部 Agent，生成提示词不记成已派发。**当前登记的 CodeBuddy 精确组合有两个（仅 GLM 参与 weak 新派）**：`codebuddy:deepseek-v4.1-flash`（1 槽，物理登记保留；三档均不参与新派）与 `codebuddy:glm-5.3-flash`（弱档层=3；与 DeepSeek 额度独立、缺省候选即含，不再要求当轮限额证据）；两者**不共享名额、各自独立物理 1 槽**，均经 `scripts/codebuddy_live.py` 正式传输。当前直连派发保留国际 Qoder、Qoder CN、ZCode、Claude Code CLI/deepseek-flash、该 CodeBuddy GLM 精确模型、OpenCode CLI 免费精确模型（`opencode:deepseek-v4.1-flash-free`，正式入口 `scripts/opencode_direct.py`）与 Cursor CLI `auto`（`cursor:auto`，正式入口 `scripts/cursor_direct.py`），按**当前档位**优先级排序：strong/medium 为国际 `qoder:Qwen4-Max-Preview` > `claude:deepseek-flash` > `zcode:GLM-5.3`；weak 为 OpenCode DeepSeek > Cursor auto > `codebuddy:glm-5.3-flash` > Claude > ZCode GLM-5.3-Flash > Qoder CN Qwen-3.8-Max > Qoder CN DeepSeek-Flash。HungerG 三键仅为 0 容量 retired 历史键，不参与任何新派。明确 executor+model 组合授权优先；medium 档仅国际 Qwen4-Max-Preview 受北京时间 22:00（含）–08:00（不含）夜间门、Claude 受工作日高峰门，strong 无时段门；weak 仅 CN Qwen-3.8-Max 受上海夜间门，其余 weak 池无新时段门；OpenCode DeepSeek 模型无时段门与额度前提；CN DeepSeek-Flash 为 weak-only、2 槽、最低优先级；两区旧 Flash 与 Sonus 均不参与任何档位新派，明确 executor 或 model 的约束保持。国内物理总容量 **18**，`ALL_POOL_KEYS` **12 池、容量和 17**；Sonus 额外登记 1 槽但不参与新派。不再启动 WorkBuddy 的认证或测试。历史能力、原错误与模型信息与测试证据保留，仅作离线证据回放/档案，不作为重新启用授权。
+历史执行器配置（2026-12-03 存档，当前档位以顶部 2026-12-04 策略为准）：WorkBuddy 与 CodeBuddy 其它旧模型仍 human-relay only，不再从当前 Skill/CLI/控制面提交新的直接派发调用；选择它们时只生成完整可复制提示词，由客户人工交给外部 Agent，生成提示词不记成已派发。**当前登记的 CodeBuddy 精确组合有两个（仅 GLM 参与 weak 新派）**：`codebuddy:deepseek-v4.1-flash`（1 槽，物理登记保留；三档均不参与新派）与 `codebuddy:glm-5.3-flash`（弱档层=3；与 DeepSeek 额度独立、缺省候选即含，不再要求当轮限额证据）；两者**不共享名额、各自独立物理 1 槽**，均经 `scripts/codebuddy_live.py` 正式传输。当前直连派发保留国际 Qoder、Qoder CN、ZCode、Claude Code CLI/deepseek-flash、该 CodeBuddy GLM 精确模型、OpenCode CLI 免费精确模型（`opencode:deepseek-v4.1-flash-free`，正式入口 `scripts/opencode_direct.py`）与 Cursor CLI `auto`（`cursor:auto`，正式入口 `scripts/cursor_direct.py`），按**当前档位**优先级排序：strong/medium 为国际 `qoder:Qwen4-Max-Preview` > `claude:deepseek-flash` > `zcode:GLM-5.3`；weak 为 OpenCode DeepSeek > Cursor auto > `codebuddy:glm-5.3-flash` > Claude > ZCode GLM-5.3-Flash > Qoder CN Qwen-3.8-Max > Qoder CN DeepSeek-Flash。HungerG 三键仅为 0 容量 retired 历史键，不参与任何新派。明确 executor+model 组合授权优先；medium 档仅国际 Qwen4-Max-Preview 受北京时间 22:00（含）–08:00（不含）夜间门、Claude 受工作日高峰门，strong 无时段门；weak 仅 CN Qwen-3.8-Max 受上海夜间门，其余 weak 池无新时段门；OpenCode DeepSeek 模型无时段门与额度前提；CN DeepSeek-Flash 为 weak-only、2 槽、最低优先级；两区旧 Flash 与 Sonus 均不参与任何档位新派，明确 executor 或 model 的约束保持。国内物理总容量 **18**，`ALL_POOL_KEYS` **12 池、容量和 17**；Sonus 额外登记 1 槽但不参与新派。不再启动 WorkBuddy 的认证或测试。历史能力、原错误与模型信息与测试证据保留，仅作离线证据回放/档案，不作为重新启用授权。
 
-## Luna 已删除并强制禁用（BW-LUNA-DISABLED-20261019）
+## 原生 Luna 已删除并强制禁用（BW-LUNA-DISABLED-20261019）
 
-用户已明确：现有 18 个国内物理名额足够，Luna 不再是执行器、救援通道、超时兜底或候选。任何新任务、任何容量状态、任何用户等待时长都不得启动 `gpt-6-luna`，也不得直接调用原生子 Agent 绕过共享调度池。`luna:native` 已从容量池与浮窗行删除；`reserve`、`select-and-claim`、`ask-record`、`reply`、`claim-due`、Agent ID 登记、launch-unknown 与 native settlement 全部必须返回 `luna_disabled`。旧 SQLite 表、旧票据、旧 attempt、旧报告与 `references/luna-native.md` 只作历史事故证据，绝不构成重新启用入口。
+宿主原生子 Agent 通道在所有档位禁用，包括容量用尽、超时和救援场景。强档的 `codex:gpt-6-luna` 经 `scripts/codex_direct.py` 及共享池派发，按强档正常优先级和容量裁决。`luna:native` 已从容量池与浮窗行删除；`reserve`、`select-and-claim`、`ask-record`、`reply`、`claim-due`、Agent ID 登记、launch-unknown 与 native settlement 全部必须返回 `luna_disabled`。旧 SQLite 表、旧票据、旧 attempt、旧报告与 `references/luna-native.md` 只作历史事故证据，绝不构成重新启用入口。
 
-当本轮候选失败时，先结束当前调用并保留证据；**下一新轮必须清空 `round_failed_candidates`，重新读取共享池并从最高优先级牛马开始裁决**。全部牛马暂时不可用时也不得倒计时启动 Luna；保持任务未完成，继续处理已授权且可行的部分，并向用户如实报告当前阻碍。除非用户未来明确要求重新设计并重新启用 Luna 且技能代码另行修改、测试、安装，否则任何旧授权、旧票据、300秒规则或历史成功均无效。
+当本轮候选失败时，先结束当前调用并保留证据；**下一新轮必须清空 `round_failed_candidates`，重新读取共享池并从最高优先级牛马开始裁决**。全部牛马暂时不可用时也不得倒计时启动原生 Luna；保持任务未完成，继续处理已授权且可行的部分，并向用户如实报告当前阻碍。除非用户未来明确要求重新设计并重新启用原生 Luna 且技能代码另行修改、测试、安装，否则任何旧授权、旧票据、300秒规则或历史成功均无效。
 
 Skill 使用与执行派发分别记录：`brain_worker=used/not-used`；外部执行记 `external_dispatch=dispatched/not-dispatched`。`native_dispatch` 对本 Skill 永远为 `not-dispatched`；若发生 Luna 原生调用即为绕过调度器的流程违规，不得补造票据或写成合法牛马调用。
 
@@ -403,7 +403,7 @@ TRANSPORT_INSTRUCTION_END
 
 ## Qoder CLI 直连（api-direct 的受限 CLI 档案）
 
-用户明确指定 Qoder、要求本机自动派工或免复制粘贴时，主脑可以使用已验证的 `scripts/qoder_direct.py`；不另开 Codex 主脑；Luna 已删除并强制禁用，不混入本 Qoder 调用。桌面 ZCode/Mimo 的人工转发方式及通用 API 适配器规则继续保留。
+用户明确指定 Qoder、要求本机自动派工或免复制粘贴时，主脑可以使用已验证的 `scripts/qoder_direct.py`；不另开 Codex 主脑；原生 Luna 已删除并强制禁用，不混入本 Qoder 调用。桌面 ZCode/Mimo 的人工转发方式及通用 API 适配器规则继续保留。
 
 此档案是一次前台 CLI 调用，不实现通用 `dispatch/poll/events/cancel` 调度器，因此不按上节四接口协议冒充通用适配器已通过。其能力预检为：本机入口路径与官方登录态有效、受控参数调用、进程与输出可观察、原文存档和哈希回读、会话绑定及实际业务验收。脚本不提供取消 API、后台恢复或跨回合主动通知；若宿主不能观察运行中进程或在其返回时恢复验收，须报告该限制，不能宣称持续值守。模型任务已发送后不盲目重发；除首次真实权限拒绝触发本次调用强制停止外，不自动杀进程。
 
@@ -544,13 +544,13 @@ canonical SHA，runner 在同一棵公开 SDK 树装饰 `createNodeFileSystemAda
 
 ## 使用场景与主脑选择
 
-先区分四件独立的事：**主脑所在的宿主/运行环境**（`runtime_environment`）、**承担主脑职责的驱动**（`brain_driver`）、**在主脑驱动缺少执行能力时机械承载调用的传输层**（`transport`）与**提示词怎么送达执行 Agent**（`execution`）。不要把宿主环境、主脑驱动、传输层、执行 Agent 和执行方式混为一谈。实际部署可以是嵌套架构，例如在 `muse` 宿主环境中调用 `codex-cli` 作为主脑驱动，由 Muse 承载传输层。执行 Agent 可为外部桌面 Agent 或受控 API 任务；Luna 仅为已删除且强制禁用的历史档案，不是可选的现行执行 Agent。主脑和传输层都不得亲自承担阶段内批量执行或其他实质工作。
+先区分四件独立的事：**主脑所在的宿主/运行环境**（`runtime_environment`）、**承担主脑职责的驱动**（`brain_driver`）、**在主脑驱动缺少执行能力时机械承载调用的传输层**（`transport`）与**提示词怎么送达执行 Agent**（`execution`）。不要把宿主环境、主脑驱动、传输层、执行 Agent 和执行方式混为一谈。实际部署可以是嵌套架构，例如在 `muse` 宿主环境中调用 `codex-cli` 作为主脑驱动，由 Muse 承载传输层。执行 Agent 可为外部桌面 Agent 或受控 API 任务；原生 Luna 通道已禁用；Codex CLI 执行器按共享档位派发。主脑和传输层都不得亲自承担阶段内批量执行或其他实质工作。
 
 - **GPT 桌面场景（原有用法，零配置）**：GPT 所在桌面环境是宿主，GPT 会话承担主脑职责，按 `human-relay` 执行——主脑生成完整、可复制的阶段提示词，用户转发给外部桌面 Agent，报告保存为原始文件后通知主脑直接读取（无法访问时上传）。若 GPT 会话能够直接读取附件或文件，则传输层退化为主脑自身的直接操作；若读取动作实际由宿主代为完成，则宿主仅按主脑明确指定的路径和校验条件机械回传内容。此场景不需要创建 `config.yaml`，也不需要任何 API 配置。
 - **Linux 场景**：用户复制 `config.yaml.example` 为 `config.yaml` 后，分别配置 `runtime_environment` 与 `brain_driver`。`runtime_environment` 只记录宿主/运行环境名称；本 Skill 不假定其厂商、安装命令或专有 API。`brain_driver` 记录实际承担本 Skill 主脑职责的驱动。传输层按实际能力关系判定，不因某个环境或驱动名称自动成立。未创建 `config.yaml` 时，任何平台都按 `human-relay` 执行方式与 `local` 台账执行，不默认启用任何 API。
 - `runtime_environment: muse`、`brain_driver: codex-cli` 表示在 Muse 宿主环境中调用 Codex CLI 作为主脑驱动；两者不是互斥选项。若该 Codex CLI 实例不能执行 shell 或调用工具，Muse 可以作为传输层，但只能执行 Codex CLI 通过 `TRANSPORT_INSTRUCTION` 给出的确切控制面命令、原样中转结果及完成机械回读校验。
 - `brain_driver: muse` 时，由 Muse 中实际承担主脑职责的能力按所选执行方式执行；如果同一 Muse 能力可以直接调用工具，传输层退化为主脑自身的直接操作。启用前仍须通过“能力预检”。
-- `brain_driver: codex-cli` 时，用 `codex exec` 加载本 skill；执行方式为 `human-relay` 时生成完整提示词由用户转发，执行方式为 `api-direct` 时由 Codex CLI 直接调用，或在其缺少调用能力时经传输层调用已通过预检的适配器，下发阶段任务、轮询并取回报告。无论调用由谁承载，都遵守阶段门禁、WORKER_REPORT 模板与验收标准，Luna 已删除并强制禁用；不得以宿主或传输层冒充执行 Agent，也不得以原生子 Agent 冒充外部 CLI。
+- `brain_driver: codex-cli` 时，用 `codex exec` 加载本 skill；执行方式为 `human-relay` 时生成完整提示词由用户转发，执行方式为 `api-direct` 时由 Codex CLI 直接调用，或在其缺少调用能力时经传输层调用已通过预检的适配器，下发阶段任务、轮询并取回报告。无论调用由谁承载，都遵守阶段门禁、WORKER_REPORT 模板与验收标准，原生 Luna 已删除并强制禁用；不得以宿主或传输层冒充执行 Agent，也不得以原生子 Agent 冒充外部 CLI。
 - 宿主执行了主脑给出的逐字补丁、文件编辑命令、测试命令或其他阶段实质步骤时，宿主承担的是执行 Agent 工作，不是传输层工作；即使主脑完成了全部分析和方案设计，也仍视为主脑亲自执行。
 - 无论哪种主脑和传输形态，核心规则、阶段门禁、报告模板、安全边界完全同一套；不按场景复制规则，也不因主脑缺少执行能力而削弱等待汇报与验收门禁。执行方式和传输形态只改变控制面调用由谁承载、提示词如何送达及报告如何取回，不构成绕过“下发 → 等待汇报 → 主脑验收”、自动连跑或让宿主代做的依据。
 
@@ -558,7 +558,7 @@ canonical SHA，runner 在同一棵公开 SDK 树装饰 `createNodeFileSystemAda
 
 - 大量阅读、批量变更、长测试或需要独立执行证据的任务适合委派。简单规划、推理与独立验收可由主脑直接处理，工程实施仍须用户事先明确同意的执行器承担；用户明确要求此分工时遵循其选择。
 - 确认实际项目绝对路径、目标、完成标准、允许动作、禁止事项及执行方式。沿用会话中仍有效的授权；缺失且影响执行的信息先问清，不能猜测路径。
-- 执行方式为 `human-relay` 时，苦力 Agent 只使用用户转发的外部桌面 Agent（例如 ZCode、Xiaomi Mimo）。执行方式为 `api-direct` 时，主脑直接或经传输层使用用户已确认并说明的受控工具/接口下发任务。这两种外部方式不得以 Codex 子 Agent、宿主 shell 或文件工具冒充外部执行；Luna 原生档案是独立的可选执行方式，按当前用户授权与审批调用。不得把未获授权的新建 Codex 任务、宿主代改文件或传输层代跑阶段任务当作苦力 Agent。若用户未指定执行者与执行方式，沿用已确认的；仍不明确时先确认。
+- 执行方式为 `human-relay` 时，苦力 Agent 只使用用户转发的外部桌面 Agent（例如 ZCode、Xiaomi Mimo）。执行方式为 `api-direct` 时，主脑直接或经传输层使用用户已确认并说明的受控工具/接口下发任务。这两种外部方式不得以 Codex 子 Agent、宿主 shell 或文件工具冒充外部执行；Luna 原生档案仅供审计。不得把未获授权的新建 Codex 任务、宿主代改文件或传输层代跑阶段任务当作苦力 Agent。若用户未指定执行者与执行方式，沿用已确认的；仍不明确时先确认。
 - `human-relay` 下，主脑只生成当前阶段完整、可复制的提示词，由用户转发；提示词必须要求外部 Agent 将完整报告保存成 UTF-8 `.txt` 或 `.md` 原始文件，并给出主脑可直接读取的文件绝对路径（同机无法访问、文件缺失或需跨机传输时才由用户上传原文件），不以聊天粘贴正文作为唯一交付。明确“尚未调用，等待用户通知报告已保存或带回报告文件”。`api-direct` 下，主脑能直接调用时真实下发；不能直接调用时先生成包含确切 `dispatch` 命令、参数和期望输出的 `TRANSPORT_INSTRUCTION`，只有传输层返回实际任务标识和原始调用结果后才能明确“已下发，等待执行完成”。两种方式都不得假称已调用、正在运行或编造结果。主脑可在已有授权内做有针对性的独立复核；主脑或传输层均不得代替苦力 Agent 执行阶段内的批量工作，主脑的复核也不得扩展为实施阶段方案。
 
 ## 阶段循环

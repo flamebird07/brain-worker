@@ -277,7 +277,7 @@ class GuardOnePoolKeyRealityTests(DesktopSkillTestBase):
 class GuardTwoLunaParityTests(DesktopSkillTestBase):
     """G2: the Luna disablement must stay in step with the canonical Skill."""
 
-    LUNA_MARKER = "Luna 已删除并强制禁用"
+    LUNA_MARKER = "原生 Luna 已删除并强制禁用"
 
     def test_canonical_still_carries_the_luna_rule(self):
         canonical = (self.repo_root / "SKILL.md").read_text(encoding="utf-8")

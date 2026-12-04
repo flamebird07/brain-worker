@@ -181,7 +181,7 @@ CN 自定义 Max 恢复声明（历史，已被 2026-10-28 BW-QODERCN-TOKEN-MAX-
 
 - **当前物理容量账本**：`DOMESTIC_TOTAL_CAPACITY`=**18**，由 `MAIN_FORCE` 14 + `OVERFLOW` 4 构成：`claude:deepseek-flash`=2、`zcode:GLM-5.3`=1、`zcode:GLM-5.3-Flash`=1、`qoder:Qwen4-Max-Preview`=1、`codebuddy:glm-5.3-flash`=1、`codebuddy:deepseek-v4.1-flash`=1（仅登记，不新派）、OpenCode 精确池 1、`cursor:auto`=1、`qodercn:Qwen-3.8-Max`=2、`qodercn:DeepSeek-Flash`=2、两区旧 Flash 各 2（仅登记与历史在途，不新派）。`qoder:Sonus` 额外登记 1 槽但不计入 `ALL_POOL_KEYS`，也不参与任何档位新派。`opencode-go:hungerg-free`、`qoder:HungerG`、`qodercn:HungerG` 均为 0 容量 retired 历史键，只识别和结算旧 attempt。
   **当前 `ALL_POOL_KEYS`=12 池、容量和 17**：strong 3 池/4 槽，medium 3 池/4 槽，weak 7 池/10 槽。`_domestic_active ≥ 18` 时任何新国内 claim 一律 `full`，绝不派第 19 个；旧 Qwen4、DeepSeek 等历史在途仍计入总占用直至真实终态。status/预览/reserve/consume/finish 均按 pool_key 独立计数，CodeBuddy 两精确模型各自独立 1 槽、互不共享。历史容量演进（8/10/11/12/13/14/16/18/20）仅作档案，不构成当前容量公式。
-- **Luna 当前强制禁用**：`luna:native` 不是活动容量池、候选或浮窗行，不得计入任何新派资格；旧记录仅供审计。下方救援票据机制是历史设计说明，不构成启动授权。
+- **原生 Luna 当前强制禁用**：`luna:native` 不是活动容量池、候选或浮窗行，不得计入任何新派资格；旧记录仅供审计。下方救援票据机制是历史设计说明，不构成启动授权。
 - 未列入本表的组合（例如 `qoder:GLM-5.3`、`zcode:Qwen4-Max-Preview`、任意未授权模型）容量为 0，
   `reserve`/`select_and_claim` 一律以 `unknown_pool` 拒绝，绝不派发未授权组合。
 
